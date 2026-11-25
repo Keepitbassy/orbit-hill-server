@@ -511,6 +511,32 @@ function drawCoverHpBar(ctx, cover, frac, accent) {
  * por el borde acero con juntas cian/ámbar tenues.
  */
 export function drawCover(ctx, cover, opts = {}) {
+  // Pilar de rebote (Arena de rebote): anillo de neón que late.
+  if (cover.kind === 'bumper') {
+    const t = num(opts.time, 0);
+    const r = cover.r;
+    ctx.save();
+    ctx.translate(cover.x, cover.y);
+    ctx.fillStyle = 'rgba(40, 6, 40, 0.92)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#ff4fd8';
+    ctx.shadowColor = '#ff4fd8';
+    ctx.shadowBlur = 18;
+    ctx.lineWidth = Math.max(3, r * 0.14);
+    ctx.beginPath();
+    ctx.arc(0, 0, r - ctx.lineWidth / 2, 0, TAU);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255, 79, 216, 0.4)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (0.45 + 0.08 * Math.sin(t * 4 + cover.id)), 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   // Rectángulo axis-aligned (Ciudadela): losa urbana con bisel y sillería.
   if (num(cover.w, 0) > 0 && num(cover.h, 0) > 0) {
     drawRectCover(ctx, cover, opts);

@@ -1,0 +1,15 @@
+# Render Blueprint — Orbit Hill (servidor Node + WebSocket en un solo servicio).
+# En Render: New → Blueprint → elige este repositorio.
+services:
+  - type: web
+    name: orbit-hill
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production

@@ -13,6 +13,8 @@ import {
   TEAM_SIZE,
   SHIP,
   BULLET,
+  SNIPER_DUEL,
+  KNOCKOUT,
   HILL,
   ASTEROID_SIZES,
   ASTEROID_START_COUNT,
@@ -28,6 +30,10 @@ import {
   BOT_NAMES,
   POWERUP,
   POWERUP_TYPES,
+  autoShotProfile,
+  CHAOS,
+  CHAOS_HAZARDS,
+  pickChaosPowerup,
   ARCADE,
   MODE_DEFAULT,
   FFA_TEAMS,
@@ -68,15 +74,20 @@ import {
 import { TACTICAL, tacticalActive, coverLayout } from '../shared/tactical.js';
 import { buildBattlefield, coverContact, segmentBlocked, sanitizeBattlefield } from '../shared/battlefield.js';
 import { ARSENAL, AMMO_MAX, PAD, SMOKE, BOUNCE, AIM } from '../shared/arsenal.js';
+import { arcadeMethods } from './arcade2.js';
+import { mayhemMethods } from './mayhem.js';
+import { MAYHEM_BUFFS, MAYHEM_WEAPONS, isInvincible, mayhemSpeed } from '../shared/mayhem.js';
 import { SHIP_MODELS, SHIP_DEFAULT, sanitizeShipModel } from '../shared/ships.js';
 
 // Tipos de cobertura aceptados en el snapshot (contrato v2).
-const COVER_KINDS = ['wall', 'block', 'hex'];
+const COVER_KINDS = ['wall', 'block', 'hex', 'bumper'];
 // Radio de recogida base de un pad (desde el casco de la nave viva).
 const PAD_REACH = 26;
 
 const rand = (rng, a, b) => a + rng() * (b - a);
-const BUFF_TYPES = ['shield', 'rapid', 'spread', 'laser', 'heavy', 'homing', 'mine', 'barrage', 'overdrive', 'magnet', 'leech', 'jam', 'nova'];
+const BUFF_TYPES = ['shield', 'rapid', 'spread', 'laser', 'heavy', 'homing', 'mine', 'barrage', 'overdrive', 'magnet', 'leech', 'jam', 'nova', 'ricochet', 'vortex', 'chain', 'blades', 'ram', 'gravity', 'inverted', ...MAYHEM_BUFFS];
+/** Armas de cápsula excluyentes: recoger una apaga las demás. */
+const WEAPON_BUFFS = ['laser', 'heavy', 'homing', 'mine', 'nova', 'ricochet', 'vortex', 'chain', 'gravity', ...MAYHEM_WEAPONS];
 // Un respawn "pendiente" dura segundos; un eliminado queda prácticamente para
 // siempre. El umbral separa ambos casos sin usar Infinity (JSON no lo soporta).
 const ELIMINATED_AFTER = 1e5;
@@ -105,7 +116,6 @@ export class Match {
     dashCooldown = TACTICAL.dash.cooldown,
     dashSpeed = TACTICAL.dash.speed,
     stocks = STOCKS_DEFAULT,
-    teamTargets = null,
   } = {}) {
     this.rng = rng;
     this.seed = seed;
@@ -122,7 +132,6 @@ export class Match {
     this.dashCooldown = sanitizeDashCooldown(dashCooldown);
     this.dashSpeed = Number.isFinite(dashSpeed) ? clamp(dashSpeed, 100, 700) : TACTICAL.dash.speed;
     this.stocks = STOCK_OPTIONS.includes(Number(stocks)) ? Number(stocks) : STOCKS_DEFAULT;
-    this.teamTargets = Object.freeze({ cyan: Math.min(TEAM_SIZE, Math.max(1, Number(teamTargets?.cyan) || TEAM_SIZE)), coral: Math.min(TEAM_SIZE, Math.max(1, Number(teamTargets?.coral) || TEAM_SIZE)) });
     // ── arena, campo de batalla y colina PROPIAS de esta partida ────────────
     // Nunca se usan los objetos globales WORLD/HILL para simular: cada Match
     // posee su `this.world` y su `this.hill`, así dos salas no se pisan.
@@ -161,12 +170,14 @@ export class Match {
     this.winner = null;
     this.winReason = null;
     this.winnerId = null;      // en ffa: piloto ganador
+    this.arcadeEndless = false; // Arcade 2.0: seguir tras el jefe final (anfitrión)
     this.hillStatus = 'idle';
     this.hillCounts = { cyan: 0, coral: 0 };
     this.ids = { player: 0, bullet: 0, asteroid: 0, pickup: 0, cover: 0, pad: 0, smoke: 0 };
     this.botModelSeq = 0;      // los bots recorren todo el catálogo cosmético
     this.respawnTimer = 0;
     this.chaosDropTimer = 0;
+    this.resetChaosState();
     this.roundNumber = 1;
     this.wave = 0;             // arcade: oleada actual (1..wavesToWin)
     this.lives = 0;            // arcade: reserva común de reapariciones
@@ -192,6 +203,11 @@ export class Match {
     return tacticalActive(this.tacticalProfile, this.mode);
   }
 
+  /** Apuntado (clic derecho / LT): táctico, y Francotiradores siempre. */
+  get aimActive() {
+    return this.tacticalActive || this.mode === 'asteroids';
+  }
+
   get barrelRollActive() {
     return this.tacticalProfile === true && (this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks');
   }
@@ -209,6 +225,9 @@ export class Match {
    *    geometría (autoridad de rectángulos, zonas, pads y spawns).
    */
   ensureCovers() {
+    this.mapFeatures = this.battlefield === 'orbit' || this.battlefield === 'citadel'
+      ? {}
+      : buildBattlefield(this.battlefield, this.world, this.seed)?.features ?? {};
     this.pads = [];
     this.ids.pad = 0;
     this.ids.cover = 0;
@@ -691,7 +710,7 @@ export class Match {
       return added;
     }
     for (const team of TEAMS) {
-      while (this.listTeam(team).length < this.teamTargets[team]) {
+      while (this.listTeam(team).length < TEAM_SIZE) {
         this.addBot(team);
         added += 1;
       }
@@ -810,6 +829,7 @@ export class Match {
 
   clearBuffs(p) {
     for (const type of BUFF_TYPES) p.buffs[type] = 0;
+    p.potato = null;
     p.speedBoost = 1;
   }
 
@@ -830,6 +850,10 @@ export class Match {
    * lados en `orbit`/modos sin equipos reales.
    */
   pickSpawn(p) {
+    // Caos Orbital es todos contra todos: los "equipos" cyan/coral solo
+    // reparten huecos, así que aparecer en el ancla del equipo dejaba a
+    // cuatro rivales en el mismo círculo de 90 px (campeo de spawn).
+    if (this.mode === 'chaos') return this.pickChaosSpawn(p);
     const anchors = this.spawns;
     if (anchors && (p.team === 'cyan' || p.team === 'coral') && anchors[p.team]) {
       const base = anchors[p.team];
@@ -867,6 +891,65 @@ export class Match {
     return p;
   }
 
+  /**
+   * Spawn seguro de Caos Orbital: se prueban candidatos (anclas del mapa y
+   * puntos al azar por toda la arena), se descartan los que caen en una
+   * cobertura o sobre una roca y se elige el más alejado de los rivales vivos,
+   * premiando que una cobertura corte la línea de tiro. Usa this.rng, así que
+   * sigue siendo determinista con semilla.
+   */
+  pickChaosSpawn(p) {
+    const w = this.world;
+    const margin = SHIP.radius + 18;
+    const enemies = this.list().filter((o) => o.id !== p.id && o.alive);
+    const candidates = [];
+    for (const base of Object.values(this.spawns ?? {})) {
+      if (!base || !Number.isFinite(base.x) || !Number.isFinite(base.y)) continue;
+      const ang = this.rng() * Math.PI * 2;
+      const dist = this.rng() * 90;
+      candidates.push({ x: wrap(base.x + Math.cos(ang) * dist, w.w), y: wrap(base.y + Math.sin(ang) * dist, w.h) });
+    }
+    for (let i = 0; i < 18; i++) {
+      candidates.push({ x: margin + this.rng() * (w.w - margin * 2), y: margin + this.rng() * (w.h - margin * 2) });
+    }
+    if (this.mapFeatures?.zone) {
+      for (let i = 0; i < 8; i++) {
+        const z = this.zoneState();
+        const a = this.rng() * Math.PI * 2;
+        const d = Math.sqrt(this.rng()) * Math.max(0, Math.min(z.r - 70, w.w));
+        candidates.push({ x: wrap(z.x + Math.cos(a) * d, w.w), y: wrap(z.y + Math.sin(a) * d, w.h) });
+      }
+    }
+    const zone = this.zoneState();
+    const well = this.mapFeatures?.well;
+    const blocked = (c) => this.covers.some((cv) => this.coverContactAt(c.x, c.y, margin, cv))
+      || this.asteroids.some((a) => torusDistance(c.x, c.y, a.x, a.y, w) <= ASTEROID_SIZES[a.size].r + margin + 30)
+      || (zone && torusDistance(c.x, c.y, zone.x, zone.y, w) > zone.r - 60)
+      || (well && torusDistance(c.x, c.y, well.x, well.y, w) < well.core * 3);
+    let best = null;
+    let bestScore = -Infinity;
+    for (const c of candidates) {
+      if (blocked(c)) continue;
+      let score = 0;
+      if (enemies.length > 0) {
+        let nearest = Infinity;
+        let exposed = 0;
+        for (const e of enemies) {
+          const d = torusDistance(c.x, c.y, e.x, e.y, w);
+          nearest = Math.min(nearest, d);
+          // Un rival cercano con línea de tiro limpia pesa más que uno tapado.
+          if (d < 700 && !this.losBlocked(c.x, c.y, e.x, e.y, this.covers)) exposed += 1;
+        }
+        score = Math.min(nearest, 1400) - exposed * 220;
+      }
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    if (!best) return chooseSpawn(null, this.rng, 'ffa', w);
+    // Mirando hacia el centro de la arena: nunca de cara a la pared del borde.
+    const { dx, dy } = torusDelta(best.x, best.y, w.w / 2, w.h / 2, w);
+    return { x: best.x, y: best.y, angle: Math.atan2(dy, dx) };
+  }
+
   spawnPlayer(p) {
     const spawn = this.pickSpawn(p);
     p.x = spawn.x;
@@ -875,6 +958,8 @@ export class Match {
     p.vy = 0;
     p.angle = spawn.angle;
     p.hp = SHIP.maxHp;
+    if (this.mode === 'asteroids3') p.hits = KNOCKOUT.hits;
+    p.knockSpeed = 0;
     p.alive = true;
     p.fireCd = 0;
     p.boostCd = 0;
@@ -890,11 +975,18 @@ export class Match {
     this.resetLifeLoadout(p);
     this.clearBuffs(p);
     this.clearDowned(p);
-    p.protectUntil = this.time + PROTECT_SECONDS;
+    p.protectUntil = this.time + (this.mode === 'chaos' ? CHAOS.protectSeconds : PROTECT_SECONDS);
+    if (this.mode === 'chaos' && this.phase === 'playing') {
+      // Cada vida arranca con un empujón aleatorio de unos segundos.
+      const pool = CHAOS.spawnBuffPool;
+      const buff = pool[Math.floor(this.rng() * pool.length)];
+      p.buffs[buff] = Math.max(p.buffs[buff], CHAOS.spawnBuffSeconds);
+      p.spawnBuff = buff;
+    }
     // Nunca debe aparecer dentro de una cobertura: si el azar lo deja debajo,
     // se empuja fuera de forma resuelta y determinista.
     if (this.tacticalActive) this.resolveCoverCollisions(p);
-    this.emit({ k: 'respawn', x: Math.round(p.x), y: Math.round(p.y), team: p.team });
+    this.emit({ k: 'respawn', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team });
   }
 
   startMatch() {
@@ -920,6 +1012,7 @@ export class Match {
     this.superCore = null;
     this.respawnTimer = 0;
     this.chaosDropTimer = 0;
+    this.resetChaosState();
     // La colina vuelve al centro y su temporizador arranca de cero con la
     // configuración vigente (el rematch conserva arena/hillSeconds).
     this.resetHill();
@@ -930,6 +1023,7 @@ export class Match {
     if (this.mode === 'arcade') {
       this.lives = ARCADE.sharedLives;
       this.asteroids = [];
+      this.resetArcade2();
       this.startWave(1);
     } else {
       this.lives = 0;
@@ -948,8 +1042,8 @@ export class Match {
       this.spawnPlayer(p);
       p.kills = 0;
       p.deaths = 0;
-      p.lives = this.mode === 'stocks' ? this.stocks : this.mode === 'asteroids' ? 3 : 0;
-      p.hits = this.mode === 'asteroids3' ? 3 : 0;
+      p.lives = this.mode === 'stocks' ? this.stocks : this.mode === 'asteroids' ? SNIPER_DUEL.lives : this.mode === 'asteroids3' ? KNOCKOUT.lives : 0;
+      p.hits = this.mode === 'asteroids3' ? KNOCKOUT.hits : 0;
       p.captures = 0;
       this.clearBuffs(p);
     }
@@ -975,6 +1069,7 @@ export class Match {
     this.lives = 0;
     this.waveTimer = 0;
     this.chaosDropTimer = 0;
+    this.resetChaosState();
     for (const p of this.list()) {
       p.alive = false;
       p.hp = SHIP.maxHp;
@@ -1050,7 +1145,18 @@ export class Match {
     this.stepAsteroids(dt);
     this.stepSuperCore(dt);
     this.stepPickups(dt);
-    if (this.mode === 'chaos') this.stepChaosDrops(dt);
+    if (this.mode === 'chaos') {
+      this.stepChaosSurge(dt);
+      this.stepChaosDrops(dt);
+    }
+    if (this.fullArsenal) {
+      this.stepVortices(dt);
+      this.stepChaosContacts(dt);
+      this.stepDecoys(dt);
+      this.stepMayhem(dt);
+    }
+    if (this.mode === 'arcade') this.stepArcade(dt);
+    if (this.phase === 'playing') this.stepMapFeatures(dt);
     this.stepSmokes(dt);
     this.stepPads(dt);
     if (this.mode === 'arcade') this.stepWaves(dt);
@@ -1061,7 +1167,12 @@ export class Match {
       this.checkArcadeOutcome();
       return;
     }
-    if (this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks') {
+    if (this.mode === 'stocks') {
+      const r = this.checkStocksOutcome();
+      if (r) this.endMatch(r.winner, r.reason, r.id);
+      return;
+    }
+    if (this.mode === 'asteroids' || this.mode === 'asteroids3') {
       const outcome = this.checkAsteroidsOutcome();
       if (outcome) this.endMatch(outcome, outcome === 'draw' ? 'time' : 'lives');
       return;
@@ -1076,12 +1187,40 @@ export class Match {
   }
 
   winnerIdFor(outcome) {
-    if (this.mode !== 'ffa' || outcome.winner === 'draw') return null;
+    if ((this.mode !== 'ffa' && this.mode !== 'chaos') || outcome.winner === 'draw') return null;
     return this.ffaLeader ?? null;
   }
 
+  /** ¿Sigue en juego? (vivo, derribado o esperando una reaparición que SÍ llega). */
+  inPlay(p) {
+    return p.alive || p.downed === true || p.respawnAt - this.time < ELIMINATED_AFTER;
+  }
+
+  /** Modos con vidas: sin vidas (o sin impactos en Knockout) no se reaparece. */
+  outOfLives(p) {
+    if (this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks') return (p.lives ?? 0) <= 0;
+    return false;
+  }
+
+  /** Stocks: cada piloto por su cuenta; gana el último en pie. */
+  checkStocksOutcome() {
+    const all = this.list();
+    const standing = all.filter((p) => this.inPlay(p));
+    if (all.length < 2) return null;
+    if (standing.length === 1) return { winner: standing[0].team, id: standing[0].id, reason: 'lives' };
+    if (standing.length === 0) return { winner: 'draw', id: null, reason: 'lives' };
+    if (this.timeLeft > 0) return null;
+    // Tiempo: más vidas, luego más bajas, luego menos muertes.
+    const ranked = [...standing].sort((a, b) => (b.lives ?? 0) - (a.lives ?? 0) || b.kills - a.kills || a.deaths - b.deaths);
+    const [first, second] = ranked;
+    if (second && (first.lives ?? 0) === (second.lives ?? 0) && first.kills === second.kills && first.deaths === second.deaths) {
+      return { winner: 'draw', id: null, reason: 'time' };
+    }
+    return { winner: first.team, id: first.id, reason: 'time' };
+  }
+
   checkAsteroidsOutcome() {
-    const teams = new Set(this.list().filter((p) => this.mode === 'asteroids3' ? (p.hits > 0 && p.alive) : (p.lives > 0 || p.alive)).map((p) => p.team));
+    const teams = new Set(this.list().filter((p) => this.inPlay(p)).map((p) => p.team));
     const cyan = teams.has('cyan');
     const coral = teams.has('coral');
     if (cyan && coral) {
@@ -1128,7 +1267,14 @@ export class Match {
 
       if (p.bot) this.botThink(p, dt);
       const input = p.input;
-      p.speedBoost = p.buffs.overdrive > 0 ? POWERUP.overdriveFactor : 1;
+      // Knockout: el tope abierto por un golpe cae al ritmo de la fricción
+      // (la nave vuela libre) y se cierra al volver a velocidad normal.
+      if (p.knockSpeed > 0) {
+        p.knockSpeed *= Math.exp(-SHIP.damping * dt);
+        if (p.knockSpeed <= SHIP.maxSpeed) p.knockSpeed = 0;
+      }
+      p.speedBoost = (p.buffs.overdrive > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(p.buffs);
+      if (this.mode === 'arcade' && p.upgrades?.speed) p.speedBoost *= 1 + 0.1 * p.upgrades.speed;
 
       // Modelo cosmético: persistente por jugador; solo se cambia si el cliente
       // manda un identificador válido (el saneador ya lo garantiza).
@@ -1140,7 +1286,7 @@ export class Match {
       if (this.tacticalActive) this.applyWeaponSelection(p, input);
 
       // Apuntado (LT/L2): carga autoritativa y orientación por `aimAngle`.
-      this.setAiming(p, this.tacticalActive && input?.aim === true && Number.isFinite(input.aimAngle), dt);
+      this.setAiming(p, this.aimActive && input?.aim === true && Number.isFinite(input.aimAngle), dt);
 
       // Esquiva lateral autoritativa. Con enfriamiento 0 (prototipo Zero Dash)
       // una NUEVA pulsación o un cambio de dirección reinicia el impulso aunque
@@ -1183,8 +1329,12 @@ export class Match {
       // Vuelo: en modos Clásicos (FFA/arcade, `tac.on` false) el input se filtra
       // a los 6 campos LEGACY. Así un cliente malicioso no puede habilitar
       // apuntado ni strafe en partidas donde esa física no existe.
-      const flightBase = this.tacticalActive ? input : legacyFlight(input);
-      const flight = p.buffs.jam > 0 ? { ...flightBase, boost: false } : flightBase;
+      const flightBase = this.tacticalActive ? input : this.aimActive ? aimFlight(input) : legacyFlight(input);
+      let flight = p.buffs.jam > 0 ? { ...flightBase, boost: false } : flightBase;
+      if (p.buffs.inverted > 0) {
+        // Granada gravitatoria: giro y desplazamiento lateral invertidos.
+        flight = { ...flight, rot: -(Number(flight.rot) || 0), moveX: -(Number(flight.moveX) || 0), moveY: -(Number(flight.moveY) || 0) };
+      }
       stepShip(p, flight, dt, this.world);
 
       // Impulsos (esquiva y rebote): se aplican DESPUÉS de la física normal para
@@ -1212,7 +1362,13 @@ export class Match {
 
       if (this.tacticalActive) this.resolveCoverCollisions(p);
 
-      if (input.fire && p.fireCd <= 0) this.firePlayer(p);
+      if (input.fire && p.fireCd <= 0) {
+        // Caos: disparar cancela la protección de aparición (nada de campear
+        // invulnerable).
+        if (this.mode === 'chaos' && p.protectUntil > this.time) p.protectUntil = this.time;
+        this.firePlayer(p);
+        if (this.mode === 'arcade' && p.upgrades?.rate) p.fireCd *= 1 - 0.15 * p.upgrades.rate;
+      }
     }
   }
 
@@ -1430,6 +1586,26 @@ export class Match {
    * munición, cae a la base: nunca se dispara gratis.
    */
   firePlayer(p) {
+    // Duelos de precisión: los bots fallan algo (si no, una bala casi
+    // instantánea siempre acierta y las partidas duran segundos).
+    if (p.bot && (this.mode === 'asteroids' || this.mode === 'asteroids3')) {
+      const jitter = this.mode === 'asteroids' ? ((p.aimCharge01 ?? 0) >= 1 ? 0.03 : 0.11) : 0.16;
+      const angle = p.angle;
+      p.angle = angle + (this.rng() * 2 - 1) * jitter;
+      try { return this.firePlayerAimed(p); } finally { p.angle = angle; }
+    }
+    return this.firePlayerAimed(p);
+  }
+
+  firePlayerAimed(p) {
+    if (this.mode === 'asteroids') return this.fireDuelRifle(p);
+    if (this.mode === 'asteroids3') {
+      // Knockout: cadencia pausada y pocas balas en vuelo.
+      if (this.bullets.filter((b) => b.owner === p.id).length >= KNOCKOUT.maxLive) { p.fireCd = 0.1; return 0; }
+      const n = this.fireAuto(p);
+      if (n > 0) p.fireCd = Math.max(p.fireCd, KNOCKOUT.cooldown);
+      return n;
+    }
     const weapon = this.tacticalActive ? p.weapon : WEAPON_DEFAULT;
     if (weapon === 'plasma') return this.firePlasma(p);
     if (weapon === 'sniper') {
@@ -1447,18 +1623,30 @@ export class Match {
 
   /** Cañón automático clásico (con cadencias y topes por buff). */
   fireAuto(p) {
-    const special = p.buffs.mine > 0 ? { speed: 0, life: 8, damage: 90, radius: 6, kind: 'mine' }
+    // Caos total: nuclear, racimo, riel y lanzallamas tienen su propio disparo.
+    const mega = this.fireMayhem(p);
+    if (mega !== null) return mega;
+    const R = CHAOS.ricochet;
+    const V = CHAOS.vortex;
+    const C = CHAOS.chain;
+    const G = CHAOS.gravity;
+    const special = p.buffs.vortex > 0 ? { speed: V.speed, life: V.life, damage: 0, radius: 10, kind: 'vortex' }
+      : p.buffs.gravity > 0 ? { speed: G.speed, life: G.life, damage: 0, radius: 8, kind: 'gravity' }
+      : p.buffs.chain > 0 ? { speed: C.speed, life: C.life, damage: C.damage, kind: 'chain' }
+      : p.buffs.ricochet > 0 ? { speed: R.speed, life: R.life, damage: R.damage, kind: 'ricochet' }
+      : p.buffs.mine > 0 ? { speed: 0, life: 8, damage: 90, radius: 6, kind: 'mine' }
       : p.buffs.nova > 0 ? { speed: 360, life: 1.25, damage: 0, radius: 9, kind: 'nova' }
       : p.buffs.laser > 0 ? { speed: 1800, life: .18, damage: 14, kind: 'laser' }
       : p.buffs.homing > 0 ? { speed: 520, life: 2.2, damage: 28, kind: 'homing' }
+      : (p.buffs.ascend ?? 0) > 0 ? { speed: 980, life: 0.85, damage: BULLET.damage, radius: 5, kind: 'ki' }
       : null;
-    const rapid = p.buffs.rapid > 0;
-    const spread = p.buffs.spread > 0;
-    const barrage = p.buffs.barrage > 0;
-    const cooldown = p.buffs.heavy > 0 ? .11 : rapid ? POWERUP.rapidCooldown : barrage ? .32 : special ? .34 : BULLET.cooldown;
-    const maxLive = barrage ? POWERUP.spreadMaxLive : rapid ? POWERUP.rapidMaxLive : spread ? POWERUP.spreadMaxLive : BULLET.maxLive;
+    // Cadencia, tope y balas por disparo: perfil compartido con el cliente.
+    const { barrage, cooldown, maxLive, shots } = autoShotProfile(p.buffs);
+    if (special?.kind === 'vortex' && this.vortices.length >= V.maxActive) {
+      p.fireCd = 0.3;
+      return 0;
+    }
     const live = this.bullets.filter((b) => b.owner === p.id).length;
-    const shots = barrage ? POWERUP.barrageCount : spread ? POWERUP.spreadCount : 1;
     const capacity = Math.max(0, Math.min(maxLive - live, BULLET.maxTotal - this.bullets.length));
 
     if (capacity <= 0) {
@@ -1471,11 +1659,35 @@ export class Match {
       const offset = n > 1 ? (i - (n - 1) / 2) * angle : 0;
       const b = spawnBullet(p, ++this.ids.bullet, offset, this.world, special ?? (p.buffs.heavy > 0 ? { damage: 12, kind: 'heavy' } : undefined));
       if (b.kind === 'nova') b.blast = { radius: POWERUP.novaRadius, damage: POWERUP.novaDamage, coverDamage: POWERUP.novaCoverDamage, label: 'nova' };
-      this.bullets.push(b);
-      this.emit({ k: 'shoot', x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: b.kind === 'auto' ? undefined : b.kind });
+      if (b.kind === 'ricochet') b.bounces = R.bounces;
+      this.pushOwnBullet(p, b);
+      // Un solo evento por ráfaga (triple/andanada): el cliente lo usa para
+      // sonar una vez y `n` dice cuántas balas salieron.
+      if (i === 0) this.emit({ k: 'shoot', id: p.id, x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: b.kind === 'auto' ? undefined : b.kind, n: n > 1 ? n : undefined });
     }
     p.fireCd = cooldown;
     return n;
+  }
+
+  /**
+   * Francotiradores: el rifle de KOTH sin munición. Una bala viva por piloto;
+   * 110 con la mira fija y 60 a la cadera (`ARSENAL.sniper`).
+   */
+  fireDuelRifle(p) {
+    const A = ARSENAL.sniper;
+    if (this.bullets.some((b) => b.owner === p.id) || this.bullets.length >= BULLET.maxTotal) {
+      p.fireCd = 0.1;
+      return 0;
+    }
+    const aimed = (p.aimCharge01 ?? 0) >= 1;
+    const b = spawnBullet(p, ++this.ids.bullet, 0, this.world, {
+      speed: A.speed, life: A.life, damage: aimed ? A.damageAimed : A.damageHip, radius: SNIPER_DUEL.radius, kind: 'sniper',
+    });
+    b.aimed = aimed;
+    this.bullets.push(b);
+    p.fireCd = A.cooldown;
+    this.emit({ k: 'shoot', id: p.id, x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: 'sniper' });
+    return 1;
   }
 
   /**
@@ -1507,7 +1719,7 @@ export class Match {
     p.ammoSniper -= 1;
     if (p.ammoSniper <= 0) p.weapon = WEAPON_DEFAULT;
     p.fireCd = A.cooldown;
-    this.emit({ k: 'shoot', x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: 'sniper' });
+    this.emit({ k: 'shoot', id: p.id, x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: 'sniper' });
     return 1;
   }
 
@@ -1536,7 +1748,7 @@ export class Match {
     p.ammoBoomer -= 1;
     if (p.ammoBoomer <= 0) p.weapon = WEAPON_DEFAULT;
     p.fireCd = A.cooldown;
-    this.emit({ k: 'shoot', x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: 'boomer' });
+    this.emit({ k: 'shoot', id: p.id, x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: 'boomer' });
     return 1;
   }
 
@@ -1594,7 +1806,7 @@ export class Match {
       this.bullets.push(b);
       if (!first) first = b;
     }
-    if (first) this.emit({ k: 'shoot', x: Math.round(first.x), y: Math.round(first.y), team: p.team, w: 'plasma' });
+    if (first) this.emit({ k: 'shoot', id: p.id, x: Math.round(first.x), y: Math.round(first.y), team: p.team, w: 'plasma' });
     p.fireCd = cooldown;
     return n;
   }
@@ -1605,7 +1817,11 @@ export class Match {
       const kind = b.kind ?? 'auto';
       // Proyectiles con detonación propia (boomer / humo): NUNCA dañan al
       // tocar, su efecto lo resuelve su propia deflagración.
-      if (kind === 'boomer' || kind === 'nova') {
+      if (kind === 'vortex' || kind === 'gravity') {
+        if (this.stepVortexShell(b, dt)) survivors.push(b);
+        continue;
+      }
+      if (kind === 'boomer' || kind === 'nova' || kind === 'nuke' || kind === 'cluster' || kind === 'bomblet') {
         if (this.stepBoomer(b, dt)) survivors.push(b);
         continue;
       }
@@ -1615,7 +1831,8 @@ export class Match {
       }
       // Ruta clásica INTACTA (mismo alcance, mismo daño, mismo orden de
       // comprobaciones) para no alterar el comportamiento histórico.
-      if (!this.tacticalActive) {
+      // Arcade 2.0 usa la ruta por subpasos (guiados, minas y enemigos).
+      if (!this.tacticalActive && this.mode !== 'arcade') {
         if (this.stepBulletClassic(b, dt)) survivors.push(b);
         continue;
       }
@@ -1640,14 +1857,15 @@ export class Match {
     const sub = dt / steps;
     for (let s = 0; s < steps; s++) {
       if (b.kind === 'mine') {
-        const target = this.list().find((p) => this.canBulletHit(b, p) && p.alive && torusDistance(b.x, b.y, p.x, p.y, this.world) < 72);
+        const target = this.list().find((p) => this.canBulletHit(b, p) && p.alive && torusDistance(b.x, b.y, p.x, p.y, this.world) < 72)
+          ?? (this.mode === 'arcade' ? this.nearestEnemy(b.x, b.y, 72) : null);
         if (target) {
           this.boomerBlast(b, b.x, b.y);
           return false;
         }
       }
       if (b.kind === 'homing') {
-        const target = this.list().filter((p) => this.canBulletHit(b, p) && p.alive)
+        const target = this.mode === 'arcade' ? this.nearestEnemy(b.x, b.y, 900) : this.list().filter((p) => this.canBulletHit(b, p) && p.alive)
           .sort((a, c) => torusDistance(b.x, b.y, a.x, a.y, this.world) - torusDistance(b.x, b.y, c.x, c.y, this.world))[0];
         if (target) {
           const to = torusDelta(b.x, b.y, target.x, target.y, this.world);
@@ -1658,11 +1876,465 @@ export class Match {
         }
       }
       if (!stepBullet(b, sub, this.world)) return false;
+      if (b.kind === 'ricochet' && this.ricochetOffCover(b)) continue;
       if (this.bulletHitsCover(b)) return false;
       if (this.bulletHitsRock(b)) return false;
+      if (this.mode === 'arcade' && this.bulletHitsEnemy(b)) return false;
       if (this.bulletHitsPlayer(b)) return false;
     }
     return true;
+  }
+
+  /**
+   * Rebotador: al tocar una cobertura se refleja sobre la normal de contacto
+   * (sin dañarla) mientras le queden rebotes. Devuelve true si rebotó.
+   */
+  ricochetOffCover(b) {
+    if ((b.bounces ?? 0) <= 0) return false;
+    const r = b.radius ?? BULLET.radius;
+    for (const c of this.covers) {
+      const hit = this.coverContactAt(b.x, b.y, r, c);
+      if (!hit) continue;
+      const dot = b.vx * hit.nx + b.vy * hit.ny;
+      if (dot < 0) {
+        b.vx -= 2 * dot * hit.nx;
+        b.vy -= 2 * dot * hit.ny;
+      }
+      const push = (Number.isFinite(hit.depth) ? hit.depth : 0) + 1.5;
+      b.x = wrap(b.x + hit.nx * push, this.world.w);
+      b.y = wrap(b.y + hit.ny * push, this.world.h);
+      b.bounces -= 1;
+      // Cada rebote le da algo más de vida para que llegue a su destino.
+      b.life = Math.max(b.life ?? 0, 0.45);
+      this.emit({ k: 'ricochet', x: Math.round(b.x), y: Math.round(b.y) });
+      return true;
+    }
+    return false;
+  }
+
+  /** Proyectil de agujero negro: vuela y se abre al agotarse o al tocar algo. */
+  stepVortexShell(b, dt) {
+    const steps = this.substeps(b, dt);
+    const sub = dt / steps;
+    for (let s = 0; s < steps; s++) {
+      const r = b.radius ?? 10;
+      const alive = stepBullet(b, sub, this.world);
+      if (!alive || this.coverAt(b.x, b.y, r) || this.rockAt(b.x, b.y, r) || this.shipAt(b.x, b.y, r, b.owner)
+        || (this.mode === 'arcade' && this.nearestEnemy(b.x, b.y, r + 20))) {
+        if (b.kind === 'gravity') this.gravityBurst(b);
+        else this.openVortex(b);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  openVortex(b) {
+    const V = CHAOS.vortex;
+    const v = { id: ++this.ids.vortex, x: b.x, y: b.y, owner: b.owner, team: b.team, left: V.duration, tickIn: V.tick };
+    this.vortices.push(v);
+    this.emit({ k: 'vortex', x: Math.round(v.x), y: Math.round(v.y), id: v.owner });
+  }
+
+  /**
+   * Agujeros negros activos: atraen naves rivales, balas y cápsulas; dañan en
+   * pulsos dentro del núcleo y al colapsar estallan en área.
+   */
+  stepVortices(dt) {
+    if (this.vortices.length === 0) return;
+    const V = CHAOS.vortex;
+    const w = this.world;
+    const keep = [];
+    for (const v of this.vortices) {
+      v.left -= dt;
+      v.tickIn -= dt;
+      const pulse = v.tickIn <= 0;
+      if (pulse) v.tickIn += V.tick;
+      if (this.mode === 'arcade') {
+        for (const e of [...this.enemies]) {
+          if (e.boss) {
+            if (pulse && torusDistance(e.x, e.y, v.x, v.y, w) <= V.coreRadius + e.r) this.damageEnemy(e, V.tickDamage * 2, v.owner, v);
+            continue;
+          }
+          const { dx, dy } = torusDelta(e.x, e.y, v.x, v.y, w);
+          const d = Math.hypot(dx, dy);
+          if (d > V.pullRadius || d < 1e-3) continue;
+          const f = V.pull * 1.4 * (1 - d / V.pullRadius) * dt;
+          e.vx += (dx / d) * f;
+          e.vy += (dy / d) * f;
+          if (pulse && d <= V.coreRadius) this.damageEnemy(e, V.tickDamage * 2, v.owner, v);
+        }
+      }
+      for (const p of this.list()) {
+        if (!p.alive || p.id === v.owner || this.mode === 'arcade') continue;
+        const { dx, dy } = torusDelta(p.x, p.y, v.x, v.y, w);
+        const d = Math.hypot(dx, dy);
+        if (d > V.pullRadius || d < 1e-3) continue;
+        const f = V.pull * (1 - d / V.pullRadius) * dt;
+        p.vx += (dx / d) * f;
+        p.vy += (dy / d) * f;
+        if (pulse && d <= V.coreRadius) this.damagePlayer(p, V.tickDamage, v.owner, { x: v.x, y: v.y });
+      }
+      for (const pu of this.pickups) {
+        const { dx, dy } = torusDelta(pu.x, pu.y, v.x, v.y, w);
+        const d = Math.hypot(dx, dy);
+        if (d > V.pullRadius || d < 4) continue;
+        const step = Math.min(d, 140 * dt);
+        pu.x = wrap(pu.x + (dx / d) * step, w.w);
+        pu.y = wrap(pu.y + (dy / d) * step, w.h);
+      }
+      if (v.left > 0) { keep.push(v); continue; }
+      // Colapso: explosión en área (no daña al dueño, igual que el boomer).
+      if (this.mode === 'arcade') this.blastEnemies(v.x, v.y, V.collapseRadius, V.collapseDamage * 1.5, v.owner);
+      for (const p of this.list()) {
+        if (!p.alive || p.id === v.owner || this.mode === 'arcade') continue;
+        if (torusDistance(p.x, p.y, v.x, v.y, w) <= V.collapseRadius) {
+          this.damagePlayer(p, V.collapseDamage, v.owner, { x: v.x, y: v.y });
+        }
+      }
+      this.emit({ k: 'vortex_end', x: Math.round(v.x), y: Math.round(v.y), r: V.collapseRadius });
+    }
+    this.vortices = keep;
+  }
+
+  /** Punto de caída de cápsulas ambiente según el mapa. */
+  ambientDropPoint() {
+    const w = this.world;
+    const f = this.mapFeatures ?? {};
+    if (f.richCenter && this.rng() < 0.5) {
+      const a = this.rng() * Math.PI * 2;
+      const d = (0.35 + this.rng() * 0.65) * f.richCenter.radius;
+      return { x: wrap(f.richCenter.x + Math.cos(a) * d, w.w), y: wrap(f.richCenter.y + Math.sin(a) * d, w.h), rich: true };
+    }
+    if (f.zone) {
+      const z = this.zoneState();
+      const a = this.rng() * Math.PI * 2;
+      const d = Math.sqrt(this.rng()) * Math.max(40, Math.min(z.r - 40, Math.max(w.w, w.h)));
+      return { x: wrap(z.x + Math.cos(a) * d, w.w), y: wrap(z.y + Math.sin(a) * d, w.h) };
+    }
+    return { x: this.rng() * w.w, y: this.rng() * w.h };
+  }
+
+  // ------------------------------------------------- mecánicas de los mapas
+  /** Radio actual de la zona segura (Arena que se encoge). */
+  zoneState() {
+    const z = this.mapFeatures?.zone;
+    if (!z) return null;
+    const cycle = z.full + z.shrink + z.hold;
+    const t = (this.zoneClock ?? 0) % cycle;
+    let r = z.maxR;
+    let stage = 'full';
+    if (t >= z.full + z.shrink) { r = z.minR; stage = 'hold'; }
+    else if (t >= z.full) {
+      const k = (t - z.full) / z.shrink;
+      r = z.maxR + (z.minR - z.maxR) * (k * k * (3 - 2 * k));
+      stage = 'shrink';
+    }
+    return { x: z.x, y: z.y, r, stage, next: cycle - t };
+  }
+
+  stepMapFeatures(dt) {
+    const f = this.mapFeatures ?? {};
+    const w = this.world;
+    if (f.well) {
+      for (const p of this.list()) {
+        if (!p.alive) continue;
+        const { dx, dy } = torusDelta(p.x, p.y, f.well.x, f.well.y, w);
+        const d = Math.hypot(dx, dy);
+        if (d > f.well.radius || d < 1e-3) continue;
+        const k = f.well.pull * (1 - d / f.well.radius) * dt;
+        p.vx += (dx / d) * k;
+        p.vy += (dy / d) * k;
+        if (d < f.well.core) {
+          p.wellTick = (p.wellTick ?? 0) + dt;
+          if (p.wellTick >= 0.5) { p.wellTick = 0; this.damagePlayer(p, f.well.coreDps * 0.5, null, { x: p.x, y: p.y }); }
+        }
+      }
+      for (const pu of this.pickups) {
+        const { dx, dy } = torusDelta(pu.x, pu.y, f.well.x, f.well.y, w);
+        const d = Math.hypot(dx, dy);
+        if (d > f.well.radius || d < f.well.core + 20) continue;
+        pu.x = wrap(pu.x + (dx / d) * 22 * dt, w.w);
+        pu.y = wrap(pu.y + (dy / d) * 22 * dt, w.h);
+      }
+    }
+    if (f.zone) {
+      const before = this.zoneState();
+      this.zoneClock = (this.zoneClock ?? 0) + dt;
+      const z = this.zoneState();
+      if (before.stage !== z.stage) {
+        this.emit({ k: 'zone', stage: z.stage });
+      }
+      this.zonePulse = (this.zonePulse ?? 0) + dt;
+      if (this.zonePulse >= f.zone.pulse) {
+        this.zonePulse = 0;
+        for (const p of this.list()) {
+          if (!p.alive) continue;
+          if (torusDistance(p.x, p.y, z.x, z.y, w) > z.r) this.damagePlayer(p, f.zone.damage, null, { x: p.x, y: p.y });
+        }
+      }
+    }
+    if (f.shift && this.tacticalActive) {
+      this.shiftClock = (this.shiftClock ?? 0) + dt;
+      const left = f.shift.every - this.shiftClock;
+      if (left <= f.shift.warn && !this.shiftWarned) {
+        this.shiftWarned = true;
+        this.emit({ k: 'walls_warn', s: f.shift.warn });
+      }
+      if (left <= 0) {
+        this.shiftClock = 0;
+        this.shiftWarned = false;
+        this.shiftIndex = ((this.shiftIndex ?? 0) + 1) % f.shift.layouts.length;
+        this.covers = f.shift.layouts[this.shiftIndex].map((c) => normalizeCover(c, ++this.ids.cover, w));
+        for (const p of this.list()) if (p.alive) this.resolveCoverCollisions(p);
+        this.emit({ k: 'walls_shift' });
+      }
+    }
+  }
+
+  // ------------------------------------------------- armas v0.5 de Caos
+  /** Cadena eléctrica: salta a los rivales cercanos con línea de visión. */
+  chainArc(b, first) {
+    const C = CHAOS.chain;
+    const pts = [[Math.round(first.x), Math.round(first.y)]];
+    const hit = new Set([first.id]);
+    let from = first;
+    for (let j = 0; j < C.jumps; j++) {
+      let next = null;
+      let bestD = C.range;
+      for (const o of this.list()) {
+        if (hit.has(o.id) || o.id === b.owner || !this.canBulletHit(b, o)) continue;
+        const d = torusDistance(from.x, from.y, o.x, o.y, this.world);
+        if (d < bestD && !this.losBlocked(from.x, from.y, o.x, o.y, this.covers)) { bestD = d; next = o; }
+      }
+      if (!next) break;
+      hit.add(next.id);
+      this.damagePlayer(next, C.jumpDamage, b.owner, { x: next.x, y: next.y });
+      pts.push([Math.round(next.x), Math.round(next.y)]);
+      from = next;
+    }
+    if (pts.length > 1) this.emit({ k: 'chain', pts });
+  }
+
+  /** Granada gravitatoria: invierte los controles de los rivales del área. */
+  gravityBurst(b) {
+    const G = CHAOS.gravity;
+    if (this.mode === 'arcade') {
+      // Contra enemigos: pierden el rumbo y dejan de atacar.
+      for (const e of this.enemies) {
+        if (!e.boss && torusDistance(e.x, e.y, b.x, b.y, this.world) <= G.radius + e.r) e.confused = G.invertSeconds + 1;
+      }
+      this.emit({ k: 'gravity', x: Math.round(b.x), y: Math.round(b.y), r: G.radius });
+      return;
+    }
+    for (const p of this.list()) {
+      if (!p.alive || p.id === b.owner) continue;
+      if (torusDistance(p.x, p.y, b.x, b.y, this.world) > G.radius) continue;
+      if (this.time < p.protectUntil || p.buffs.shield > 0) continue;
+      p.buffs.inverted = Math.max(p.buffs.inverted, G.invertSeconds);
+      this.emit({ k: 'inverted', id: p.id });
+    }
+    this.emit({ k: 'gravity', x: Math.round(b.x), y: Math.round(b.y), r: G.radius });
+  }
+
+  spawnDecoys(p) {
+    const D = CHAOS.decoy;
+    const speed = Math.max(220, Math.hypot(p.vx, p.vy));
+    const base = Math.hypot(p.vx, p.vy) > 40 ? Math.atan2(p.vy, p.vx) : p.angle;
+    for (let i = 0; i < D.count; i++) {
+      const a = base + (i === 0 ? -D.spread : D.spread);
+      this.decoys.push({ id: ++this.ids.decoy, owner: p.id, team: p.team, x: p.x, y: p.y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, angle: a, left: D.seconds });
+    }
+    this.emit({ k: 'decoy', id: p.id, x: Math.round(p.x), y: Math.round(p.y) });
+  }
+
+  stepDecoys(dt) {
+    if (!this.decoys.length) return;
+    const w = this.world;
+    this.decoys = this.decoys.filter((d) => {
+      d.left -= dt;
+      d.x = wrap(d.x + d.vx * dt, w.w);
+      d.y = wrap(d.y + d.vy * dt, w.h);
+      // Un leve zigzag para que no parezca un objeto en línea recta.
+      const turn = Math.sin(this.time * 2 + d.id) * 0.9 * dt;
+      const c = Math.cos(turn), sn = Math.sin(turn);
+      [d.vx, d.vy] = [d.vx * c - d.vy * sn, d.vx * sn + d.vy * c];
+      d.angle = Math.atan2(d.vy, d.vx);
+      if (this.coverAt(d.x, d.y, SHIP.radius)) { d.vx = -d.vx; d.vy = -d.vy; }
+      const owner = this.getPlayer(d.owner);
+      return d.left > 0 && owner?.alive;
+    });
+  }
+
+  bulletHitsDecoy(b) {
+    if (this.mode !== 'chaos') return false; // en Arcade los señuelos son aliados
+    for (let i = 0; i < this.decoys.length; i++) {
+      const d = this.decoys[i];
+      if (d.owner === b.owner) continue;
+      if (torusDistance(b.x, b.y, d.x, d.y, this.world) <= SHIP.radius + (b.radius ?? BULLET.radius)) {
+        this.decoys.splice(i, 1);
+        this.emit({ k: 'decoy_pop', x: Math.round(d.x), y: Math.round(d.y), id: d.owner });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Contactos cuerpo a cuerpo: cuchillas, ariete y bomba caliente. */
+  stepChaosContacts(dt) {
+    const w = this.world;
+    const B = CHAOS.blades;
+    const R = CHAOS.ram;
+    const P = CHAOS.potato;
+    const players = this.list();
+    for (const p of players) {
+      if (!p.alive) continue;
+      p.hitLog = p.hitLog ?? {};
+      if (p.buffs.blades > 0) {
+        for (let i = 0; i < B.count; i++) {
+          const a = this.time * B.spin + (i / B.count) * Math.PI * 2;
+          const bx = p.x + Math.cos(a) * B.orbit;
+          const by = p.y + Math.sin(a) * B.orbit;
+          for (const e of players) {
+            if (e.id === p.id || !e.alive || !areEnemies(this.mode, p, e)) continue;
+            if ((p.hitLog[`b${e.id}`] ?? 0) > this.time) continue;
+            if (torusDistance(bx, by, e.x, e.y, w) > SHIP.radius + B.radius) continue;
+            p.hitLog[`b${e.id}`] = this.time + B.hitEvery;
+            this.damagePlayer(e, B.damage, p.id, { x: bx, y: by });
+          }
+          for (let k = this.decoys.length - 1; k >= 0; k--) {
+            const d = this.decoys[k];
+            if (this.mode === 'chaos' && d.owner !== p.id && torusDistance(bx, by, d.x, d.y, w) <= SHIP.radius + B.radius) {
+              this.decoys.splice(k, 1);
+              this.emit({ k: 'decoy_pop', x: Math.round(d.x), y: Math.round(d.y), id: d.owner });
+            }
+          }
+        }
+      }
+      if (p.buffs.ram > 0) {
+        for (const e of players) {
+          if (e.id === p.id || !e.alive || !areEnemies(this.mode, p, e)) continue;
+          if ((p.hitLog[`r${e.id}`] ?? 0) > this.time) continue;
+          const { dx, dy } = torusDelta(p.x, p.y, e.x, e.y, w);
+          const d = Math.hypot(dx, dy);
+          if (d > SHIP.radius * 2 + 4 || d < 1e-3) continue;
+          p.hitLog[`r${e.id}`] = this.time + R.hitEvery;
+          e.vx += (dx / d) * R.knock;
+          e.vy += (dy / d) * R.knock;
+          this.damagePlayer(e, R.damage, p.id, { x: e.x, y: e.y });
+          this.emit({ k: 'ram', x: Math.round(e.x), y: Math.round(e.y), id: p.id });
+        }
+      }
+      if (p.potato) {
+        p.potato.fuse -= dt;
+        if (p.potato.fuse <= 0) {
+          const from = p.potato.from;
+          p.potato = null;
+          this.emit({ k: 'potato_boom', x: Math.round(p.x), y: Math.round(p.y), id: p.id, r: P.splashRadius });
+          for (const e of players) {
+            if (e.id === p.id || !e.alive) continue;
+            if (torusDistance(p.x, p.y, e.x, e.y, w) <= P.splashRadius) this.damagePlayer(e, P.splashDamage, p.id, { x: p.x, y: p.y });
+          }
+          // Quien te la pasó se lleva la baja; si nadie te la pasó, es tuya.
+          p.protectUntil = Math.min(p.protectUntil, this.time);
+          p.buffs.shield = 0;
+          this.damagePlayer(p, P.damage, from, { x: p.x, y: p.y });
+          continue;
+        }
+        if (p.potato.passAt > this.time) continue;
+        for (const e of players) {
+          if (e.id === p.id || !e.alive || e.potato) continue;
+          if (torusDistance(p.x, p.y, e.x, e.y, w) > SHIP.radius * 2 + 6) continue;
+          e.potato = { fuse: Math.max(P.minFuse, p.potato.fuse), from: p.id, passAt: this.time + P.passEvery };
+          p.potato = null;
+          this.emit({ k: 'potato_pass', id: e.id, from: p.id, x: Math.round(e.x), y: Math.round(e.y) });
+          break;
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------- ritmo de Caos Orbital
+  resetChaosState() {
+    this.resetMayhem();
+    this.chaosSurge = 0;
+    this.chaosSurgeClock = 0;
+    this.chaosFinal = false;
+    this.vortices = [];
+    this.decoys = [];
+    this.zoneClock = 0;
+    this.zonePulse = 0;
+    this.shiftClock = 0;
+    this.shiftWarned = false;
+    this.shiftIndex = 0;
+    if (!this.ids) return;
+    this.ids.vortex = this.ids.vortex ?? 0;
+    this.ids.decoy = this.ids.decoy ?? 0;
+    for (const p of this.list()) { this.resetStreak(p); p.potato = null; }
+  }
+
+  resetStreak(p) {
+    p.streak = 0;
+    p.multi = 0;
+    p.lastKillAt = -Infinity;
+  }
+
+  /** Pico de Energía: cada `surgeEvery` s de juego, `surgeSeconds` de locura. */
+  stepChaosSurge(dt) {
+    if (this.phase !== 'playing') return;
+    if (this.chaosSurge > 0) {
+      this.chaosSurge = Math.max(0, this.chaosSurge - dt);
+      if (this.chaosSurge === 0) this.emit({ k: 'surge_end' });
+      return;
+    }
+    this.chaosSurgeClock += dt;
+    if (this.chaosSurgeClock < CHAOS.surgeEvery) return;
+    this.chaosSurgeClock = 0;
+    this.chaosSurge = CHAOS.surgeSeconds;
+    this.chaosDropTimer = CHAOS.surgeAmbientEvery;
+    // Las cápsulas que ya están en el mapa también se vuelven doradas.
+    for (const pu of this.pickups) if (!CHAOS_HAZARDS.includes(pu.type)) pu.golden = true;
+    this.emit({ k: 'surge', s: CHAOS.surgeSeconds });
+  }
+
+  /** Mecánicas del mapa para el cliente (pozo, zona segura, muros que cambian). */
+  mapFeaturesSnapshot() {
+    const f = this.mapFeatures ?? {};
+    const out = {};
+    if (f.well) out.well = [r2(f.well.x), r2(f.well.y), r2(f.well.radius), r2(f.well.core)];
+    if (f.zone) { const z = this.zoneState(); out.zone = [r2(z.x), r2(z.y), r2(z.r), z.stage, r1(z.next)]; }
+    if (f.shift && this.tacticalActive) out.shift = r1(Math.max(0, f.shift.every - (this.shiftClock ?? 0)));
+    return Object.keys(out).length ? out : null;
+  }
+
+  /** Piloto con la recompensa (racha más alta >= umbral), o null. */
+  chaosBountyId() {
+    let best = null;
+    for (const p of this.list()) {
+      if ((p.streak ?? 0) < CHAOS.bountyStreak) continue;
+      if (!best || p.streak > best.streak) best = p;
+    }
+    return best?.id ?? null;
+  }
+
+  /** Contabiliza una baja de Caos: rachas, multibajas y recompensa. */
+  registerChaosKill(victim, killer) {
+    const bountyBefore = this.chaosBountyId();
+    const victimStreak = victim.streak ?? 0;
+    this.resetStreak(victim);
+    if (!killer || killer.id === victim.id) return;
+    if (bountyBefore === victim.id) {
+      killer.kills += CHAOS.bountyBonus;
+      this.emit({ k: 'bounty_claimed', id: killer.id, victim: victim.id, n: victimStreak });
+    }
+    killer.streak = (killer.streak ?? 0) + 1;
+    killer.multi = this.time - (killer.lastKillAt ?? -Infinity) <= CHAOS.multiWindow ? (killer.multi ?? 0) + 1 : 1;
+    killer.lastKillAt = this.time;
+    if (killer.multi >= 2) this.emit({ k: 'multi', id: killer.id, n: killer.multi });
+    if (killer.streak === CHAOS.streakHot) this.emit({ k: 'streak', id: killer.id, n: killer.streak });
+    if (killer.streak >= CHAOS.bountyStreak && this.chaosBountyId() === killer.id && bountyBefore !== killer.id) {
+      this.emit({ k: 'bounty', id: killer.id, n: killer.streak });
+    }
   }
 
   /**
@@ -1691,7 +2363,7 @@ export class Match {
         this.boomerBlast(b, b.x, b.y);
         return false;
       }
-      if (this.shipAt(b.x, b.y, radius, b.owner)) {
+      if (this.shipAt(b.x, b.y, radius, b.owner) || (this.mode === 'arcade' && this.nearestEnemy(b.x, b.y, radius + 20))) {
         this.boomerBlast(b, b.x, b.y);
         return false;
       }
@@ -1768,12 +2440,15 @@ export class Match {
     const shot = { owner: b.owner, team: b.team };
     for (const p of this.list()) {
       const self = p.id === b.owner;
+      if (self && A.noSelf) continue;
       if (!self && !this.isHostileShot(shot, p)) continue;
       if (!p.alive && !p.downed) continue;
-      if (torusDistance(x, y, p.x, p.y, world) > A.radius + SHIP.radius) continue;
+      if (torusDistance(x, y, p.x, p.y, world) > A.radius + this.shipRadius(p)) continue;
       if (this.losBlocked(x, y, p.x, p.y, walls)) continue;
       this.damagePlayer(p, A.damage, b.owner, { x, y });
     }
+
+    if (this.mode === 'arcade') this.blastEnemies(x, y, A.radius, A.damage, b.owner);
 
     // Coberturas: pueden caer varias a la vez.
     for (const c of [...this.covers]) {
@@ -1789,7 +2464,8 @@ export class Match {
       }
     }
 
-    this.emit({ k: 'blast', id: b.owner, x: Math.round(x), y: Math.round(y), team: b.team, w: A.label ?? 'boomer' });
+    this.emit({ k: 'blast', id: b.owner, x: Math.round(x), y: Math.round(y), team: b.team, w: A.label ?? 'boomer', r: Math.round(A.radius) });
+    this.afterBlast(b, x, y);
     return true;
   }
 
@@ -1894,7 +2570,7 @@ export class Match {
     for (const p of this.list()) {
       if (p.id === excludeId) continue;
       if (!p.alive && !p.downed) continue;
-      if (torusDistance(x, y, p.x, p.y, this.world) <= SHIP.radius + r) return p;
+      if (torusDistance(x, y, p.x, p.y, this.world) <= this.shipRadius(p) + r) return p;
     }
     return null;
   }
@@ -1958,9 +2634,10 @@ export class Match {
     const world = this.world;
     const r = b.radius ?? BULLET.radius;
     const damage = b.damage ?? BULLET.damage;
+    if (this.bulletHitsDecoy(b)) return true;
     for (const p of this.list()) {
       if (!this.canBulletHit(b, p)) continue;
-      if (torusDistance(b.x, b.y, p.x, p.y, world) <= SHIP.radius + r) {
+      if (torusDistance(b.x, b.y, p.x, p.y, world) <= this.shipRadius(p) + r) {
         // Barrel roll: durante la animación la bala se repele/consume y no
         // aplica daño. El cooldown sigue siendo autoritativo en el servidor.
         if ((this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks') && p.dashTimer > 0) {
@@ -1968,6 +2645,7 @@ export class Match {
           return true;
         }
         this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y });
+        if (b.kind === 'chain') this.chainArc(b, p);
         return true;
       }
     }
@@ -2006,7 +2684,7 @@ export class Match {
       for (const a of this.asteroids) {
         const radius = ASTEROID_SIZES[a.size].r;
         const d = torusDistance(p.x, p.y, a.x, a.y, world);
-        if (d > radius + SHIP.radius) continue;
+        if (d > radius + this.shipRadius(p)) continue;
         const { dx, dy } = torusDelta(a.x, a.y, p.x, p.y, world);
         const len = Math.hypot(dx, dy) || 1;
         const push = 240;
@@ -2017,8 +2695,10 @@ export class Match {
         a.hp -= ASTEROID_SIZES[a.size].damage * 1.4;
         // Un choque de nave NO genera powerups: solo caen de asteroides
         // destruidos por disparos.
+        if (p.buffs.ram > 0) a.hp -= ASTEROID_SIZES[a.size].damage * 2;
         if (a.hp <= 0) this.destroyAsteroid(a, null);
-        this.damagePlayer(p, ASTEROID_SIZES[a.size].damage, null, { x: p.x, y: p.y });
+        // Con Ariete la nave embiste las rocas sin recibir daño.
+        if (p.buffs.ram <= 0) this.damagePlayer(p, ASTEROID_SIZES[a.size].damage, null, { x: p.x, y: p.y });
         break;
       }
     }
@@ -2029,7 +2709,8 @@ export class Match {
     this.respawnTimer += dt;
     if (this.respawnTimer < ASTEROID_RESPAWN_EVERY) return;
     this.respawnTimer = 0;
-    if (this.asteroids.length < ASTEROID_TARGET_COUNT) this.spawnAsteroid(0);
+    const target = Math.round(ASTEROID_TARGET_COUNT * (this.mapFeatures?.asteroidFactor ?? 1));
+    if (this.asteroids.length < target) this.spawnAsteroid(0);
   }
 
   stepHill(dt) {
@@ -2063,20 +2744,29 @@ export class Match {
       return;
     }
     if (this.mode === 'ffa') {
-      const sorted = this.list().sort((a, b) => b.kills - a.kills || b.deaths - a.deaths);
+      const sorted = this.list().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
       this.ffaLeader = sorted[0]?.id ?? null;
       this.score.cyan = sorted[0]?.kills ?? 0;
       this.score.coral = sorted[1]?.kills ?? 0;
       return;
     }
     if (this.mode === 'chaos') {
-      const sorted = this.list().sort((a, b) => b.kills - a.kills || b.deaths - a.deaths);
+      const sorted = this.list().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
       this.ffaLeader = sorted[0]?.id ?? null;
       this.score.cyan = sorted[0]?.kills ?? 0;
       this.score.coral = sorted[1]?.kills ?? 0;
       return;
     }
-    if (this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks') {
+    if (this.mode === 'stocks') {
+      // Marcador de supervivencia: pilotos en pie / pilotos totales.
+      const all = this.list();
+      this.score.cyan = all.filter((p) => this.inPlay(p)).length;
+      this.score.coral = all.length;
+      const lead = [...all].sort((a, b) => (b.lives ?? 0) - (a.lives ?? 0) || b.kills - a.kills)[0];
+      this.ffaLeader = lead?.id ?? null;
+      return;
+    }
+    if (this.mode === 'asteroids' || this.mode === 'asteroids3') {
       this.score.cyan = this.teamKills.cyan;
       this.score.coral = this.teamKills.coral;
     }
@@ -2152,16 +2842,20 @@ export class Match {
   // ------------------------------------------------------------------ pickups
   /** Drop autoritativo: probabilidad por roca destruida a tiros y tope activo. */
   maybeDrop(a) {
+    if (this.mode === 'asteroids') return null; // Francotiradores: solo rifle
     const maxActive = this.mode === 'chaos' ? POWERUP.chaosMaxActive : POWERUP.maxActive;
     if (this.pickups.length >= maxActive) return null;
     const chance = this.mode === 'chaos' ? POWERUP.chaosDropChance : POWERUP.dropChance;
     if (this.rng() >= chance) return null;
     const pool = this.mode === 'chaos' ? POWERUP_TYPES : POWERUP_TYPES.slice(0, 4);
-    const type = pool[Math.floor(this.rng() * pool.length)] ?? 'repair';
+    const chaosPick = () => pickChaosPowerup(this.rng, { noHazards: this.chaosSurge > 0 });
+    const type = this.mode === 'chaos' ? chaosPick()
+      : this.mode === 'arcade' ? this.pickArcadePowerup()
+      : pool[Math.floor(this.rng() * pool.length)] ?? 'repair';
     const first = this.spawnPickup(a.x, a.y, type);
     // En Caos, una parte de las rocas suelta un segundo objeto cercano.
     if (this.mode === 'chaos' && this.rng() < 0.46 && this.pickups.length < maxActive) {
-      const second = pool[Math.floor(this.rng() * pool.length)] ?? 'repair';
+      const second = chaosPick();
       this.spawnPickup(a.x + rand(this.rng, -34, 34), a.y + rand(this.rng, -34, 34), second);
     }
     return first;
@@ -2169,6 +2863,9 @@ export class Match {
 
   spawnPickup(x, y, type) {
     const pu = { id: ++this.ids.pickup, x: wrap(x, this.world.w), y: wrap(y, this.world.h), type, age: 0 };
+    // Caos: algunas cápsulas salen doradas (todas durante el Pico de Energía).
+    if (this.mode === 'chaos' && !CHAOS_HAZARDS.includes(type)
+      && (this.chaosSurge > 0 || this.rng() < CHAOS.goldenChance)) pu.golden = true;
     this.pickups.push(pu);
     return pu;
   }
@@ -2183,8 +2880,8 @@ export class Match {
       let taken = null;
       for (const p of this.list()) {
         if (!p.alive) continue;
-        const magnetReach = p.buffs.magnet > 0 ? POWERUP.magnetReach : 0;
-        if (torusDistance(p.x, p.y, pu.x, pu.y, this.world) <= SHIP.radius + POWERUP.radius + magnetReach) {
+        const magnetReach = (p.buffs.magnet > 0 ? POWERUP.magnetReach : 0) + (p.upgrades?.magnet ?? 0) * 45;
+        if (torusDistance(p.x, p.y, pu.x, pu.y, this.world) <= this.shipRadius(p) + POWERUP.radius + magnetReach) {
           taken = p;
           break;
         }
@@ -2200,6 +2897,27 @@ export class Match {
 
   /** Aplica el buff refrescando duracion (nunca acumula de forma infinita). */
   applyPickup(p, pu) {
+    if (pu.golden) {
+      // Dorada: mismo efecto con el doble de duración y un poco de casco.
+      const before = Object.fromEntries(BUFF_TYPES.map((t) => [t, p.buffs[t]]));
+      const applied = this.applyPickupEffect(p, { ...pu, golden: false }, { silent: true });
+      for (const t of BUFF_TYPES) {
+        const gained = p.buffs[t] - before[t];
+        if (gained > 0) p.buffs[t] = before[t] + gained * CHAOS.goldenFactor;
+      }
+      p.hp = Math.min(SHIP.maxHp, p.hp + CHAOS.goldenRepair);
+      this.emit({ k: 'pickup', x: Math.round(p.x), y: Math.round(p.y), id: p.id, pu: pu.type, team: p.team, gold: 1 });
+      return applied;
+    }
+    return this.applyPickupEffect(p, pu);
+  }
+
+  applyPickupEffect(p, pu, { silent = false } = {}) {
+    if (this.isMayhemType(pu.type)) return this.applyMayhemPickup(p, pu, silent);
+    // Un arma clásica de cápsula sustituye a las desmedidas (una sola a la vez).
+    if (this.fullArsenal && ['laser', 'heavy', 'homing', 'mine', 'barrage', 'nova'].includes(pu.type)) {
+      for (const t of MAYHEM_WEAPONS) p.buffs[t] = 0;
+    }
     switch (pu.type) {
       case 'repair':
         p.hp = Math.min(SHIP.maxHp, p.hp + POWERUP.repair);
@@ -2214,83 +2932,123 @@ export class Match {
         p.buffs.spread = Math.max(p.buffs.spread, POWERUP.spreadSeconds);
         break;
       case 'laser':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.laser = Math.max(p.buffs.laser, 8);
         break;
       case 'heavy':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.heavy = Math.max(p.buffs.heavy, 8);
         break;
       case 'homing':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.homing = Math.max(p.buffs.homing, 8);
         break;
       case 'mine':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.mine = Math.max(p.buffs.mine, 10);
         break;
       case 'barrage':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.barrage = Math.max(p.buffs.barrage, POWERUP.barrageSeconds);
         break;
       case 'nova':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.nova = Math.max(p.buffs.nova, POWERUP.novaSeconds);
         break;
       case 'overdrive':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.overdrive = Math.max(p.buffs.overdrive, POWERUP.overdriveSeconds);
         break;
       case 'magnet':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.magnet = Math.max(p.buffs.magnet, POWERUP.magnetSeconds);
         break;
       case 'leech':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.leech = Math.max(p.buffs.leech, POWERUP.leechSeconds);
         break;
       case 'blink':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.x = wrap(p.x + Math.cos(p.angle) * POWERUP.blinkDistance, this.world.w);
         p.y = wrap(p.y + Math.sin(p.angle) * POWERUP.blinkDistance, this.world.h);
         p.buffs.shield = Math.max(p.buffs.shield, POWERUP.blinkShieldSeconds);
-        this.emit({ k: 'blink', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, pu: pu.type });
+        if (!silent) this.emit({ k: 'blink', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, pu: pu.type });
         return true;
       case 'jam':
-        if (this.mode !== 'chaos') break;
+        if (!this.fullArsenal) break;
         p.buffs.jam = Math.max(p.buffs.jam, POWERUP.jamSeconds);
         break;
-      case 'volatile':
+      case 'ricochet':
+      case 'vortex':
+      case 'chain':
+      case 'gravity':
+        if (!this.fullArsenal) break;
+        // Arma de proyectil: reemplaza a las demás armas de buff para que el
+        // efecto se note (no se mezcla con láser, nova, minas…).
+        for (const t of WEAPON_BUFFS) p.buffs[t] = 0;
+        p.buffs[pu.type] = CHAOS[pu.type].seconds;
+        break;
+      case 'blades':
+      case 'ram':
+        if (!this.fullArsenal) break;
+        p.buffs[pu.type] = Math.max(p.buffs[pu.type], CHAOS[pu.type].seconds);
+        break;
+      case 'decoy':
+        if (!this.fullArsenal) break;
+        this.spawnDecoys(p);
+        break;
+      case 'revive':
+      case 'teamshield':
+      case 'life':
+        if (this.mode !== 'arcade') break;
+        this.applyCoopPickup(p, pu.type);
+        break;
+      case 'potato':
         if (this.mode !== 'chaos') break;
+        p.potato = { fuse: CHAOS.potato.fuse, from: null, passAt: this.time + CHAOS.potato.passEvery };
+        if (!silent) this.emit({ k: 'potato', id: p.id, x: Math.round(p.x), y: Math.round(p.y) });
+        return true;
+      case 'volatile':
+        if (!this.fullArsenal) break;
         this.damagePlayer(p, POWERUP.volatileDamage, null, { x: pu.x, y: pu.y });
         this.emit({ k: 'hazard', id: p.id, x: Math.round(pu.x), y: Math.round(pu.y), team: p.team, pu: pu.type });
         return true;
       default:
         break;
     }
-    this.emit({ k: 'pickup', x: Math.round(p.x), y: Math.round(p.y), id: p.id, pu: pu.type, team: p.team });
+    if (!silent) this.emit({ k: 'pickup', x: Math.round(p.x), y: Math.round(p.y), id: p.id, pu: pu.type, team: p.team });
     return true;
   }
 
   /** Mantiene el mapa vivo: en Caos también caen cápsulas entre asteroides. */
   stepChaosDrops(dt) {
     this.chaosDropTimer += dt;
-    if (this.chaosDropTimer < POWERUP.chaosAmbientEvery) return;
+    const final = this.phase === 'playing' && this.timeLeft > 0 && this.timeLeft <= CHAOS.finalMinute;
+    if (final && !this.chaosFinal) {
+      this.chaosFinal = true;
+      this.emit({ k: 'final_minute' });
+    }
+    const every = this.chaosSurge > 0 ? CHAOS.surgeAmbientEvery : POWERUP.chaosAmbientEvery * (final ? 0.5 : 1);
+    if (this.chaosDropTimer < every) return;
     this.chaosDropTimer = 0;
     const cap = POWERUP.chaosMaxActive - this.pickups.length;
     const count = Math.max(0, Math.min(cap, POWERUP.chaosAmbientBatch));
     for (let i = 0; i < count; i++) {
-      const type = POWERUP_TYPES[Math.floor(this.rng() * POWERUP_TYPES.length)] ?? 'repair';
-      this.spawnPickup(this.rng() * this.world.w, this.rng() * this.world.h, type);
+      const type = pickChaosPowerup(this.rng, { noHazards: this.chaosSurge > 0 });
+      const at = this.ambientDropPoint();
+      const pu = this.spawnPickup(at.x, at.y, type);
+      // Vórtice: lo bueno está cerca del pozo (alto riesgo, alta recompensa).
+      if (at.rich && !CHAOS_HAZARDS.includes(type) && this.rng() < 0.35) pu.golden = true;
     }
   }
 
   activateChaosWeapon(p) {
     if (this.mode !== 'chaos') return false;
-    const sequence = ['laser', 'heavy', 'homing', 'mine', 'barrage', 'nova', 'sniper', 'boomer', 'plasma'];
+    const sequence = ['laser', 'heavy', 'homing', 'mine', 'barrage', 'nova', 'ricochet', 'vortex', 'chain', 'gravity', 'sniper', 'boomer', 'plasma'];
     const weapon = sequence[p.chaosWeaponIndex = ((p.chaosWeaponIndex ?? -1) + 1) % sequence.length];
     p.buffs.laser = p.buffs.heavy = p.buffs.homing = p.buffs.mine = p.buffs.barrage = p.buffs.nova = p.buffs.rapid = p.buffs.spread = 0;
-    if (weapon === 'laser' || weapon === 'heavy' || weapon === 'homing' || weapon === 'mine' || weapon === 'barrage' || weapon === 'nova') {
+    for (const t of WEAPON_BUFFS) p.buffs[t] = 0;
+    if (['laser', 'heavy', 'homing', 'mine', 'barrage', 'nova', 'ricochet', 'vortex', 'chain', 'gravity'].includes(weapon)) {
       p.buffs[weapon] = 12;
       p.weapon = 'auto';
     } else if (weapon === 'sniper') {
@@ -2338,12 +3096,51 @@ export class Match {
     return best ? { pad: best, dist: bestD } : null;
   }
 
+  /** Dirección del empujón: la de la bala que golpea, o desde el tirador. */
+  hitDirection(p, ownerId, at) {
+    const source = at ? this.bullets.find((b) => b.owner === ownerId && Math.abs(b.x - at.x) < 2 && Math.abs(b.y - at.y) < 2) : null;
+    let dx = source?.vx ?? 0;
+    let dy = source?.vy ?? 0;
+    if (!dx && !dy) {
+      const shooter = ownerId ? this.getPlayer(ownerId) : null;
+      const from = shooter ?? at;
+      if (from) {
+        const d = torusDelta(from.x, from.y, p.x, p.y, this.world);
+        dx = d.dx;
+        dy = d.dy;
+      }
+    }
+    const mag = Math.hypot(dx, dy);
+    return mag > 0 ? { x: dx / mag, y: dy / mag } : { x: 0, y: 0 };
+  }
+
+  /**
+   * Knockout: lanza la nave. La fuerza crece con los puntos ya perdidos y el
+   * tope de velocidad se abre (`knockSpeed`) para que el golpe no se recorte.
+   */
+  knockoutFling(p, dir) {
+    if (!dir.x && !dir.y) return;
+    const lost = Math.max(1, KNOCKOUT.hits - (p.hits ?? KNOCKOUT.hits));
+    const force = KNOCKOUT.push * (1 + KNOCKOUT.pushGrowth * (lost - 1));
+    // El golpe manda: se descarta la velocidad que iba contra él.
+    const against = p.vx * dir.x + p.vy * dir.y;
+    if (against < 0) { p.vx -= dir.x * against; p.vy -= dir.y * against; }
+    p.vx += dir.x * force;
+    p.vy += dir.y * force;
+    const speed = Math.hypot(p.vx, p.vy);
+    if (speed > KNOCKOUT.maxFling) { p.vx *= KNOCKOUT.maxFling / speed; p.vy *= KNOCKOUT.maxFling / speed; }
+    p.knockSpeed = Math.max(p.knockSpeed ?? 0, Math.min(speed, KNOCKOUT.maxFling));
+  }
+
   damagePlayer(p, amount, ownerId, at) {
+    // Arcade 2.0: la mejora de blindaje reduce el daño recibido.
+    if (this.mode === 'arcade' && p.upgrades?.armor) amount *= 1 - 0.15 * p.upgrades.armor;
     // Caos Orbital es un modo de respawn rápido: no hay derribos ni rescates.
     if (this.mode === 'chaos') {
-      if (!p.alive || this.time < p.protectUntil || p.buffs.shield > 0) return false;
+      if (!p.alive || this.time < p.protectUntil || p.buffs.shield > 0 || isInvincible(p.buffs)) return false;
+      if ((p.buffs.giant ?? 0) > 0) amount *= 0.5;
       p.hp -= amount;
-      this.emit({ k: 'hit', x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
+      this.emit({ k: 'hit', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
       if (p.hp <= 0) {
         p.alive = false;
         p.downed = false;
@@ -2353,13 +3150,12 @@ export class Match {
         p.vx = 0;
         p.vy = 0;
         this.emit({ k: 'life', id: p.id, lives: 0, chaosRespawn: true });
-        if (ownerId) {
-          const killer = this.getPlayer(ownerId);
-          if (killer) {
-            killer.kills += 1;
-            if (TEAMS.includes(killer.team)) this.teamKills[killer.team] += 1;
-          }
+        const killer = ownerId ? this.getPlayer(ownerId) : null;
+        if (killer && killer.id !== p.id) {
+          killer.kills += 1;
+          if (TEAMS.includes(killer.team)) this.teamKills[killer.team] += 1;
         }
+        this.registerChaosKill(p, killer && killer.id !== p.id ? killer : null);
         this.clearBuffs(p);
         this.emit({ k: 'death', x: Math.round(p.x), y: Math.round(p.y), team: p.team, id: p.id, by: ownerId ?? null });
       }
@@ -2367,37 +3163,35 @@ export class Match {
       return true;
     }
     if (this.mode === 'asteroids3' && !p.downed) {
+      // Knockout: cada impacto quita un punto y LANZA la nave; tras el golpe
+      // hay un respiro invulnerable (antes una ráfaga mataba en <1 s).
       if (!p.alive || this.time < p.protectUntil) return false;
-      p.hits = Math.max(0, (p.hits ?? 3) - 1);
-      const source = this.bullets.find((b) => b.owner === ownerId && Math.abs(b.x - at.x) < 2 && Math.abs(b.y - at.y) < 2);
-      if (p.hits > 0) {
-        const dx = source?.vx ?? 0;
-        const dy = source?.vy ?? 0;
-        const mag = Math.hypot(dx, dy) || 1;
-        p.vx += (dx / mag) * 280;
-        p.vy += (dy / mag) * 280;
+      p.hits = Math.max(0, (p.hits ?? KNOCKOUT.hits) - 1);
+      this.knockoutFling(p, this.hitDirection(p, ownerId, at));
+      this.emit({ k: 'hit', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: 1, hits: p.hits, knockback: p.hits > 0 });
+      if (p.hits <= 0) {
+        p.lives = Math.max(0, (p.lives ?? KNOCKOUT.lives) - 1);
+        this.finalDeath(p, ownerId);
+        if (p.lives > 0) this.emit({ k: 'life', id: p.id, lives: p.lives });
+      } else {
+        p.protectUntil = this.time + KNOCKOUT.grace;
+        this.emit({ k: 'hitcount', id: p.id, hits: p.hits });
       }
-      this.emit({ k: 'hit', x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: 1, hits: p.hits, knockback: p.hits > 0 });
-      if (p.hits <= 0) this.finalDeath(p, ownerId);
-      else this.emit({ k: 'hitcount', id: p.id, hits: p.hits });
       return true;
     }
-    if ((this.mode === 'asteroids' || this.mode === 'stocks') && !p.downed) {
+    if (this.mode === 'asteroids' && !p.downed) {
+      // Francotiradores: rifle de KOTH. 60 a la cadera (dos tiros), 110 con
+      // la mira fija (uno). Al llegar a 0 se pierde una de las vidas.
       if (!p.alive || this.time < p.protectUntil) return false;
-      const source = this.bullets.find((b) => b.owner === ownerId && Math.abs(b.x - at.x) < 2 && Math.abs(b.y - at.y) < 2);
-      const dx = source?.vx ?? 0;
-      const dy = source?.vy ?? 0;
-      const mag = Math.hypot(dx, dy) || 1;
-      p.vx += (dx / mag) * 280;
-      p.vy += (dy / mag) * 280;
-      p.lives = Math.max(0, (p.lives ?? (this.mode === 'stocks' ? this.stocks : 3)) - 1);
-      p.hp = 0;
-      this.emit({ k: 'hit', x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: 1, lives: p.lives, knockback: true });
-      if (p.lives <= 0) this.finalDeath(p, ownerId);
-      else {
-        p.alive = false;
-        p.respawnAt = this.time + RESPAWN_SECONDS;
-        this.emit({ k: 'life', id: p.id, lives: p.lives });
+      const dir = this.hitDirection(p, ownerId, at);
+      p.vx += dir.x * SNIPER_DUEL.push;
+      p.vy += dir.y * SNIPER_DUEL.push;
+      p.hp = Math.max(0, p.hp - amount);
+      this.emit({ k: 'hit', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount), knockback: true });
+      if (p.hp <= 0) {
+        p.lives = Math.max(0, (p.lives ?? SNIPER_DUEL.lives) - 1);
+        this.finalDeath(p, ownerId);
+        if (p.lives > 0) this.emit({ k: 'life', id: p.id, lives: p.lives });
       }
       return true;
     }
@@ -2405,22 +3199,24 @@ export class Match {
     // vida de derribo y la muerte final se acredita a quien remata.
     if (p.downed) {
       p.downedHp -= amount;
-      this.emit({ k: 'hit', x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
+      this.emit({ k: 'hit', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
       if (p.downedHp <= 0) this.finalDeath(p, ownerId);
       return true;
     }
     if (!p.alive) return false;
-    if (this.time < p.protectUntil || p.buffs.shield > 0) {
+    if (this.time < p.protectUntil || p.buffs.shield > 0 || isInvincible(p.buffs)) {
       this.emit({ k: 'shield', x: Math.round(p.x), y: Math.round(p.y), team: p.team });
       return false;
     }
+    if ((p.buffs.giant ?? 0) > 0) amount *= 0.5;
     p.hp -= amount;
     this.applyLeech(ownerId, p, amount);
-    this.emit({ k: 'hit', x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
+    this.emit({ k: 'hit', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
     if (p.hp <= 0) {
       // En táctico el primer golpe letal DERRIBA (una vez por vida); el
       // siguiente letal ya es muerte real. Esto evita rescates infinitos.
-      if (this.tacticalActive && !p.downedUsed) this.enterDowned(p, ownerId);
+      // Sin aliados (Stocks individual) no hay quien rescate: muerte directa.
+      if (this.tacticalActive && !p.downedUsed && this.rules.teamBased) this.enterDowned(p, ownerId);
       else this.finalDeath(p, ownerId);
     }
     return true;
@@ -2486,13 +3282,21 @@ export class Match {
     p.dashHeld = false;
     p.dashDir = 0;
     this.clearBuffs(p);
+    if (this.mode === 'stocks') p.lives = Math.max(0, (p.lives ?? this.stocks) - 1);
     if (this.mode === 'arcade') this.registerArcadeDeath(p);
-    else p.respawnAt = this.time + RESPAWN_SECONDS;
+    else if (this.outOfLives(p)) {
+      // Sin vidas: fuera hasta el final de la partida (antes reaparecía).
+      p.respawnAt = this.time + ELIMINATED_OFFSET;
+      this.emit({ k: 'eliminated', id: p.id, mode: this.mode });
+    } else {
+      p.respawnAt = this.time + RESPAWN_SECONDS;
+      if (this.mode === 'stocks') this.emit({ k: 'life', id: p.id, lives: p.lives });
+    }
     const killer = ownerId != null ? this.getPlayer(ownerId) : null;
     if (killer && killer.id !== p.id) {
       killer.kills += 1;
       // tdm: el punto es del equipo del autor EN EL MOMENTO DE LA BAJA.
-      if ((this.mode === 'tdm' || this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks') && TEAMS.includes(killer.team)) this.teamKills[killer.team] += 1;
+      if ((this.mode === 'tdm' || this.mode === 'asteroids' || this.mode === 'asteroids3') && TEAMS.includes(killer.team)) this.teamKills[killer.team] += 1;
     }
     this.emit({ k: 'death', x: Math.round(p.x), y: Math.round(p.y), team: p.team, id: p.id, by: killer ? killer.id : null });
     return true;
@@ -2501,6 +3305,7 @@ export class Match {
   // ---------------------------------------------------------- coberturas (daño)
   /** Aplica daño a una cobertura. Al caer, desaparece y emite `cover_break`. */
   damageCover(c, amount) {
+    if (c.kind === 'bumper') return false;
     c.hp -= amount;
     if (c.hp > 0) return false;
     c.hp = 0;
@@ -2537,7 +3342,16 @@ export class Match {
       p.x = wrap(p.x + nx * depth, world.w);
       p.y = wrap(p.y + ny * depth, world.h);
       const vn = p.vx * nx + p.vy * ny;
-      if (vn < 0) {
+      if (c.kind === 'bumper') {
+        // Pilar de rebote: despide la nave hacia fuera con fuerza.
+        const out = Math.max(560, Math.abs(vn) * 1.3);
+        p.vx += (out - vn) * nx;
+        p.vy += (out - vn) * ny;
+        if ((p.bumpAt ?? 0) <= this.time) {
+          p.bumpAt = this.time + 0.25;
+          this.emit({ k: 'bump', x: Math.round(p.x - nx * SHIP.radius), y: Math.round(p.y - ny * SHIP.radius), id: p.id });
+        }
+      } else if (vn < 0) {
         p.vx -= vn * nx;
         p.vy -= vn * ny;
       }
@@ -2590,6 +3404,10 @@ export class Match {
     const enemies = this.list().filter(
       (o) => o.alive && areEnemies(this.mode, p, o) && !this.smokeBlocked(p.x, p.y, o.x, o.y),
     );
+    // Los señuelos engañan a la IA igual que a un humano.
+    for (const d of this.decoys ?? []) {
+      if (d.owner !== p.id) enemies.push({ id: `decoy-${d.id}`, x: d.x, y: d.y, vx: d.vx, vy: d.vy, alive: true, protectUntil: 0 });
+    }
     let target = null;
     let best = Infinity;
     for (const e of enemies) {
@@ -2652,17 +3470,53 @@ export class Match {
     ai.rot = Math.abs(diff) < 0.12 ? 0 : Math.sign(diff);
     ai.thrust = Math.abs(diff) < 1.15 || torusDistance(p.x, p.y, aimX, aimY, world) < 260;
 
-    // Esquiva asteroides cercanos por delante.
+    // Esquiva asteroides: antes solo miraba la PRIMERA roca cercana (aunque
+    // estuviera detrás) y se rendía; ahora busca la amenaza real según hacia
+    // dónde se MUEVE la nave y gira lejos de ella frenando la inercia.
+    let threat = null;
+    let threatScore = Infinity;
+    const speed = Math.hypot(p.vx, p.vy);
     for (const a of this.asteroids) {
-      const d = torusDistance(p.x, p.y, a.x, a.y, world);
-      if (d < ASTEROID_SIZES[a.size].r + 90) {
-        const toRock = Math.atan2(torusDelta(p.x, p.y, a.x, a.y, world).dy, torusDelta(p.x, p.y, a.x, a.y, world).dx);
-        if (Math.abs(angleDelta(p.angle, toRock)) < 0.8) {
-          ai.thrust = false;
-          ai.rot = p.id.charCodeAt(p.id.length - 1) % 2 === 0 ? 1 : -1;
-        }
-        break;
-      }
+      const { dx, dy } = torusDelta(p.x, p.y, a.x, a.y, world);
+      const d = Math.hypot(dx, dy);
+      const reach = ASTEROID_SIZES[a.size].r + SHIP.radius + 70 + speed * 0.35;
+      if (d > reach) continue;
+      const closing = speed > 1 ? ((p.vx - a.vx) * dx + (p.vy - a.vy) * dy) / d : 0;
+      const ahead = Math.abs(angleDelta(p.angle, Math.atan2(dy, dx))) < 0.9;
+      if (closing <= 20 && !ahead) continue;
+      const score = d - closing * 0.4;
+      if (score < threatScore) { threatScore = score; threat = { dx, dy, d }; }
+    }
+    if (threat) {
+      const away = Math.atan2(-threat.dy, -threat.dx);
+      const side = angleDelta(p.angle, away);
+      ai.rot = Math.abs(side) < 0.15 ? 0 : Math.sign(side);
+      ai.thrust = Math.abs(side) < 1.2;
+      if (this.tacticalActive) ai.brake = !ai.thrust;
+    }
+
+    // Peligros de zona: agujeros negros ajenos, el núcleo del pozo y el
+    // exterior de la zona segura.
+    const hazards = [];
+    for (const v of this.vortices ?? []) if (v.owner !== p.id) hazards.push({ x: v.x, y: v.y, r: CHAOS.vortex.pullRadius * 0.8 });
+    const well = this.mapFeatures?.well;
+    if (well) hazards.push({ x: well.x, y: well.y, r: well.core * 2.5 });
+    for (const h of hazards) {
+      const { dx, dy } = torusDelta(p.x, p.y, h.x, h.y, world);
+      if (Math.hypot(dx, dy) > h.r) continue;
+      const away = Math.atan2(-dy, -dx);
+      const side = angleDelta(p.angle, away);
+      ai.rot = Math.abs(side) < 0.15 ? 0 : Math.sign(side);
+      ai.thrust = true;
+      ai.boost = p.boostCd <= 0;
+      break;
+    }
+    const zone = this.zoneState();
+    if (zone && torusDistance(p.x, p.y, zone.x, zone.y, world) > zone.r - 80) {
+      const { dx, dy } = torusDelta(p.x, p.y, zone.x, zone.y, world);
+      const side = angleDelta(p.angle, Math.atan2(dy, dx));
+      ai.rot = Math.abs(side) < 0.15 ? 0 : Math.sign(side);
+      ai.thrust = Math.abs(side) < 1.2;
     }
 
     // Coberturas de frente: cambia de rumbo en vez de empotrarse (así los bots
@@ -2689,6 +3543,25 @@ export class Match {
       !this.smokeBlocked(p.x, p.y, target.x, target.y);
     const dHill = this.rules.usesHill ? torusDistance(p.x, p.y, hill.x, hill.y, world) : 999;
     ai.boost = p.boostCd <= 0 && dHill > 520 && ai.thrust && this.rng() < 0.5;
+
+    // Francotiradores: el bot apunta como un piloto (LT): se frena, fija la
+    // mira y solo entonces dispara; a bocajarro tira a la cadera.
+    ai.aim = false;
+    if (this.mode === 'asteroids' && target && !threat) {
+      const to = torusDelta(p.x, p.y, target.x, target.y, world);
+      const d = Math.hypot(to.dx, to.dy);
+      if (d > 260 && d < 1300 && this.time >= target.protectUntil - 0.3) {
+        const side = Math.floor(this.time / 2.2 + (p.id.charCodeAt(p.id.length - 1) % 3)) % 2 ? 1 : -1;
+        ai.aim = true;
+        ai.aimAngle = Math.atan2(to.dy, to.dx);
+        ai.moveX = (-to.dy / d) * side * 0.8;
+        ai.moveY = (to.dx / d) * side * 0.8;
+        ai.boost = false;
+        ai.fire = (p.aimCharge01 ?? 0) >= 1 && aimErr < 0.05 && this.time >= target.protectUntil + 0.05;
+      } else {
+        ai.fire = ai.fire && d <= 260;
+      }
+    }
 
     // ── decisiones tácticas del bot ──────────────────────────────────────
     if (this.tacticalActive) {
@@ -2840,7 +3713,7 @@ export class Match {
       if (p.buffs.shield > 0) flags |= FLAG.SHIELD;
       if (p.buffs.rapid > 0) flags |= FLAG.RAPID;
       if (p.buffs.spread > 0) flags |= FLAG.SPREAD;
-      if (this.mode === 'arcade' && !p.alive && p.respawnAt - this.time > ELIMINATED_AFTER) {
+      if (!p.alive && p.respawnAt - this.time > ELIMINATED_AFTER) {
         flags |= FLAG.ELIMINATED;
       }
       ps.push([
@@ -2866,7 +3739,7 @@ export class Match {
     const bf = [];
     for (const p of this.list()) {
       if (BUFF_TYPES.some((type) => p.buffs[type] > 0)) {
-        bf.push([p.id, r1(p.buffs.shield), r1(p.buffs.rapid), r1(p.buffs.spread), r1(p.buffs.laser), r1(p.buffs.heavy), r1(p.buffs.homing), r1(p.buffs.mine), r1(p.buffs.barrage), r1(p.buffs.overdrive), r1(p.buffs.magnet), r1(p.buffs.leech), r1(p.buffs.jam), r1(p.buffs.nova)]);
+        bf.push([p.id, r1(p.buffs.shield), r1(p.buffs.rapid), r1(p.buffs.spread), r1(p.buffs.laser), r1(p.buffs.heavy), r1(p.buffs.homing), r1(p.buffs.mine), r1(p.buffs.barrage), r1(p.buffs.overdrive), r1(p.buffs.magnet), r1(p.buffs.leech), r1(p.buffs.jam), r1(p.buffs.nova), r1(p.buffs.ricochet), r1(p.buffs.vortex), r1(p.buffs.chain), r1(p.buffs.blades), r1(p.buffs.ram), r1(p.buffs.gravity), r1(p.buffs.inverted), ...MAYHEM_BUFFS.map((t) => r1(p.buffs[t] ?? 0))]);
       }
     }
 
@@ -2905,8 +3778,24 @@ export class Match {
       // Las formas de los asteroides NO viajan por la red: el cliente las
       // regenera de forma determinista a partir de la semilla de la partida.
       as: this.asteroids.map((a) => [a.id, r2(a.x), r2(a.y), r3(a.angle), a.size, Math.round(a.hp), a.superCore === true ? 1 : 0]),
-      pu: this.pickups.map((pu) => [pu.id, r2(pu.x), r2(pu.y), POWERUP_TYPES.indexOf(pu.type), r1(Math.max(0, POWERUP.life - pu.age))]),
+      pu: this.pickups.map((pu) => [pu.id, r2(pu.x), r2(pu.y), POWERUP_TYPES.indexOf(pu.type), r1(Math.max(0, POWERUP.life - pu.age)), pu.golden ? 1 : 0]),
       bf,
+      // Caos (aditivo): [picoRestante, próximoPicoEn, idRecompensa, [[id, racha]]]
+      // y agujeros negros [[x, y, restante, dueño]].
+      cx: this.mode === 'chaos' ? [
+        r1(this.chaosSurge),
+        r1(this.chaosSurge > 0 ? 0 : Math.max(0, CHAOS.surgeEvery - this.chaosSurgeClock)),
+        this.chaosBountyId(),
+        this.list().filter((p) => (p.streak ?? 0) > 0).map((p) => [p.id, p.streak]),
+        this.list().filter((p) => p.potato).map((p) => [p.id, r1(p.potato.fuse)]),
+        this.chaosFinal ? 1 : 0,
+      ] : null,
+      dc: this.fullArsenal ? this.decoys.map((d) => [r2(d.x), r2(d.y), r2(d.angle), d.owner]) : [],
+      mf: this.mapFeaturesSnapshot(),
+      vx: this.fullArsenal ? this.vortices.map((v) => [r2(v.x), r2(v.y), r2(v.left), v.owner]) : [],
+      // v0.7 Caos total (aditivo): impactos orbitales, torretas y evento en curso.
+      mh: this.mayhemSnapshot(),
+      ar: this.arcadeSnapshot(),
       tac: this.tacticalSnapshot(),
       sd: this.seed,
     };
@@ -2995,6 +3884,22 @@ function legacyFlight(input) {
 }
 
 /**
+ * Francotiradores: vuelo clásico MÁS el apuntado (morro hacia `aimAngle` y
+ * desplazamiento lateral lento). Nada más del perfil táctico.
+ */
+function aimFlight(input) {
+  const base = legacyFlight(input);
+  if (input?.aim !== true || !Number.isFinite(input.aimAngle)) return base;
+  return {
+    ...base,
+    aim: true,
+    aimAngle: input.aimAngle,
+    moveX: clamp(Number.isFinite(input.moveX) ? input.moveX : 0, -1, 1),
+    moveY: clamp(Number.isFinite(input.moveY) ? input.moveY : 0, -1, 1),
+  };
+}
+
+/**
  * Normaliza una cobertura venida del mapa (agente de geometría) al formato
  * INTERNO de la partida: id propio, posición en el mundo y `w/h/kind` del
  * contrato v2 (`w>0 && h>0` = rectángulo axis-aligned; `r` = bounding radius
@@ -3023,3 +3928,8 @@ function normalizeCover(c, id, world) {
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
+
+// Arcade 2.0: enemigos, jefes, mejoras y combo (server/arcade2.js). Se copian
+// los descriptores para conservar los getters (p. ej. `fullArsenal`).
+Object.defineProperties(Match.prototype, Object.getOwnPropertyDescriptors(arcadeMethods));
+Object.defineProperties(Match.prototype, Object.getOwnPropertyDescriptors(mayhemMethods));

@@ -12,7 +12,7 @@
 // con rescate y perdigones de plasma. Todo se pinta respetando el pipeline
 // toroidal por tiles y se activa únicamente si la vista trae `tactical: true`.
 
-import { WORLD, HILL, TEAM_COLORS, ASTEROID_SIZES, SHIP, powerupInfo, POWERUP } from '/shared/constants.js';
+import { WORLD, HILL, TEAM_COLORS, ASTEROID_SIZES, SHIP, powerupInfo, POWERUP, SNIPER_DUEL } from '/shared/constants.js';
 import { TACTICAL } from '/shared/tactical.js';
 import { asteroidShape } from '/shared/physics.js';
 import { makeStarfield } from './fx.js';
@@ -66,6 +66,7 @@ import {
 // Cascos de los modelos cosméticos (catálogo de shared/ships.js): misma física,
 // silueta distinta, y un solo sitio para la geometría del casco.
 import { drawHullThruster, drawShipHull } from './ship-models.js';
+import { MAYHEM, shipScale } from '/shared/mayhem.js';
 
 const TAU = Math.PI * 2;
 const shapeCache = new Map();
@@ -97,6 +98,8 @@ export class Renderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.dpr = 1;
+    this.quality = 0;
+    this.cull = null;
     this.world = { w: opts.world?.w ?? WORLD.w, h: opts.world?.h ?? WORLD.h };
     this.hill = {
       x: HILL.x,
@@ -234,7 +237,7 @@ export class Renderer {
   }
 
   resize() {
-    const dpr = Math.min(2, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
+    const dpr = Math.min(this.maxDpr ?? 2, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
     const cssW = this.canvas.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 1280);
     const cssH = this.canvas.clientHeight || (typeof innerHeight === 'number' ? innerHeight : 720);
     this.dpr = dpr;
@@ -259,6 +262,45 @@ export class Renderer {
       x: (clientX - rect.left - this.offsetX) / this.scale,
       y: (clientY - rect.top - this.offsetY) / this.scale,
     };
+  }
+
+  /** ¿Un círculo (x, y, r) del mundo asoma en la copia que se está dibujando? */
+  vis(x, y, r = 60) {
+    const c = this.cull;
+    return !c || (x + r >= c.l && x - r <= c.r && y + r >= c.t && y - r <= c.b);
+  }
+
+  /**
+   * Calidad gráfica: 0 = completa, 1 = sin sombras difusas (shadowBlur es lo
+   * más caro del canvas), 2 = además menos partículas, sin mezcla aditiva y
+   * resolución 1.5x en pantallas Retina.
+   * Se aplica en el propio contexto para cubrir TODOS los módulos de dibujo.
+   */
+  setQuality(level) {
+    const q = Math.max(0, Math.min(2, level | 0));
+    if (q === this.quality) return;
+    this.quality = q;
+    // Calidad baja: en Retina se dibuja a 1.5x en vez de 2x (~44% menos píxeles).
+    const maxDpr = q >= 2 ? 1.5 : 2;
+    if (maxDpr !== (this.maxDpr ?? 2)) {
+      this.maxDpr = maxDpr;
+      if (this.canvas?.clientWidth) this.resize();
+    }
+    const ctx = this.ctx;
+    if (!this.nativeShadow) {
+      const proto = Object.getPrototypeOf(ctx);
+      const d = Object.getOwnPropertyDescriptor(proto, 'shadowBlur')
+        ?? Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'shadowBlur');
+      if (!d?.set) return;
+      this.nativeShadow = d;
+      const self = this;
+      Object.defineProperty(ctx, 'shadowBlur', {
+        configurable: true,
+        get() { return d.get.call(ctx); },
+        set(v) { d.set.call(ctx, self.quality > 0 ? 0 : v); },
+      });
+    }
+    ctx.shadowBlur = 0;
   }
 
   applyTile(ctx, camera, tile, shake) {
@@ -337,8 +379,15 @@ export class Renderer {
     ctx.fillStyle = '#04060d';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
+    const multi = camera.tiles.length > 1;
     for (const tile of camera.tiles) {
       this.applyTile(ctx, camera, tile, shake);
+      // Recorte por copia: en el seguimiento toroidal hay hasta 4 copias del
+      // mundo y casi todo cae fuera de la pantalla en la mayoría de ellas.
+      const b = camera.bounds;
+      this.cull = multi && b
+        ? { l: b.left - tile.x, r: b.right - tile.x, t: b.top - tile.y, b: b.bottom - tile.y }
+        : null;
       this.drawBackground(ctx);
       // Suelo de la Ciudadela: por debajo de todo (colina, muros, naves).
       if (this.zones.length) drawFloorZones(ctx, this.zones, { time: this.time, scale: camera.scale });
@@ -352,12 +401,24 @@ export class Renderer {
       // Weapon pads sobre el suelo y bajo las naves (las naves pasan por encima).
       if (this.pads.length) drawWeaponPads(ctx, this.pads, { time: this.time, scale: camera.scale });
       this.drawAsteroids(ctx, view);
+      this.drawMapFx(ctx, view);
+      this.drawArcade(ctx, view);
+      this.drawVortices(ctx, view);
+      this.drawMayhem(ctx, view);
       this.drawPickups(ctx, view);
       this.drawBullets(ctx, view);
+      this.drawTrails(ctx, view);
+      this.drawDecoys(ctx, view);
+      if (view.mode === 'asteroids') this.drawSniperSights(ctx, view, opts.selfId);
       this.drawShips(ctx, view, opts);
-      opts.particles?.draw(ctx);
+      this.drawLightning(ctx, view);
+      opts.particles?.draw(ctx, this.cull, this.quality);
+      this.drawFloaters(ctx, view);
       // Humo AL FINAL: es niebla que tapa naves, etiquetas y balas de verdad.
-      if (this.smokes.length) drawSmokes(ctx, this.smokes, { time: this.time, scale: camera.scale });
+      if (this.smokes.length) {
+        const fog = this.cull ? this.smokes.filter((m) => this.vis(m.x, m.y, (m.r ?? 140) + 30)) : this.smokes;
+        if (fog.length) drawSmokes(ctx, fog, { time: this.time, scale: camera.scale });
+      }
 
       // Marco del campo
       ctx.save();
@@ -661,6 +722,15 @@ export class Renderer {
       ctx.setLineDash([]);
     }
 
+    // Arcade 2.0: enemigos en rojo y jefes en grande.
+    for (const e of view?.arcade?.enemies ?? []) {
+      if (e.down || e.type === 'weak' || e.type === 'turret') continue;
+      const big = e.type === 'colossus' || e.type === 'mothership' || e.type === 'twin';
+      ctx.fillStyle = big ? '#ffb347' : '#ff5a4e';
+      ctx.beginPath();
+      ctx.arc(e.x * sx, e.y * sy, big ? 4.5 : 1.6, 0, TAU);
+      ctx.fill();
+    }
     for (const player of view?.players ?? []) {
       const self = player.id === me?.id;
       // PRIMERA marca: el humo tapa al enemigo antes de cualquier indicador
@@ -675,6 +745,13 @@ export class Renderer {
         continue;
       }
       if (!player.alive) continue;
+      if (player.bounty) {
+        ctx.strokeStyle = '#ffd84a';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(player.x * sx, player.y * sy, 5 + Math.sin(this.time * 7) * 1.2, 0, TAU);
+        ctx.stroke();
+      }
       ctx.fillStyle = self ? '#ffffff' : player.color ?? TEAM_COLORS[player.team] ?? '#9fc4ff';
       ctx.beginPath();
       ctx.arc(player.x * sx, player.y * sy, self ? 3 : 1.8, 0, TAU);
@@ -742,6 +819,7 @@ export class Renderer {
     const seed = view.seed ?? 1;
     for (const a of view.asteroids ?? []) {
       const def = ASTEROID_SIZES[a.size] ?? ASTEROID_SIZES[2];
+      if (!this.vis(a.x, a.y, def.r * (a.scale ?? 1) + 40)) continue;
       const verts = rockShape(seed, a.id);
       const dmg = a.hp / def.hp;
       ctx.save();
@@ -807,7 +885,27 @@ export class Renderer {
   /** Powerups: icono, color y aro que se estrecha cuando van a caducar. */
   drawPickups(ctx, view) {
     for (const pu of view.pickups ?? []) {
-      const info = powerupInfo(pu.type);
+      if (!this.vis(pu.x, pu.y, 50)) continue;
+      const base = powerupInfo(pu.type);
+      // Dorada: mismo icono sobre oro, con destellos girando (vale el doble).
+      const info = pu.golden ? { ...base, color: '#ffd84a' } : base;
+      if (pu.golden) {
+        ctx.save();
+        ctx.translate(pu.x, pu.y);
+        ctx.rotate(this.time * 1.6);
+        ctx.strokeStyle = 'rgba(255, 216, 74, 0.55)';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * TAU;
+          const inner = POWERUP.radius + 7;
+          const outer = inner + 7 + (i % 2) * 6 + Math.sin(this.time * 5 + i) * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+          ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       const fade = pu.remaining <= POWERUP.warnSeconds;
       const pulse = 1 + Math.sin(this.time * (fade ? 9 : 3.2)) * 0.12;
       const r = POWERUP.radius * pulse;
@@ -834,7 +932,7 @@ export class Renderer {
       ctx.arc(0, 0, r + 4, -Math.PI / 2, -Math.PI / 2 + TAU * frac);
       ctx.stroke();
 
-      ctx.fillStyle = info.color;
+      ctx.fillStyle = pu.golden ? '#fff6c8' : info.color;
       ctx.font = '700 15px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -851,8 +949,20 @@ export class Renderer {
     ctx.save();
     ctx.lineCap = 'round';
     for (const b of view.bullets ?? []) {
-      if (view.mode === 'asteroids' || view.mode === 'asteroids3' || view.mode === 'stocks') {
+      if (!this.vis(b.x, b.y, 40 + (b.r ?? b.radius ?? 0))) continue;
+      // Cada bala pone su propio brillo: nada hereda la sombra de la anterior.
+      ctx.shadowBlur = 0;
+      if (view.mode === 'asteroids' || view.mode === 'asteroids3') {
         const pointColor = b.color ?? (b.team === 'cyan' ? TEAM_COLORS.cyan : TEAM_COLORS.coral);
+        // Francotiradores: estela corta de la bala supersónica.
+        if (view.mode === 'asteroids' && Number.isFinite(b.angle)) {
+          ctx.strokeStyle = hexA(pointColor, 0.6);
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(b.x, b.y);
+          ctx.lineTo(b.x - Math.cos(b.angle) * 46, b.y - Math.sin(b.angle) * 46);
+          ctx.stroke();
+        }
         ctx.fillStyle = pointColor;
         ctx.shadowColor = pointColor;
         ctx.shadowBlur = 10;
@@ -863,6 +973,160 @@ export class Renderer {
       }
       if (b.kind === 'plasma') {
         drawPlasmaBullet(ctx, b, { radius: 3, trail: 11 });
+        continue;
+      }
+      if (b.kind === 'vortex') {
+        const glow = powerupInfo('vortex').color;
+        ctx.fillStyle = '#05010d';
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = 24;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 8, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = glow;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 10 + Math.sin(this.time * 18) * 1.5, 0, TAU);
+        ctx.stroke();
+        continue;
+      }
+      if (b.kind === 'mine') {
+        const glow = powerupInfo('mine').color;
+        const on = Math.floor(this.time * 4) % 2 === 0;
+        ctx.fillStyle = on ? glow : hexA(glow, 0.45);
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = on ? 16 : 6;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 6, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = hexA(glow, 0.35);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 14, 0, TAU);
+        ctx.stroke();
+        continue;
+      }
+      if (b.kind === 'ricochet' || b.kind === 'laser' || b.kind === 'homing' || b.kind === 'heavy') {
+        // Armas de cápsula: color propio para leer de un vistazo qué te dispara.
+        const glow = powerupInfo(b.kind).color;
+        const len = b.kind === 'laser' ? 30 : b.kind === 'heavy' ? 10 : 15;
+        ctx.strokeStyle = glow;
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = b.kind === 'laser' ? 18 : 12;
+        ctx.lineWidth = b.kind === 'laser' ? 2.4 : b.kind === 'ricochet' ? 3.6 : 3;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - Math.cos(b.angle) * len, b.y - Math.sin(b.angle) * len);
+        ctx.stroke();
+        if (b.kind === 'ricochet' || b.kind === 'homing') {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, 2.4, 0, TAU);
+          ctx.fill();
+        }
+        continue;
+      }
+      if (b.kind === 'flame') {
+        // Llama: bola que crece y se enfría (blanco → naranja → rojo).
+        const seed = (b.x * 0.13 + b.y * 0.07) % 1;
+        const r = 6 + ((this.time * 40 + seed * 10) % 6);
+        // Sin sombra ni mezcla aditiva: con 30+ llamas en pantalla el
+        // desenfoque costaba >100 ms por frame.
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(255, 106, 42, 0.5)';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, r + 4, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 230, 150, 0.85)';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, r * 0.55, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'nuke' || b.kind === 'cluster') {
+        const nuke = b.kind === 'nuke';
+        const glow = nuke ? '#d4ff3a' : '#ff8c42';
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.angle);
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = '#2a2f1a';
+        ctx.strokeStyle = glow;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, nuke ? 14 : 10, nuke ? 7 : 6, 0, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        // Llama del motor del proyectil.
+        ctx.fillStyle = Math.floor(this.time * 20) % 2 ? '#fff3a0' : '#ff8c42';
+        ctx.beginPath();
+        ctx.moveTo(nuke ? -14 : -10, -3);
+        ctx.lineTo(nuke ? -24 : -18, 0);
+        ctx.lineTo(nuke ? -14 : -10, 3);
+        ctx.fill();
+        if (nuke) {
+          ctx.fillStyle = glow;
+          ctx.font = 'bold 9px ui-monospace, Menlo, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.rotate(-b.angle);
+          ctx.fillText('☢', 0, 0);
+        }
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'bomblet') {
+        ctx.fillStyle = Math.floor(this.time * 16) % 2 ? '#ffd166' : '#ff5a36';
+        ctx.shadowColor = '#ff8c42';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 4, 0, TAU);
+        ctx.fill();
+        continue;
+      }
+      if (b.kind === 'ki') {
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(255, 215, 0, 0.6)';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - Math.cos(b.angle) * 22, b.y - Math.sin(b.angle) * 22);
+        ctx.stroke();
+        ctx.fillStyle = '#fffbe0';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 4, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'turret') {
+        ctx.strokeStyle = '#ffe066';
+        ctx.shadowColor = '#ffe066';
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - Math.cos(b.angle) * 9, b.y - Math.sin(b.angle) * 9);
+        ctx.stroke();
+        continue;
+      }
+      if (b.kind === 'nova') {
+        const glow = '#ff75f4';
+        ctx.fillStyle = glow;
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = 22;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 7, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = '#fff0fb';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 11, 0, TAU);
+        ctx.stroke();
         continue;
       }
       // El color sale del dueño de la bala (en ffa cada piloto tiene el suyo).
@@ -890,6 +1154,8 @@ export class Renderer {
     for (const p of players) {
       // Una nave derribada sigue en pie: se dibuja aunque `alive` esté apagado.
       if (!p.alive && p.downed !== true) continue;
+      // Margen amplio: aura dorada, nombre y barras van alrededor de la nave.
+      if (!this.vis(p.x, p.y, (p.buffs?.ascend ?? 0) > 0 ? 260 : 130)) continue;
       const isSelf = p.id === opts.selfId;
       let helpInRange = false;
       if (tactical && !isSelf && p.downed === true && me && me.alive && me.downed !== true && me.team === p.team) {
@@ -900,7 +1166,564 @@ export class Renderer {
       }
       const hidden = this.smokeHides(p, isSelf);
       if (hidden) continue; // oculto por humo: ni casco, ni nombre, ni minimapa
+      if (p.alive && ((p.streak ?? 0) >= 3 || p.bounty)) this.drawStreakAura(ctx, p);
       this.drawShip(ctx, p, isSelf, { tactical, helpInRange });
+      if (p.alive) this.drawChaosGear(ctx, p);
+    }
+  }
+
+  /**
+   * Caos Orbital: aura de racha (3+) y corona de recompensa (5+). Se pinta bajo
+   * el casco para no tapar la silueta.
+   */
+  drawStreakAura(ctx, p) {
+    const bounty = p.bounty === true;
+    const color = bounty ? '#ffd84a' : '#ff9f43';
+    const pulse = 1 + Math.sin(this.time * (bounty ? 7 : 4)) * 0.12;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    const grad = ctx.createRadialGradient(0, 0, SHIP.radius * 0.6, 0, 0, SHIP.radius * 2.6 * pulse);
+    grad.addColorStop(0, hexA(color, bounty ? 0.42 : 0.3));
+    grad.addColorStop(1, hexA(color, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, SHIP.radius * 2.6 * pulse, 0, TAU);
+    ctx.fill();
+    if (bounty) {
+      // Corona sobre la nave: se lee desde lejos aunque el casco sea pequeño.
+      ctx.translate(0, -SHIP.radius - 22);
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(-11, 5);
+      ctx.lineTo(-11, -4);
+      ctx.lineTo(-5.5, 1);
+      ctx.lineTo(0, -7);
+      ctx.lineTo(5.5, 1);
+      ctx.lineTo(11, -4);
+      ctx.lineTo(11, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#1a1200';
+      ctx.font = '700 9px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = color;
+      ctx.fillText(`×${p.streak}`, 0, 8);
+    }
+    ctx.restore();
+  }
+
+  /** Color de la estela según el arma/buff dominante (o null sin buff). */
+  trailColor(p) {
+    const b = p.buffs;
+    if (!b) return null;
+    for (const k of ['ascend', 'star', 'nuke', 'cluster', 'rail', 'flame', 'turbo', 'giant', 'mini', 'vortex', 'gravity', 'chain', 'ricochet', 'nova', 'laser', 'homing', 'heavy', 'mine', 'barrage', 'ram', 'blades', 'overdrive', 'rapid', 'spread', 'leech', 'magnet']) {
+      if ((b[k] ?? 0) > 0) return powerupInfo(k).color;
+    }
+    return null;
+  }
+
+  /**
+   * Estelas de color por buff: cada nave con un arma de cápsula deja un rastro
+   * de su color, así se ve de un vistazo quién es peligroso.
+   */
+  drawTrails(ctx, view) {
+    this.trails = this.trails ?? new Map();
+    const seen = new Set();
+    for (const p of view.players ?? []) {
+      const color = p.alive ? this.trailColor(p) : null;
+      let tr = this.trails.get(p.id);
+      if (!color) { if (tr) this.trails.delete(p.id); continue; }
+      seen.add(p.id);
+      if (!tr || tr.color !== color) { tr = { color, pts: [] }; this.trails.set(p.id, tr); }
+      const last = tr.pts[tr.pts.length - 1];
+      // Un salto grande (envolvente toroidal o teletransporte) corta la estela.
+      if (last && Math.hypot(p.x - last.x, p.y - last.y) > 120) tr.pts = [];
+      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 4) tr.pts.push({ x: p.x, y: p.y });
+      if (tr.pts.length > 18) tr.pts.shift();
+      if (tr.pts.length < 2) continue;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+      for (let i = 1; i < tr.pts.length; i++) {
+        const k = i / tr.pts.length;
+        ctx.strokeStyle = hexA(color, k * 0.55);
+        ctx.lineWidth = 1 + k * 5;
+        ctx.beginPath();
+        ctx.moveTo(tr.pts[i - 1].x, tr.pts[i - 1].y);
+        ctx.lineTo(tr.pts[i].x, tr.pts[i].y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    for (const id of this.trails.keys()) if (!seen.has(id)) this.trails.delete(id);
+  }
+
+  /** Cuchillas orbitales, ariete, controles invertidos y bomba caliente. */
+  drawChaosGear(ctx, p) {
+    const b = p.buffs ?? {};
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    const bladeCount = ((b.blades ?? 0) > 0 ? 3 : 0) + (p.upgrades?.blade ?? 0);
+    if (bladeCount > 0) {
+      const color = powerupInfo('blades').color;
+      for (let i = 0; i < bladeCount; i++) {
+        const a = this.time * 5.2 + (i / bladeCount) * TAU;
+        ctx.save();
+        ctx.translate(Math.cos(a) * 40, Math.sin(a) * 40);
+        ctx.rotate(this.time * 14);
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        for (let k = 0; k < 4; k++) {
+          const ang = (k / 4) * TAU;
+          ctx.lineTo(Math.cos(ang) * 10, Math.sin(ang) * 10);
+          ctx.lineTo(Math.cos(ang + TAU / 8) * 3.5, Math.sin(ang + TAU / 8) * 3.5);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    if ((b.ram ?? 0) > 0) {
+      const color = powerupInfo('ram').color;
+      ctx.save();
+      ctx.rotate(p.angle);
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 16;
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, SHIP.radius + 7, -1.1, 1.1);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((b.inverted ?? 0) > 0) {
+      ctx.fillStyle = powerupInfo('inverted').color;
+      ctx.font = '700 15px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⇄', Math.sin(this.time * 9) * 3, SHIP.radius + 18);
+    }
+    if (p.potato) {
+      // Bomba: esfera roja que parpadea más rápido cuanto menos mecha queda.
+      const fuse = Number(p.potato) || 0;
+      const blink = Math.floor(this.time * (fuse < 1.5 ? 12 : 5)) % 2 === 0;
+      ctx.translate(0, -SHIP.radius - 26);
+      ctx.fillStyle = blink ? '#ff5a36' : '#7a1d0c';
+      ctx.shadowColor = '#ff5a36';
+      ctx.shadowBlur = blink ? 18 : 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9, 0, TAU);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 10px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(Math.ceil(fuse), 0, 0.5);
+    }
+    ctx.restore();
+  }
+
+  /** Señuelos: hologramas semitransparentes con el casco del dueño. */
+  drawDecoys(ctx, view) {
+    for (const d of view.decoys ?? []) {
+      ctx.save();
+      ctx.globalAlpha = 0.55 + Math.sin(this.time * 12 + d.x) * 0.12;
+      this.drawShip(ctx, { id: 'decoy', x: d.x, y: d.y, angle: d.angle, alive: true, color: d.color, model: d.model, team: d.team, thrusting: true, protected: 0 }, false, {});
+      ctx.restore();
+    }
+  }
+
+  /** Rayos de la cadena eléctrica (desaparecen en ~0,3 s). */
+  drawLightning(ctx, view) {
+    for (const l of view.lightning ?? []) {
+      const pts = l.pts ?? [];
+      if (pts.length < 2) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, l.t / 0.28);
+      ctx.strokeStyle = '#e8fdff';
+      ctx.shadowColor = '#7fe3ff';
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1];
+        const [bx, by] = pts[i];
+        ctx.moveTo(ax, ay);
+        for (let k = 1; k < 7; k++) {
+          const t = k / 7;
+          const jx = (Math.random() - 0.5) * 18;
+          const jy = (Math.random() - 0.5) * 18;
+          ctx.lineTo(ax + (bx - ax) * t + jx, ay + (by - ay) * t + jy);
+        }
+        ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /** Textos flotantes (+1 por baja, recompensa) que suben y se desvanecen. */
+  drawFloaters(ctx, view) {
+    for (const f of view.floaters ?? []) {
+      const k = f.t / f.life;
+      ctx.save();
+      ctx.globalAlpha = 1 - k * k;
+      ctx.fillStyle = f.color;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = 6;
+      const size = (f.big ? 24 : 16) * (1 + Math.max(0, 0.25 - k) * 2);
+      ctx.font = `800 ${size}px ui-monospace, Menlo, monospace`;
+      ctx.textAlign = 'center';
+      ctx.fillText(f.text, f.x, f.y - 18 - k * 46);
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Arcade 2.0: enemigos (silueta propia por tipo), piezas de jefe, disparos y
+   * minas enemigas, láser de la Nodriza y rayo del Núcleo Gemelo.
+   */
+  drawArcade(ctx, view) {
+    const ar = view.arcade;
+    if (!ar) return;
+    const t = this.time;
+    const bo = ar.boss;
+    // Rayo entre los núcleos gemelos.
+    const cores = ar.enemies.filter((e) => e.type === 'twin' && !e.down);
+    if (cores.length === 2) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 117, 244, 0.85)';
+      ctx.shadowColor = '#ff75f4';
+      ctx.shadowBlur = 20;
+      ctx.lineWidth = 5 + Math.sin(t * 20) * 2;
+      ctx.beginPath();
+      ctx.moveTo(cores[0].x, cores[0].y);
+      ctx.lineTo(cores[1].x, cores[1].y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Láser de la Nodriza (aviso translúcido, luego haz).
+    if (bo && bo[0] === 'mothership' && bo[3]) {
+      const body = ar.enemies.find((e) => e.type === 'mothership');
+      if (body) {
+        const [angle, warn] = bo[3];
+        const len = 900;
+        ctx.save();
+        ctx.translate(body.x, body.y);
+        ctx.rotate(angle);
+        if (warn > 0) {
+          ctx.strokeStyle = `rgba(255, 80, 80, ${0.25 + 0.25 * Math.sin(t * 18)})`;
+          ctx.setLineDash([10, 8]);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(len, 0);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = '#ff3b4f';
+          ctx.shadowColor = '#ff3b4f';
+          ctx.shadowBlur = 26;
+          ctx.lineWidth = 12;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(len, 0);
+          ctx.stroke();
+          ctx.strokeStyle = '#fff2f2';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+    // Minas enemigas.
+    for (const m of ar.mines) {
+      const on = m.armed && Math.floor(t * 5) % 2 === 0;
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(t * 1.5);
+      ctx.fillStyle = on ? '#c38cff' : 'rgba(195, 140, 255, 0.45)';
+      ctx.shadowColor = '#c38cff';
+      ctx.shadowBlur = on ? 14 : 4;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const r = i % 2 ? 4 : 9;
+        const a = (i / 8) * TAU;
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    // Enemigos y piezas de jefe.
+    for (const e of ar.enemies) this.drawEnemy(ctx, e, bo);
+    // Disparos enemigos: rombos rojos y orbes rosas de los núcleos.
+    for (const s of ar.shots) {
+      if (s.lance) {
+        // Dardo del lancero: aguja cian larga (se lee la dirección al vuelo).
+        ctx.save();
+        ctx.strokeStyle = '#5ff3ff';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x - Math.cos(s.angle) * 34, s.y - Math.sin(s.angle) * 34);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      ctx.save();
+      ctx.fillStyle = s.orb ? '#ff75f4' : '#ff5a4e';
+      ctx.shadowColor = ctx.fillStyle;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      if (s.orb) ctx.arc(s.x, s.y, 5, 0, TAU);
+      else { ctx.moveTo(s.x, s.y - 5); ctx.lineTo(s.x + 4, s.y); ctx.lineTo(s.x, s.y + 5); ctx.lineTo(s.x - 4, s.y); }
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  drawEnemy(ctx, e, bo) {
+    const t = this.time;
+    const colors = { drone: '#ff6b5e', gunship: '#ffb347', kamikaze: '#ff4f7a', minelayer: '#c38cff', carrier: '#7fd8ff', splitter: '#9dff6a',
+      swarm: '#ffe066', lancer: '#5ff3ff', blinker: '#b48cff',
+      colossus: '#c9a27a', weak: '#ffe066', mothership: '#7fd8ff', turret: '#ffb347', twin: '#ff75f4' };
+    const color = colors[e.type] ?? '#ff6b5e';
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    if (e.down) ctx.globalAlpha = 0.3;
+    if (e.confused) ctx.rotate(Math.sin(t * 9) * 0.4);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = hexA(color, 0.18);
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 2;
+    const r = e.r;
+    const poly = (pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+    ctx.save();
+    ctx.rotate(e.angle);
+    switch (e.type) {
+      case 'drone':
+        poly([[r * 1.2, 0], [-r * 0.8, r * 0.8], [-r * 0.4, 0], [-r * 0.8, -r * 0.8]]);
+        break;
+      case 'gunship':
+        poly([[r * 1.1, 0], [r * 0.2, r * 0.9], [-r, r * 0.6], [-r * 0.6, 0], [-r, -r * 0.6], [r * 0.2, -r * 0.9]]);
+        ctx.beginPath(); ctx.moveTo(r * 0.4, 0); ctx.lineTo(r * 1.6, 0); ctx.stroke();
+        break;
+      case 'kamikaze':
+        poly([[r * 1.4, 0], [-r * 0.6, r * 0.7], [-r * 0.2, 0], [-r * 0.6, -r * 0.7]]);
+        if (e.telegraph) {
+          ctx.strokeStyle = `rgba(255, 79, 122, ${0.5 + 0.5 * Math.sin(t * 30)})`;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath(); ctx.moveTo(r, 0); ctx.lineTo(260, 0); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        break;
+      case 'minelayer':
+        poly(Array.from({ length: 6 }, (_, i) => [Math.cos((i / 6) * TAU) * r, Math.sin((i / 6) * TAU) * r]));
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.4, 0, TAU); ctx.stroke();
+        break;
+      case 'carrier':
+        poly([[r, 0], [0, r], [-r, 0], [0, -r]]);
+        ctx.strokeStyle = hexA(color, 0.25);
+        ctx.setLineDash([5, 7]);
+        ctx.beginPath(); ctx.arc(0, 0, 170, t, t + TAU); ctx.stroke();
+        ctx.setLineDash([]);
+        break;
+      case 'swarm':
+        poly([[r * 1.3, 0], [-r * 0.7, r * 0.9], [-r * 0.7, -r * 0.9]]);
+        break;
+      case 'lancer':
+        poly([[r * 1.6, 0], [-r * 0.2, r * 0.55], [-r, r * 0.9], [-r * 0.6, 0], [-r, -r * 0.9], [-r * 0.2, -r * 0.55]]);
+        if (e.telegraph) {
+          // Línea de apuntado: parpadea y se ve de lejos (hay que salirse).
+          ctx.strokeStyle = `rgba(95, 243, 255, ${0.35 + 0.45 * Math.abs(Math.sin(t * 18))})`;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([10, 6]);
+          ctx.beginPath(); ctx.moveTo(r * 1.6, 0); ctx.lineTo(900, 0); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        break;
+      case 'blinker':
+        ctx.globalAlpha *= e.telegraph ? 0.45 + 0.4 * Math.abs(Math.sin(t * 22)) : 1;
+        poly(Array.from({ length: 4 }, (_, i) => [Math.cos((i / 4) * TAU + t * 3) * r, Math.sin((i / 4) * TAU + t * 3) * r]));
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.45, 0, TAU); ctx.stroke();
+        break;
+      case 'splitter':
+        for (let i = 0; i < 3; i++) {
+          const a = (i / 3) * TAU + t * 2;
+          poly([[Math.cos(a) * r, Math.sin(a) * r], [Math.cos(a + 0.9) * r * 0.4, Math.sin(a + 0.9) * r * 0.4], [0, 0]]);
+        }
+        break;
+      default:
+        break;
+    }
+    ctx.restore();
+    if (e.type === 'blinker' && e.dest) {
+      // Aviso en el destino del salto: un anillo que se cierra.
+      const dx = wrappedDelta(e.x, e.dest.x, this.world.w);
+      const dy = wrappedDelta(e.y, e.dest.y, this.world.h);
+      ctx.save();
+      ctx.strokeStyle = `rgba(180, 140, 255, ${0.5 + 0.4 * Math.sin(t * 20)})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.arc(dx, dy, r * 2.2 + 10 * Math.abs(Math.sin(t * 6)), 0, TAU); ctx.stroke();
+      ctx.restore();
+    }
+    // Piezas de jefe (sin rotación con el rumbo).
+    if (e.type === 'colossus') {
+      ctx.fillStyle = '#3a2c22';
+      ctx.strokeStyle = '#c9a27a';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * TAU;
+        const rr = r * (0.9 + 0.1 * Math.sin(i * 2.7));
+        ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (e.telegraph) { ctx.strokeStyle = `rgba(255,90,60,${0.5 + 0.5 * Math.sin(t * 25)})`; ctx.lineWidth = 6; ctx.stroke(); }
+    } else if (e.type === 'weak') {
+      ctx.fillStyle = `rgba(255, 224, 102, ${0.6 + 0.4 * Math.sin(t * 8)})`;
+      ctx.shadowBlur = 22;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    } else if (e.type === 'mothership') {
+      ctx.fillStyle = '#0d2236';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.55, 0, TAU); ctx.stroke();
+      ctx.fillStyle = hexA(color, 0.5 + 0.3 * Math.sin(t * 3));
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.3, 0, TAU); ctx.fill();
+    } else if (e.type === 'turret') {
+      ctx.fillStyle = '#2b1a08';
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); ctx.stroke();
+    } else if (e.type === 'twin') {
+      const g = ctx.createRadialGradient(0, 0, 4, 0, 0, r);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.4, color);
+      g.addColorStop(1, hexA(color, 0.1));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(0, 0, r * (1 + 0.05 * Math.sin(t * 6 + e.id)), 0, TAU); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    // Escudo de un Escudero cercano.
+    if (e.shielded) {
+      ctx.strokeStyle = 'rgba(127, 216, 255, 0.8)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, r + 6, 0, TAU); ctx.stroke();
+    }
+    // Barra de vida (enemigos dañados y piezas de jefe pequeñas).
+    if (!e.down && e.hp < 1 && e.type !== 'colossus' && e.type !== 'mothership' && e.type !== 'twin') {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(-r, -r - 9, r * 2, 3);
+      ctx.fillStyle = color;
+      ctx.fillRect(-r, -r - 9, r * 2 * e.hp, 3);
+    }
+    ctx.restore();
+    void bo;
+  }
+
+  /** Mecánicas del mapa: pozo gravitatorio y zona segura que se encoge. */
+  drawMapFx(ctx, view) {
+    const fx = view.mapFx;
+    if (!fx) return;
+    if (fx.well) {
+      const { x, y, radius, core } = fx.well;
+      ctx.save();
+      ctx.translate(x, y);
+      for (let i = 0; i < 5; i++) {
+        const t = ((this.time * 0.35 + i / 5) % 1);
+        ctx.strokeStyle = `rgba(160, 112, 255, ${0.22 * (1 - t)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * (1 - t) + core, 0, TAU);
+        ctx.stroke();
+      }
+      const g = ctx.createRadialGradient(0, 0, 2, 0, 0, core * 1.8);
+      g.addColorStop(0, 'rgba(0,0,0,1)');
+      g.addColorStop(0.6, 'rgba(30,0,60,0.9)');
+      g.addColorStop(1, 'rgba(160,112,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, core * 1.8, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (fx.zone) {
+      const { x, y, r, stage } = fx.zone;
+      ctx.save();
+      // Fuera de la zona: velo rojo (evenodd = el círculo queda limpio).
+      ctx.beginPath();
+      ctx.rect(-this.world.w, -this.world.h, this.world.w * 3, this.world.h * 3);
+      ctx.arc(x, y, r, 0, TAU, true);
+      ctx.fillStyle = 'rgba(255, 40, 60, 0.13)';
+      ctx.fill('evenodd');
+      ctx.strokeStyle = stage === 'shrink' ? '#ff475f' : 'rgba(255, 71, 95, 0.7)';
+      ctx.shadowColor = '#ff475f';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = stage === 'shrink' ? 4 : 2.5;
+      ctx.setLineDash(stage === 'shrink' ? [] : [14, 10]);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /** Agujeros negros: disco oscuro, espiral giratoria y radio de atracción. */
+  drawVortices(ctx, view) {
+    const list = view.vortices ?? [];
+    if (!list.length) return;
+    const glow = powerupInfo('vortex').color;
+    for (const v of list) {
+      const fadeIn = Math.min(1, (2.4 - v.left) * 4);
+      const ending = v.left < 0.5 ? 1 + (0.5 - v.left) * 1.2 : 1;
+      ctx.save();
+      ctx.translate(v.x, v.y);
+      ctx.globalAlpha = Math.max(0.15, fadeIn);
+      // Campo de atracción (tenue) para que se vea el alcance.
+      ctx.strokeStyle = hexA(glow, 0.16);
+      ctx.setLineDash([6, 10]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 270, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Brazos en espiral.
+      ctx.rotate(-this.time * 4.2);
+      for (let arm = 0; arm < 4; arm++) {
+        ctx.strokeStyle = hexA(arm % 2 ? '#ffffff' : glow, 0.55);
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let i = 0; i <= 26; i++) {
+          const t = i / 26;
+          const a = arm * (TAU / 4) + t * 4.2;
+          const r = (14 + t * 110) * ending;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.stroke();
+      }
+      const core = ctx.createRadialGradient(0, 0, 4, 0, 0, 70 * ending);
+      core.addColorStop(0, 'rgba(0, 0, 0, 1)');
+      core.addColorStop(0.45, 'rgba(10, 0, 25, 0.95)');
+      core.addColorStop(0.75, hexA(glow, 0.45));
+      core.addColorStop(1, hexA(glow, 0));
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(0, 0, 70 * ending, 0, TAU);
+      ctx.fill();
+      ctx.restore();
     }
   }
 
@@ -914,6 +1737,234 @@ export class Renderer {
     const me = this.me;
     if (!me || !Number.isFinite(me.x) || !Number.isFinite(me.y)) return false;
     return hiddenBySmoke(me.x, me.y, p, this.smokes, this.world, { self: isSelf, ally: me.team === p.team });
+  }
+
+  /** Auras de Caos total alrededor de la nave (en coordenadas de mundo). */
+  drawMayhemAura(ctx, p, sc) {
+    const b = p.buffs;
+    const r = SHIP.radius * sc;
+    const t = this.time;
+    if ((b.ascend ?? 0) > 0) {
+      // Llamarada dorada: lenguas de fuego que suben y un halo que late.
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * TAU + Math.sin(t * 3 + i) * 0.2;
+        const len = r * (1.5 + 0.6 * Math.sin(t * 11 + i * 1.7));
+        ctx.strokeStyle = i % 2 ? 'rgba(255, 216, 74, 0.55)' : 'rgba(255, 250, 200, 0.45)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9);
+        ctx.quadraticCurveTo(Math.cos(a + 0.25) * len * 0.8, Math.sin(a + 0.25) * len * 0.8, Math.cos(a) * len, Math.sin(a) * len - 8);
+        ctx.stroke();
+      }
+      const grad = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 2.4);
+      grad.addColorStop(0, 'rgba(255, 236, 130, 0.45)');
+      grad.addColorStop(1, 'rgba(255, 200, 40, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 2.4, 0, TAU);
+      ctx.fill();
+      // Alcance del aura (tenue) para que los rivales sepan dónde no estar.
+      ctx.strokeStyle = `rgba(255, 215, 0, ${0.12 + 0.1 * Math.sin(t * 6)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, MAYHEM.ascend.pulseRadius, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((b.star ?? 0) > 0) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 6; i++) {
+        const hue = (t * 540 + i * 60) % 360;
+        ctx.strokeStyle = `hsla(${hue}, 100%, 65%, 0.55)`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 6 + i * 3, t * 4 + i, t * 4 + i + Math.PI * 0.9);
+        ctx.stroke();
+      }
+      // Destellos en estrella.
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 4; i++) {
+        const a = t * 2.5 + (i * TAU) / 4;
+        const d = r + 14 + Math.sin(t * 9 + i) * 4;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * d, Math.sin(a) * d, 2.2, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    if ((b.turbo ?? 0) > 0 && p.alive) {
+      // Líneas de velocidad detrás de la nave.
+      ctx.save();
+      ctx.strokeStyle = 'rgba(0, 255, 163, 0.5)';
+      ctx.lineWidth = 2;
+      const back = p.angle + Math.PI;
+      for (let i = -2; i <= 2; i++) {
+        const off = i * 6 * sc;
+        const ox = p.x + Math.cos(back) * r + Math.cos(back + Math.PI / 2) * off;
+        const oy = p.y + Math.sin(back) * r + Math.sin(back + Math.PI / 2) * off;
+        const len = 18 + ((t * 300 + i * 37) % 26);
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(ox + Math.cos(back) * len, oy + Math.sin(back) * len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if ((b.snare ?? 0) > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(154, 140, 255, 0.8)';
+      ctx.setLineDash([4, 5]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 10, -t * 2, -t * 2 + TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((b.regen ?? 0) > 0 && Math.floor(t * 3) % 2 === 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(93, 255, 180, 0.8)';
+      ctx.font = 'bold 12px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('+', p.x + Math.sin(t * 5) * r, p.y - r - 4 - ((t * 30) % 12));
+      ctx.restore();
+    }
+  }
+
+  /** Impactos orbitales (avisos), torretas y rayos del cañón riel. */
+  /**
+   * Francotiradores: cada nave proyecta una mira láser que TODOS ven (se lee
+   * hacia dónde apunta cada rival). La primera roca en la línea la corta,
+   * igual que corta la bala.
+   */
+  drawSniperSights(ctx, view, selfId) {
+    const rocks = view.asteroids ?? [];
+    const L = SNIPER_DUEL.sight;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const p of view.players ?? []) {
+      // Como en KOTH: la mira solo existe mientras el piloto apunta, y se
+      // vuelve sólida (y avisa a todos) cuando el tiro ya hace 110.
+      if (!p.alive || !p.aiming) continue;
+      const self = p.id === selfId;
+      const steady = (p.aimCharge ?? 0) >= 1;
+      const ux = Math.cos(p.angle);
+      const uy = Math.sin(p.angle);
+      const ox = p.x + ux * SHIP.radius;
+      const oy = p.y + uy * SHIP.radius;
+      let len = L;
+      for (const a of rocks) {
+        const r = (ASTEROID_SIZES[a.size] ?? ASTEROID_SIZES[2]).r;
+        const fx = a.x - ox;
+        const fy = a.y - oy;
+        const t = fx * ux + fy * uy;
+        if (t <= 0 || t - r > len) continue;
+        const d2 = fx * fx + fy * fy - t * t;
+        if (d2 > r * r) continue;
+        len = Math.min(len, t - Math.sqrt(r * r - d2));
+      }
+      if (len <= 0) continue;
+      if (!this.vis(ox + ux * len * 0.5, oy + uy * len * 0.5, len * 0.5 + 20)) continue;
+      const color = p.color ?? TEAM_COLORS[p.team] ?? '#ffffff';
+      const grad = ctx.createLinearGradient(ox, oy, ox + ux * len, oy + uy * len);
+      const alpha = (steady ? 0.85 : 0.22 + 0.3 * (p.aimCharge ?? 0)) * (self ? 1 : 0.85);
+      grad.addColorStop(0, hexA(steady ? '#ffffff' : color, alpha));
+      grad.addColorStop(1, hexA(color, 0));
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = steady ? 2.2 : self ? 1.4 : 1.1;
+      if (!steady) ctx.setLineDash([10, 8]);
+      else ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(ox + ux * len, oy + uy * len);
+      ctx.stroke();
+      if (len < L) {
+        // Punto de impacto en la roca.
+        ctx.fillStyle = hexA(color, 0.7);
+        ctx.beginPath();
+        ctx.arc(ox + ux * len, oy + uy * len, 2.5, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  drawMayhem(ctx, view) {
+    const mh = view.mayhem;
+    const t = this.time;
+    for (const s of mh?.strikes ?? []) {
+      if (!this.vis(s.x, s.y, MAYHEM.orbital.radius + 10)) continue;
+      const k = 1 - Math.max(0, s.left) / Math.max(0.01, s.total);
+      const R = MAYHEM.orbital.radius;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.fillStyle = `rgba(255, 61, 110, ${0.08 + k * 0.22})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 61, 110, ${0.5 + 0.4 * Math.sin(t * 20)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, TAU);
+      ctx.stroke();
+      // El anillo interior se cierra: cuando toca el centro, cae el impacto.
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(4, R * (1 - k)), 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-R * 0.25, 0); ctx.lineTo(R * 0.25, 0);
+      ctx.moveTo(0, -R * 0.25); ctx.lineTo(0, R * 0.25);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const u of mh?.turrets ?? []) {
+      if (!this.vis(u.x, u.y, 30)) continue;
+      ctx.save();
+      ctx.translate(u.x, u.y);
+      const fading = u.left < 2 && Math.floor(t * 8) % 2 === 0;
+      ctx.globalAlpha = fading ? 0.45 : 1;
+      ctx.fillStyle = '#1b2233';
+      ctx.strokeStyle = u.color;
+      ctx.shadowColor = u.color;
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU;
+        ctx.lineTo(Math.cos(a) * 12, Math.sin(a) * 12);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.rotate(u.angle);
+      ctx.fillStyle = '#ffe066';
+      ctx.fillRect(0, -2.5, 18, 5);
+      ctx.restore();
+    }
+    for (const r of view.rails ?? []) {
+      const k = Math.max(0, r.t / 0.4);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = hexA(r.color, 0.35 * k);
+      ctx.lineWidth = r.w * 2.2 * k + 2;
+      ctx.beginPath();
+      ctx.moveTo(r.ax, r.ay);
+      ctx.lineTo(r.bx, r.by);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255,255,255,${0.95 * k})`;
+      ctx.lineWidth = Math.max(1, r.w * 0.5 * k);
+      ctx.beginPath();
+      ctx.moveTo(r.ax, r.ay);
+      ctx.lineTo(r.bx, r.by);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   drawShip(ctx, p, isSelf, opts = {}) {
@@ -952,9 +2003,14 @@ export class Renderer {
       ctx.restore();
     }
 
+    // Caos total: aura bajo el casco (estrella, ascensión, turbo, cepo).
+    const sc = shipScale(p.buffs);
+    if (p.buffs) this.drawMayhemAura(ctx, p, sc);
+
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(p.angle);
+    if (sc !== 1) ctx.scale(sc, sc);
     ctx.globalAlpha = protectedNow && blink ? 0.55 : 1;
 
     // Estela de propulsión y casco del modelo cosmético elegido:
@@ -962,7 +2018,10 @@ export class Renderer {
     if (p.thrusting) {
       drawHullThruster(ctx, p.model, { color, boosting: p.boosting, radius: SHIP.radius });
     }
-    drawShipHull(ctx, p.model, { color, isSelf, radius: SHIP.radius, time: this.time });
+    const star = (p.buffs?.star ?? 0) > 0;
+    const ascend = (p.buffs?.ascend ?? 0) > 0;
+    const hullColor = star ? `hsl(${(this.time * 540) % 360}, 100%, 66%)` : ascend ? '#ffd84a' : color;
+    drawShipHull(ctx, p.model, { color: hullColor, isSelf, radius: SHIP.radius, time: this.time });
 
     // Marca de buffs activos sobre el casco (rápido / triple).
     if (p.rapid) {
@@ -1009,19 +2068,19 @@ export class Renderer {
       ctx.shadowBlur = 16;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, SHIP.radius + 13, this.time * 1.4, this.time * 1.4 + TAU * 0.82);
+      ctx.arc(p.x, p.y, SHIP.radius * sc + 13, this.time * 1.4, this.time * 1.4 + TAU * 0.82);
       ctx.stroke();
       ctx.globalAlpha = 0.16;
       ctx.fillStyle = shieldColor;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, SHIP.radius + 13, 0, TAU);
+      ctx.arc(p.x, p.y, SHIP.radius * sc + 13, 0, TAU);
       ctx.fill();
       ctx.restore();
     }
 
     // Nombre + barra de vida (legibles a cualquier escala).
     const labelScale = Math.min(1, 1 / Math.max(this.scale, 0.25));
-    const lift = Math.max(SHIP.radius + 16, 26 / this.scale) * (this.scale < 1 ? 1 : 1);
+    const lift = Math.max(SHIP.radius * sc + 16, 26 / this.scale) * (this.scale < 1 ? 1 : 1);
     ctx.save();
     ctx.font = `600 ${Math.max(11, 12 * labelScale)}px ui-monospace, Menlo, monospace`;
     ctx.textAlign = 'center';
@@ -1042,6 +2101,10 @@ export class Renderer {
 
     // Indicadores propios del prototipo táctico (solo la propia nave).
     if (opts.tactical && isSelf) this.drawTacticalSelf(ctx, p);
+    else if (isSelf && p.aiming) {
+      // Francotiradores: misma retícula de carga que el rifle de KOTH.
+      drawAimReticle(ctx, p, { time: this.time, scale: Math.max(0.08, this.scale), charge01: p.aimCharge ?? 0, aimAngle: p.angle });
+    }
   }
 
   /**

@@ -22,9 +22,14 @@ export const SHIP_MODELS = Object.freeze([
   // propia: no reproducen planos, texturas ni marcas de ninguna franquicia.
   { id: 'alastar', label: 'Ala Estelar' },
   { id: 'interceptor', label: 'Interceptor Negro' },
-  { id: 'arwing', label: 'Cazador Arwing' },
+  { id: 'flecha', label: 'Cazador Flecha' },
   { id: 'lobo', label: 'Lobo Eclipse' },
   { id: 'prism-wing', label: 'Prisma Alada' },
+  // v0.9: cuatro diseños propios más.
+  { id: 'manta', label: 'Manta' },
+  { id: 'aguja', label: 'Aguja Solar' },
+  { id: 'escarabajo', label: 'Escarabajo' },
+  { id: 'tridente', label: 'Tridente' },
 ].map(Object.freeze));
 export const SHIP_DEFAULT='viper';
 export const sanitizeShipModel = id => SHIP_MODELS.some(s=>s.id===id) ? id : null;
@@ -36,13 +41,13 @@ export const sanitizeShipModel = id => SHIP_MODELS.some(s=>s.id===id) ? id : nul
  *   · spectre     → horquilla: dos púas delanteras y cola en delta
  *   · alastar     → caza de cuatro alas en X con morro fino
  *   · interceptor → fuselaje angular con dos motores traseros
- *   · arwing      → ala curva y afilada de caza arcade
+ *   · flecha      → ala curva y afilada de caza arcade
  *   · lobo        → alas en garra con cola muescada y morro agresivo
  *   · prism-wing  → lanza central larga, alas blancas barridas y módulos azules
  * `cockpit` es [x,y,r] en las mismas unidades; `fin` son las aletas/buff tags;
  * `rings` son los aros de armadura decorativos que se pintan sobre el casco.
  */
-export const SHIP_HULLS = Object.freeze({
+const BASE_HULLS = {
   viper: Object.freeze({
     id: 'viper',
     hull: Object.freeze([[1.66, 0], [-0.44, -0.44], [-1.0, -0.8], [-0.66, -0.2], [-0.66, 0.2], [-1.0, 0.8], [-0.44, 0.44]].map(Object.freeze)),
@@ -93,8 +98,8 @@ export const SHIP_HULLS = Object.freeze({
     thrusters: Object.freeze([{ x: -1.06, y: -0.62, half: 0.2 }, { x: -1.06, y: 0.62, half: 0.2 }]),
     hardpoints: Object.freeze([[1.24, -0.1], [1.24, 0.1]]),
   }),
-  arwing: Object.freeze({
-    id: 'arwing',
+  flecha: Object.freeze({
+    id: 'flecha',
     // Ala en flecha con punta de lanza, pensada para leerse en movimiento.
     hull: Object.freeze([[1.76, 0], [0.92, -0.18], [0.42, -0.46], [-0.06, -1.18], [-0.52, -1.24], [-0.34, -0.52], [-0.94, -0.32], [-1.24, -0.56], [-1.28, 0], [-1.24, 0.56], [-0.94, 0.32], [-0.34, 0.52], [-0.52, 1.24], [-0.06, 1.18], [0.42, 0.46], [0.92, 0.18]].map(Object.freeze)),
     cockpit: Object.freeze([0.62, 0, 0.2]),
@@ -127,7 +132,56 @@ export const SHIP_HULLS = Object.freeze({
     thrusters: Object.freeze([{ x: -1.12, y: -0.56, half: 0.2 }, { x: -1.12, y: 0.56, half: 0.2 }]),
     hardpoints: Object.freeze([[1.28, -0.18], [1.28, 0.18]]),
   }),
-});
+};
+
+/**
+ * v0.9 — cuatro cascos originales (geometría propia, mismas estadísticas):
+ *   · manta      → ala volante muy ancha con cola de aguijón
+ *   · aguja      → fuselaje finísimo con un aro solar alrededor
+ *   · escarabajo → caparazón redondo con dos mandíbulas delanteras
+ *   · tridente   → tres púas al frente y tres toberas
+ */
+const V09_HULLS = {
+  manta: Object.freeze({
+    id: 'manta',
+    hull: Object.freeze([[1.2, 0], [0.7, -0.3], [0.2, -1.2], [-0.3, -1.5], [-0.5, -1.1], [-0.7, -0.35], [-1.55, -0.07], [-1.55, 0.07], [-0.7, 0.35], [-0.5, 1.1], [-0.3, 1.5], [0.2, 1.2], [0.7, 0.3]].map(Object.freeze)),
+    cockpit: Object.freeze([0.42, 0, 0.22]),
+    fin: Object.freeze([[[-0.36, -0.95], [-0.62, -1.24]], [[-0.36, 0.95], [-0.62, 1.24]]]),
+    rings: Object.freeze([{ x: -0.1, r: 0.4, span: 0.4 }]),
+    thruster: Object.freeze({ x: -0.74, half: 0.28 }),
+    hardpoints: Object.freeze([[0.4, -0.9], [0.4, 0.9]]),
+  }),
+  aguja: Object.freeze({
+    id: 'aguja',
+    hull: Object.freeze([[2.1, 0], [1.0, -0.14], [0.6, -0.42], [0.4, -0.16], [-0.6, -0.2], [-0.9, -0.7], [-1.25, -0.7], [-1.05, -0.18], [-1.2, 0], [-1.05, 0.18], [-1.25, 0.7], [-0.9, 0.7], [-0.6, 0.2], [0.4, 0.16], [0.6, 0.42], [1.0, 0.14]].map(Object.freeze)),
+    cockpit: Object.freeze([0.95, 0, 0.17]),
+    fin: Object.freeze([[[-0.7, -0.25], [-1.1, -0.6]], [[-0.7, 0.25], [-1.1, 0.6]]]),
+    rings: Object.freeze([{ x: -0.15, r: 1.45, span: 0.2 }]),
+    thruster: Object.freeze({ x: -1.08, half: 0.18 }),
+    hardpoints: Object.freeze([[1.5, -0.08], [1.5, 0.08]]),
+  }),
+  escarabajo: Object.freeze({
+    id: 'escarabajo',
+    hull: Object.freeze([[1.55, -0.62], [1.1, -0.34], [0.9, -0.2], [0.9, 0.2], [1.1, 0.34], [1.55, 0.62], [0.95, 0.92], [0.2, 1.08], [-0.55, 0.98], [-1.05, 0.6], [-1.2, 0], [-1.05, -0.6], [-0.55, -0.98], [0.2, -1.08], [0.95, -0.92]].map(Object.freeze)),
+    cockpit: Object.freeze([0.36, 0, 0.28]),
+    fin: Object.freeze([[[-0.55, -0.82], [-0.96, -0.9]], [[-0.55, 0.82], [-0.96, 0.9]]]),
+    rings: Object.freeze([{ x: -0.12, r: 1.2, span: 0.3 }]),
+    thruster: Object.freeze({ x: -1.02, half: 0.32 }),
+    hardpoints: Object.freeze([[1.35, -0.52], [1.35, 0.52]]),
+  }),
+  tridente: Object.freeze({
+    id: 'tridente',
+    hull: Object.freeze([[1.9, 0], [1.2, -0.12], [0.75, -0.22], [1.45, -0.62], [1.1, -0.8], [0.35, -0.7], [-0.3, -1.0], [-1.1, -0.9], [-0.85, -0.4], [-1.2, -0.18], [-1.2, 0.18], [-0.85, 0.4], [-1.1, 0.9], [-0.3, 1.0], [0.35, 0.7], [1.1, 0.8], [1.45, 0.62], [0.75, 0.22], [1.2, 0.12]].map(Object.freeze)),
+    cockpit: Object.freeze([0.24, 0, 0.22]),
+    fin: Object.freeze([[[0.3, -0.5], [1.05, -0.66]], [[0.3, 0.5], [1.05, 0.66]]]),
+    rings: Object.freeze([{ x: -0.3, r: 0.42, span: 0.4 }]),
+    thruster: Object.freeze({ x: -1.15, half: 0.2 }),
+    thrusters: Object.freeze([{ x: -1.0, y: -0.68, half: 0.16 }, { x: -1.16, y: 0, half: 0.2 }, { x: -1.0, y: 0.68, half: 0.16 }]),
+    hardpoints: Object.freeze([[1.35, -0.66], [1.35, 0.66]]),
+  }),
+};
+
+export const SHIP_HULLS = Object.freeze({ ...BASE_HULLS, ...V09_HULLS });
 
 /** Geometría del casco de un modelo (nunca null: cae al modelo por defecto). */
 export function shipHull(model) {

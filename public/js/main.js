@@ -8,6 +8,8 @@ import {
   HILL,
   SHIP,
   BULLET,
+  SNIPER_DUEL,
+  KNOCKOUT,
   TEAM_COLORS,
   TEAM_LABEL,
   SCORE_TO_WIN,
@@ -15,8 +17,11 @@ import {
   MODE_LABEL,
   MODE_OBJECTIVE,
   MODE_DEFAULT,
+  MODE_GROUPS,
   POWERUP_TYPES,
+  POWERUP,
   powerupInfo,
+  autoShotProfile,
   ARCADE,
   FLAG,
   STOCK_OPTIONS,
@@ -24,10 +29,15 @@ import {
 } from '/shared/constants.js';
 import { angleDelta, clamp, wrap } from '/shared/physics.js';
 import { TACTICAL } from '/shared/tactical.js';
+import { ARSENAL } from '/shared/arsenal.js';
 import { SHIP_MODELS } from '/shared/ships.js';
+import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
+import { modelTag } from './ship-models.js';
 import { BATTLEFIELDS, coverContact } from '/shared/battlefield.js';
 import { sanitizeName, sanitizeRoomCode, modeInfo, listModes } from '/shared/rules.js';
 import { SpawnBadges } from '/shared/indicators.js';
+import { ARCADE2, BOSSES, UPGRADES, waveInfo } from '/shared/arcade2.js';
+import { MAYHEM, MAYHEM_BUFFS, MAYHEM_EVENTS, mayhemSpeed, shipScale } from '/shared/mayhem.js';
 import { Net } from './net.js';
 import { Sfx } from './audio.js';
 import { Particles, Shake } from './fx.js';
@@ -155,8 +165,6 @@ const el = {
   weaponSeg: $('weapon-seg'),
   chaosArmoryBtn: $('chaos-armory-btn'),
   chaosArmoryTop: $('chaos-armory-top'),
-  endGameBtn: $('end-game-btn'),
-  endGameHelpBtn: $('end-game-help-btn'),
   dashVital: $('dash-vital'),
   dashBar: $('dash-bar'),
   dashNum: $('dash-num'),
@@ -170,6 +178,12 @@ const el = {
   padPrompt: $('pad-prompt'),
   mapChip: $('map-chip'),
   modelPicker: $('model-picker'),
+  hangarCanvas: $('hangar-canvas'),
+  hangarName: $('hangar-name'),
+  hangarTag: $('hangar-tag'),
+  hangarPrev: $('hangar-prev'),
+  hangarNext: $('hangar-next'),
+  mapCards: $('map-cards'),
   modelNote: $('model-note'),
   battlefieldSelect: $('battlefield-select'),
   battlefieldNote: $('battlefield-note'),
@@ -177,6 +191,14 @@ const el = {
   tacStatus: $('tac-status'),
   tacHint: $('tac-hint'),
   muteBtn: $('mute-btn'),
+  fxVolume: $('fx-volume'),
+  musicVolume: $('music-volume'),
+  engineVolume: $('engine-volume'),
+  soundPackBtn: $('sound-pack-btn'),
+  soundPackMenuBtn: $('sound-pack-menu-btn'),
+  soundPack: $('sound-pack'),
+  soundPackList: $('sound-pack-list'),
+  soundPackClose: $('sound-pack-close'),
   netStats: $('net-stats'),
   selfName: $('self-name'),
   selfTeam: $('self-team'),
@@ -411,9 +433,10 @@ function worldSettingsHtml() {
       <select class="ws-hill" aria-label="Cada cuánto se mueve la colina">${hillOptionsHtml}</select>
     </label>
     <label class="ws-field">STOCKS
-      <select class="ws-stocks" aria-label="Vidas por piloto">${STOCK_OPTIONS.map((n) => `<option value="${n}">${n} vidas</option>`).join('')}</select>
+      <select class="ws-stocks" aria-label="Vidas por piloto">${STOCK_OPTIONS.map((n) => `<option value="${n}">${n} ${n === 1 ? 'vida' : 'vidas'}</option>`).join('')}</select>
     </label>
     <span class="ws-note"></span>
+    <canvas class="ws-preview" data-w="168" data-h="112" aria-hidden="true"></canvas>
   </div>`;
 }
 
@@ -524,6 +547,11 @@ function renderWorldSettings(force = false) {
     const note = box.querySelector('.ws-note');
     if (!map || !arena || !select || !note) continue;
     if (map.value !== state.battlefield) map.value = state.battlefield;
+    const preview = box.querySelector('.ws-preview');
+    if (preview && preview.dataset.map !== state.battlefield) {
+      preview.dataset.map = state.battlefield;
+      drawMapPreview(preview, state.battlefield);
+    }
     if (arena.value !== state.settings.arena) arena.value = state.settings.arena;
     if (select.value !== String(state.settings.hillSeconds)) select.value = String(state.settings.hillSeconds);
     if (stocks.value !== String(state.settings.stocks ?? STOCKS_DEFAULT)) stocks.value = String(state.settings.stocks ?? STOCKS_DEFAULT);
@@ -536,7 +564,17 @@ function renderWorldSettings(force = false) {
     arena.title = `${arenaText(state.settings.arena)} · ${reason}`;
     select.title = `${hillSecondsText(state.settings.hillSeconds)} · ${reason}`;
     stocks.title = `${state.settings.stocks ?? STOCKS_DEFAULT} vidas por piloto · ${reason}`;
-    note.textContent = `${battlefieldMeta(state.battlefield).label} · ${arenaText(state.settings.arena)} · ${hillSecondsText(state.settings.hillSeconds)} · ${state.settings.stocks ?? STOCKS_DEFAULT} vidas`;
+    // Solo se muestran los ajustes que el modo usa (colina en koth, vidas en stocks).
+    const usesHill = state.mode === 'koth';
+    const usesStocks = state.mode === 'stocks';
+    select.closest('.ws-field')?.classList.toggle('hidden', !usesHill);
+    stocks.closest('.ws-field')?.classList.toggle('hidden', !usesStocks);
+    note.textContent = [
+      battlefieldMeta(state.battlefield).label,
+      arenaText(state.settings.arena),
+      usesHill ? hillSecondsText(state.settings.hillSeconds) : null,
+      usesStocks ? `${state.settings.stocks ?? STOCKS_DEFAULT} ${(state.settings.stocks ?? STOCKS_DEFAULT) === 1 ? 'vida' : 'vidas'}` : null,
+    ].filter(Boolean).join(' · ');
   }
   renderBattlefieldChoiceUi();
 }
@@ -545,6 +583,11 @@ function renderWorldSettings(force = false) {
 function renderBattlefieldChoiceUi() {
   if (el.battlefieldSelect && el.battlefieldSelect.value !== state.battlefieldChoice) {
     el.battlefieldSelect.value = state.battlefieldChoice;
+  }
+  for (const card of el.mapCards?.querySelectorAll('button[data-map]') ?? []) {
+    const on = card.dataset.map === state.battlefieldChoice;
+    card.classList.toggle('selected', on);
+    card.setAttribute('aria-pressed', String(on));
   }
   if (el.battlefieldNote) {
     const meta = battlefieldMeta(state.battlefieldChoice);
@@ -569,6 +612,21 @@ function buildCreateOptions() {
     clearFlightInput();
   });
   el.stocksCreate.addEventListener('change', clearFlightInput);
+  // Tarjetas de mapa con vista previa real (misma geometría que el servidor).
+  if (el.mapCards) {
+    el.mapCards.innerHTML = BATTLEFIELDS.map((b) => `<button type="button" class="map-card" data-map="${b.id}" aria-pressed="false" title="${escapeHtml(battlefieldHint(b.id))}">
+        <canvas class="map-preview" aria-hidden="true"></canvas>
+        <b>${escapeHtml(b.label)}</b>
+      </button>`).join('');
+    el.mapCards.addEventListener('click', (event) => {
+      const card = event.target.closest('button[data-map]');
+      if (!card) return;
+      el.battlefieldSelect.value = card.dataset.map;
+      el.battlefieldSelect.dispatchEvent(new Event('change'));
+    });
+    requestAnimationFrame(drawMapCards);
+    window.addEventListener('resize', () => requestAnimationFrame(drawMapCards));
+  }
   el.battlefieldSelect.addEventListener('change', () => {
     state.battlefieldChoice = sanitizeBattlefieldChoice(el.battlefieldSelect.value);
     saveBattlefieldChoice(state.battlefieldChoice);
@@ -579,22 +637,38 @@ function buildCreateOptions() {
   renderBattlefieldChoiceUi();
 }
 
+function drawMapCards() {
+  for (const card of el.mapCards?.querySelectorAll('button[data-map]') ?? []) {
+    drawMapPreview(card.querySelector('canvas'), card.dataset.map);
+  }
+}
+
 // ─────────────────────────── selección de casco (cosmético, sin stats)
+let hangar = null;
+
 function buildModelPicker() {
   el.modelPicker.innerHTML = SHIP_MODELS
-    .map((m) => `<button type="button" class="model-btn" data-model="${m.id}" aria-pressed="false">
-        ${modelPreviewSvg(m.id)}
+    .map((m) => `<button type="button" class="model-btn" data-model="${m.id}" aria-pressed="false" title="${escapeHtml(modelMeta(m.id).label)}">
+        <canvas class="model-thumb" aria-hidden="true"></canvas>
         <b>${modelMeta(m.id).label}</b>
-        <small>${modelMeta(m.id).blurb}</small>
       </button>`)
     .join('');
+  if (el.hangarCanvas) hangar = createHangar(el.hangarCanvas);
+  const step = (dir) => {
+    const i = SHIP_MODELS.findIndex((m) => m.id === state.model);
+    selectModel(SHIP_MODELS[(i + dir + SHIP_MODELS.length) % SHIP_MODELS.length].id, { announce: false });
+  };
+  el.hangarPrev?.addEventListener('click', () => step(-1));
+  el.hangarNext?.addEventListener('click', () => step(1));
+  requestAnimationFrame(() => {
+    for (const btn of el.modelPicker.querySelectorAll('button[data-model]')) drawShipThumb(btn.querySelector('canvas'), btn.dataset.model);
+  });
   el.modelPicker.addEventListener('click', (event) => {
     const btn = event.target.closest('button[data-model]');
     if (!btn) return;
     selectModel(btn.dataset.model);
     clearFlightInput();
   });
-  el.modelNote.textContent = `${modelMeta(state.model).label} · mismo rendimiento en todos: solo cambia el aspecto.`;
   renderModelUi();
 }
 
@@ -617,16 +691,18 @@ function renderModelUi() {
     btn.classList.toggle('selected', on);
     btn.setAttribute('aria-pressed', String(on));
   }
-  if (el.modelNote) {
-    el.modelNote.textContent = `${modelMeta(state.model).label} · mismo rendimiento en todos: solo cambia el aspecto.`;
-  }
+  const meta = modelMeta(state.model);
+  if (el.modelNote) el.modelNote.textContent = meta.blurb;
+  if (el.hangarName) el.hangarName.textContent = meta.label;
+  if (el.hangarTag) el.hangarTag.textContent = modelTag(state.model);
+  hangar?.setModel(state.model);
 }
 
 const state = {
   screen: 'menu',
   name: loadName(),
   preferredTeam: 'cyan',
-  createMode: MODE_DEFAULT,
+  createMode: 'chaos',      // Caos es lo primero del selector
   mode: MODE_DEFAULT,
   modes: [],
   team: null,
@@ -643,6 +719,8 @@ const state = {
   pred: null,
   predFireCd: 0,
   predBoostTimer: 0,
+  shotLedger: [],        // disparos propios ya sonados por predicción (ms)
+  prevBuffs: {},         // para detectar cuándo se acaba un efecto propio
   predBoostCd: 0,
   lastInputSent: 0,
   lastSentSig: '',
@@ -653,7 +731,7 @@ const state = {
   fpsAt: performance.now(),
   reconnectAt: null,
   announcedCapture: null,
-  buffs: { shield: 0, rapid: 0, spread: 0 },
+  buffs: { shield: 0, rapid: 0, spread: 0, nova: 0 },
   // Mundo y sala: respaldo local hasta que el servidor confirma (fuente de verdad).
   world: { w: WORLD.w, h: WORLD.h },
   settings: { arena: 'wide', hillSeconds: DEFAULT_HILL_SECONDS, stocks: STOCKS_DEFAULT },
@@ -685,7 +763,6 @@ const state = {
   selfDowned: false,        // mi nave está derribada ahora mismo
   selfTac: null,            // fila táctica propia (armas, munición, rebote, humo)
   tacticalUiOn: null,       // última visibilidad tácita aplicada al DOM
-  tacticalUiMode: null,
   padActive: false,         // hay un mando estándar en uso (para la pista)
 };
 
@@ -696,6 +773,7 @@ function show(node, on = true) {
 
 function setScreen(name) {
   state.screen = name;
+  if (name === 'menu' || name === 'lobby' || name === 'ended') sfx.stopMusic();
   touchTable = false; touch.clear(); show(el.scoreboard, false);
   show(el.menu, name === 'menu');
   show(el.lobby, name === 'lobby');
@@ -885,9 +963,7 @@ function hillTargetNow() {
 const modeList = () => {
   const serverModes = state.modes.length ? state.modes : [];
   const byMode = new Map(serverModes.map((entry) => [entry.mode, entry]));
-  return listModes()
-    .filter((entry) => entry.mode === 'koth' || entry.mode === 'chaos')
-    .map((entry) => byMode.get(entry.mode) ?? entry);
+  return listModes().map((entry) => byMode.get(entry.mode) ?? entry);
 };
 
 function modeChipText(mode) {
@@ -897,15 +973,34 @@ function modeChipText(mode) {
 /** Botones de modo reutilizados por el menú y el lobby. */
 function renderModeButtons(container, current, onPick, disabled = false) {
   container.innerHTML = '';
-  for (const m of modeList()) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `mode-btn${m.mode === current ? ' selected' : ''}`;
-    btn.dataset.mode = m.mode;
-    btn.disabled = disabled;
-    btn.innerHTML = `<b>${escapeHtml(m.label)}</b><small>${escapeHtml(m.objective)}</small>`;
-    btn.addEventListener('click', () => onPick(m.mode));
-    container.appendChild(btn);
+  container.classList.add('grouped');
+  const byMode = new Map(modeList().map((m) => [m.mode, m]));
+  const placed = new Set();
+  // Caos primero, Social después y Rank al final; un modo nuevo que aún no
+  // tenga categoría cae en Social para que nunca desaparezca del menú.
+  const groups = MODE_GROUPS.map((g) => ({ ...g, modes: [...g.modes] }));
+  for (const m of byMode.keys()) if (!groups.some((g) => g.modes.includes(m))) groups[1].modes.push(m);
+  for (const group of groups) {
+    const section = document.createElement('div');
+    section.className = `mode-group mode-group-${group.id}`;
+    section.innerHTML = `<div class="mode-group-head"><b>${escapeHtml(group.label)}</b><small>${escapeHtml(group.blurb)}</small></div>`;
+    const grid = document.createElement('div');
+    grid.className = 'mode-group-grid';
+    for (const id of group.modes) {
+      const m = byMode.get(id);
+      if (!m || placed.has(id)) continue;
+      placed.add(id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mode-btn${m.mode === current ? ' selected' : ''}`;
+      btn.dataset.mode = m.mode;
+      btn.disabled = disabled;
+      btn.innerHTML = `<b>${escapeHtml(m.label)}</b><small>${escapeHtml(m.objective)}</small>`;
+      btn.addEventListener('click', () => onPick(m.mode));
+      grid.appendChild(btn);
+    }
+    section.appendChild(grid);
+    container.appendChild(section);
   }
 }
 
@@ -913,10 +1008,6 @@ function renderModeButtons(container, current, onPick, disabled = false) {
 function renderMenuModeUI() {
   renderModeButtons(el.modeButtons, state.createMode, (mode) => {
     state.createMode = mode;
-    if (mode === 'chaos') {
-      state.battlefieldChoice = 'orbit';
-      saveBattlefieldChoice(state.battlefieldChoice);
-    }
     sfx.ui();
     renderMenuModeUI();
   });
@@ -937,15 +1028,15 @@ function renderLobbyModeUI(host, phase) {
   el.lobbyObjective.textContent = MODE_OBJECTIVE[state.mode] ?? '';
   el.lobbyRules.textContent =
     state.mode === 'arcade'
-      ? 'Cooperativo: todos aliados, sin bots. 5 oleadas y 12 reapariciones comunes. Entra hasta 8 personas.'
+      ? 'Arcade 2.0 cooperativo: 3 sectores de 5 oleadas con enemigos, un jefe al final de cada sector y una mejora a elegir cada pocas oleadas. 12 reapariciones comunes (+2 por jefe). Hasta 8 personas.'
       : state.mode === 'asteroids'
-        ? 'Asteroids clásico por equipos: las balas son puntos, cada impacto quita una de 3 vidas y empuja la nave. Q/E o stick derecho: barrel roll que repele balas (2,4 s).'
+        ? 'Francotiradores por equipos con el rifle de KOTH: mantén clic derecho / LT para apuntar (vas lento y cargas el tiro). A la cadera hace 60, con la mira fija 110 y derriba de un tiro. Mientras apuntas todos ven tu láser; las rocas paran las balas. 3 vidas; sin vidas, fuera. Q/E: barrel roll (2,4 s).'
       : state.mode === 'asteroids3'
-        ? 'Tres impactos: los dos primeros quitan un impacto y empujan; el tercero destruye la nave sin empuje. Barrel roll con cooldown de 2,4 s.'
+        ? 'Knockout por equipos: 3 vidas de 3 puntos. Cada impacto quita un punto y te LANZA volando, más lejos con cada punto perdido (1 s de respiro tras el golpe). Pruébalo en la Arena que se encoge: salir de la zona también cuesta puntos. Sin vidas, fuera. Barrel roll de 2,4 s.'
       : state.mode === 'stocks'
-        ? `Stocks: ${state.settings.stocks ?? STOCKS_DEFAULT} vidas por piloto; al agotarlas no reapareces y gana el último equipo en pie. Q/E o stick derecho: barrel roll que repele balas (2,4 s).`
+        ? `Stocks individual: ${state.settings.stocks ?? STOCKS_DEFAULT} vidas por piloto y combate normal. Al agotarlas no reapareces; gana el último en pie. Q/E o stick derecho: barrel roll que repele balas (2,4 s).`
       : state.mode === 'chaos'
-        ? 'Caos orbital: armas especiales y powerups aparecen por toda la arena. Consigue 30 bajas; Q/E activa el barrel roll.'
+        ? 'Caos orbital: armas especiales y powerups por toda la arena, cápsulas doradas, Pico de Energía cada minuto y recompensa por rachas. Consigue 30 bajas; Q/E esquiva.'
       : state.mode === 'ffa'
         ? 'Todos contra todos (sin equipos aliados): 15 bajas o 6 minutos. Los huecos hasta 8 se cubren con bots.'
         : state.mode === 'tdm'
@@ -992,6 +1083,14 @@ function applyRoster(msg) {
     : 'Esperando a que el anfitrión elija el modo e inicie la partida…';
 
   renderLobbyModeUI(isHost, msg.phase);
+  state.arcadeEndless = msg.arcadeEndless === true;
+  const endlessRow = $('endless-row');
+  if (endlessRow) {
+    show(endlessRow, state.mode === 'arcade');
+    const box = $('endless-toggle');
+    box.checked = state.arcadeEndless;
+    box.disabled = !isHost;
+  }
   renderLobbyTeams(msg);
   renderRosterPanel();
   renderScoreboard();
@@ -1153,8 +1252,9 @@ function renderScoreboard() {
 function configHeader(snap) {
   const mode = state.mode;
   if (mode === 'stocks') return `Stocks · ${snap?.settings?.stocks ?? STOCKS_DEFAULT} vidas por piloto · último equipo en pie`;
-  if (mode === 'asteroids') return 'Asteroids clásico · 3 vidas por piloto · balas puntuales con retroceso';
-  if (mode === 'asteroids3') return 'Asteroids · 3 impactos · los dos primeros empujan';
+  if (mode === 'asteroids') return 'Francotiradores · apunta con clic derecho / LT · 110 con la mira fija · 3 vidas';
+  if (mode === 'asteroids3') return 'Knockout · 3 vidas de 3 puntos · cada golpe te lanza más lejos';
+  if (mode === 'stocks') return `Stocks · ${Math.floor(snap?.sc?.[0] ?? 0)} de ${Math.floor(snap?.sc?.[1] ?? 0)} pilotos en pie`;
   if (mode === 'arcade') {
     const wave = snap?.wv ?? 0;
     const lives = snap?.lv ?? ARCADE.sharedLives;
@@ -1182,7 +1282,13 @@ function scoreColumns(mode, snap) {
       { label: 'CORAL · BAJAS', value: String(Math.floor(sc[1])), frac: frac(sc[1], target) },
     ];
   }
-  if (mode === 'asteroids' || mode === 'asteroids3' || mode === 'stocks') {
+  if (mode === 'stocks') {
+    return [
+      { label: 'EN PIE', value: String(Math.floor(sc[0])), frac: sc[1] > 0 ? clamp(sc[0] / sc[1], 0, 1) : 0 },
+      { label: 'PILOTOS', value: String(Math.floor(sc[1])), frac: 1 },
+    ];
+  }
+  if (mode === 'asteroids' || mode === 'asteroids3') {
     return [
       { label: 'CYAN · BAJAS', value: String(Math.floor(sc[0])), frac: 0 },
       { label: 'CORAL · BAJAS', value: String(Math.floor(sc[1])), frac: 0 },
@@ -1203,12 +1309,13 @@ function scoreColumns(mode, snap) {
   if (mode === 'arcade') {
     // Puntos compartidos: la barra marca el despeje de la oleada en curso y la
     // segunda columna el avance total de oleadas (no hay rival).
-    const wave = Math.max(1, snap?.wv ?? 1);
-    const total = Math.min(ARCADE.waveBase + (wave - 1) * ARCADE.waveGrowth, ARCADE.waveMax);
-    const left = snap?.as?.length ?? 0;
+    const info = waveInfo(Math.max(1, snap?.wv ?? 1));
+    const combo = snap?.ar?.cb ?? 1;
     return [
-      { label: 'PUNTOS', value: String(Math.floor(sc[0])), frac: frac(Math.max(0, total - left), total || 1) },
-      { label: 'OLEADA', value: `${wave}/${ARCADE.wavesToWin}`, frac: frac(wave - 1, ARCADE.wavesToWin) },
+      { label: combo > 1 ? `PUNTOS · ×${combo}` : 'PUNTOS', value: String(Math.floor(sc[0])), frac: frac(combo - 1, ARCADE2.comboMax - 1) },
+      info.endless
+        ? { label: 'INFINITO', value: `${info.wave}`, frac: 1 }
+        : { label: `SECTOR ${info.sector}`, value: info.boss ? 'JEFE' : `${info.index}/5`, frac: frac(info.wave - 1, ARCADE2.totalWaves) },
     ];
   }
   return [
@@ -1331,6 +1438,7 @@ net.on('snap', (snap) => {
   // world/settings/hill iguales en todo snapshot: si cambian, se limpia el estado.
   applyServerConfig(snap);
   updateBuffs(snap);
+  if (state.mode === 'chaos') sfx.setChaosIntensity(Math.min(1, (snap.sc?.[0] ?? 0) / 30));
   if (!el.scoreboard.classList.contains('hidden')) renderScoreboard();
   if (phaseChanged ||
       ((snap.ph === 'playing' || snap.ph === 'countdown') && state.screen !== 'playing') ||
@@ -1339,7 +1447,20 @@ net.on('snap', (snap) => {
       if (state.screen !== 'playing') setScreen('playing');
     } else if (snap.ph === 'ended') {
       state.winner = snap.win;
-      showEndScreen(snap);
+      // Baja final a cámara lenta en los modos individuales: 1,6 s de
+      // celebración antes de la pantalla de resultados.
+      const dramatic = (snap.gm === 'chaos' || snap.gm === 'ffa') && snap.wi && state.screen === 'playing';
+      if (dramatic && !state.endPending) {
+        state.endPending = true;
+        state.slowmo = 1.6;
+        chaosBanner('¡BAJA FINAL!', `Gana ${playerName(snap.wi)}`, 'bounty');
+        window.setTimeout(() => {
+          state.endPending = false;
+          if (state.phase === 'ended' && state.screen !== 'ended') showEndScreen(state.latest ?? snap);
+        }, 1600);
+      } else if (!state.endPending) {
+        showEndScreen(snap);
+      }
     } else if (snap.ph === 'lobby') {
       setScreen('lobby');
       particles.clear();
@@ -1348,10 +1469,31 @@ net.on('snap', (snap) => {
   handleEvents(snap);
 });
 
+/** Orden de la fila `bf` del snapshot (los de Caos total van al final). */
+const BUFF_KEYS = ['shield', 'rapid', 'spread', 'laser', 'heavy', 'homing', 'mine', 'barrage', 'overdrive', 'magnet', 'leech', 'jam', 'nova', 'ricochet', 'vortex', 'chain', 'blades', 'ram', 'gravity', 'inverted', ...MAYHEM_BUFFS];
+
 function updateBuffs(snap) {
-  state.buffs = { shield: 0, rapid: 0, spread: 0, laser: 0, heavy: 0, homing: 0, mine: 0, barrage: 0, overdrive: 0, magnet: 0, leech: 0, jam: 0 };
   const row = (snap.bf ?? []).find((b) => b[0] === state.selfId);
-  if (row) state.buffs = { shield: row[1], rapid: row[2], spread: row[3], laser: row[4] ?? 0, heavy: row[5] ?? 0, homing: row[6] ?? 0, mine: row[7] ?? 0, barrage: row[8] ?? 0, overdrive: row[9] ?? 0, magnet: row[10] ?? 0, leech: row[11] ?? 0, jam: row[12] ?? 0 };
+  state.buffs = Object.fromEntries(BUFF_KEYS.map((k, i) => [k, row?.[i + 1] ?? 0]));
+  buffSounds(snap);
+  updateChaosHud(snap);
+  updateArcadeHud(snap);
+}
+
+/** Sonidos de fin (y casi fin) de los efectos propios. */
+function buffSounds(snap) {
+  const prev = state.prevBuffs;
+  const alive = snap.ph === 'playing' && snap.ps?.find((p) => p[0] === state.selfId)?.[8] & FLAG.ALIVE;
+  if (alive) {
+    let warned = false;
+    for (const [k, v] of Object.entries(state.buffs)) {
+      const before = prev[k] ?? 0;
+      if (k === 'inverted' || k === 'jam') continue;
+      if (before > 0.15 && v <= 0) sfx.powerDown(k);
+      else if (!warned && v > 0 && v <= 2 && before > 2) { sfx.powerWarn(); warned = true; }
+    }
+  }
+  state.prevBuffs = { ...state.buffs };
 }
 
 function showEndScreen(snap) {
@@ -1360,7 +1502,7 @@ function showEndScreen(snap) {
   const mode = snap.gm ?? state.mode;
   const title = $('end-title');
   const arcade = mode === 'arcade';
-  const ffa = mode === 'ffa' || mode === 'chaos';
+  const ffa = mode === 'ffa' || mode === 'chaos' || mode === 'stocks';
   const mineWon = ffa ? snap.wi === state.selfId : winner === mine;
 
   if (arcade) {
@@ -1394,18 +1536,34 @@ function showEndScreen(snap) {
 
 function endSubtitle(snap, mode, target) {
   if (mode === 'arcade') {
-    return snap.wr === 'reserva'
-      ? 'Se agotaron las 12 reapariciones comunes y no quedaba ninguna nave viva.'
-      : `${ARCADE.wavesToWin} oleadas completadas.`;
+    if (snap.wr === 'reserva') return `Se agotaron las reapariciones en la oleada ${snap.wv ?? '?'} (sector ${waveInfo(snap.wv ?? 1).sector}).`;
+    if (snap.wr === 'infinito') return `Jefe final vencido y resististeis en infinito hasta la oleada ${snap.wv}. ${Math.floor(snap.sc?.[0] ?? 0)} puntos.`;
+    return `¡Los tres jefes derrotados! ${Math.floor(snap.sc?.[0] ?? 0)} puntos.`;
   }
+  if (snap.wr === 'lives') return mode === 'stocks' ? 'Último piloto en pie.' : 'El equipo rival se quedó sin pilotos.';
+  if (snap.wr === 'time' && mode === 'stocks') return 'Tiempo: gana quien conserva más vidas.';
   if (snap.wr === 'meta') return `Se alcanzó el objetivo de ${target}.`;
   if (snap.wr === 'tiempo') return 'Se agotó el tiempo de partida.';
   return '';
 }
 
 // ───────────────────────────────────────────────────── eventos -> efectos
+
+/** Disparo propio confirmado por el servidor: suena solo si no se predijo. */
+function reconcileOwnShot(ev) {
+  const now = performance.now();
+  state.shotLedger = state.shotLedger.filter((t) => now - t < 700);
+  if (state.shotLedger.length) { state.shotLedger.shift(); return; }
+  sfx.shoot(ev.w ?? 'auto', { n: ev.n ?? 1, rapid: state.buffs.rapid > 0 });
+}
+
 function handleEvents(snap) {
   const evs = snap.ev ?? [];
+  // Oyente del sonido posicional: tu nave (o donde caíste / la cámara).
+  if (!state.pred) {
+    const me = snap.ps?.find((p) => p[0] === state.selfId);
+    if (me) sfx.setListener(me[2], me[3], state.world);
+  }
   for (const ev of evs) {
     switch (ev.k) {
       case 'start':
@@ -1413,11 +1571,18 @@ function handleEvents(snap) {
         break;
       case 'go':
         sfx.tick();
-        toast({ koth: '¡A la colina!', tdm: '¡A por 25 bajas!', ffa: '¡A por 15 bajas!', arcade: '¡A limpiar la oleada!' }[state.mode] ?? '¡En marcha!');
+        sfx.startMusic(state.mode);
+        toast({ koth: '¡A la colina!', tdm: '¡A por 25 bajas!', ffa: '¡A por 15 bajas!', arcade: '¡Sector 1: despejad la zona!' }[state.mode] ?? '¡En marcha!');
         break;
       case 'shoot':
+        if (ev.id === state.selfId) {
+          // Tu disparo ya sonó al pulsar (predicción). Solo suena aquí si la
+          // predicción no lo vio venir: nunca doble, nunca mudo.
+          reconcileOwnShot(ev);
+          break;
+        }
+        sfx.enemyShoot(ev.w ?? 'auto', ev, ev.n ?? 1);
         if (ev.team !== state.team) {
-          sfx.enemyShoot();
           particles.burst(ev.x, ev.y, 3, { color: ev.team === 'cyan' ? TEAM_COLORS.cyan : TEAM_COLORS.coral, speed: 70, life: 0.18, size: 2 });
         }
         break;
@@ -1425,17 +1590,17 @@ function handleEvents(snap) {
         particles.burst(ev.x, ev.y, 5, { color: '#ffd166', speed: 140, life: 0.3, size: 2 });
         break;
       case 'hit':
-        sfx.hit();
+        sfx.hit(ev, ev.id === state.selfId);
         shake.add(2.5);
         particles.burst(ev.x, ev.y, 7, { color: TEAM_COLORS[ev.team] ?? '#fff', speed: 200, life: 0.35, size: 2.4 });
         break;
       case 'shield':
-        sfx.shield();
+        sfx.shield(ev);
         particles.ring(ev.x, ev.y, { radius: 30, color: '#ffffff', life: 0.45, size: 2 });
         break;
       case 'boom': {
         const scale = ev.s ?? 0;
-        sfx.rock(scale);
+        sfx.rock(scale, ev);
         shake.add(3 + scale * 2);
         particles.burst(ev.x, ev.y, 12 + scale * 6, { color: '#9fc4ff', speed: 170 + scale * 40, life: 0.55, size: 2.6 });
         particles.burst(ev.x, ev.y, 5, { color: '#ffd166', speed: 90, life: 0.8, size: 3 });
@@ -1443,7 +1608,7 @@ function handleEvents(snap) {
         break;
       }
       case 'death': {
-        sfx.death();
+        sfx.death(ev, ev.id === state.selfId);
         if (ev.id === state.selfId) shake.add(11);
         particles.burst(ev.x, ev.y, 40, { color: TEAM_COLORS[ev.team] ?? '#fff', speed: 330, life: 0.9, size: 3 });
         particles.burst(ev.x, ev.y, 14, { color: '#ffffff', speed: 150, life: 1.1, size: 4 });
@@ -1452,34 +1617,286 @@ function handleEvents(snap) {
         const killer = ev.by ? playerName(ev.by) : null;
         const kTeam = ev.by ? state.roster.get(ev.by)?.team : null;
         addKillFeed(killer ? `${killer} eliminó a ${victim}` : `${victim} chocó contra un asteroide`, kTeam ?? ev.team);
+        if (ev.by && (state.mode === 'chaos' || state.mode === 'ffa' || state.mode === 'tdm')) {
+          const mine = ev.by === state.selfId;
+          fxState.floaters.push({ x: ev.x, y: ev.y, text: '+1', color: mine ? '#ffffff' : state.roster.get(ev.by)?.color ?? '#ffd166', big: mine, t: 0, life: 1.1 });
+        }
         break;
       }
       case 'respawn':
+        if (ev.id === state.selfId) sfx.respawn();
         particles.ring(ev.x, ev.y, { radius: 44, color: TEAM_COLORS[ev.team] ?? '#fff', life: 0.6, size: 2 });
         break;
       case 'pickup': {
         const info = powerupInfo(ev.pu);
         particles.ring(ev.x, ev.y, { radius: 30, color: info.color, life: 0.5, size: 2.4 });
         particles.burst(ev.x, ev.y, 8, { color: info.color, speed: 150, life: 0.5, size: 2.4 });
-        sfx.ui();
-        if (ev.id === state.selfId) toast(`${info.label} · ${info.short}`, 1400);
+        sfx.pickup(ev.pu, { gold: !!ev.gold, at: ev, remote: ev.id !== state.selfId });
+        if (ev.gold) particles.ring(ev.x, ev.y, { radius: 56, color: '#ffd84a', life: 0.6, size: 3 });
+        if (ev.id === state.selfId) toast(ev.gold ? `★ ${info.label} DORADA · doble duración` : `${info.label} · ${info.short}`, 1600);
         break;
       }
       case 'hazard': {
         const info = powerupInfo(ev.pu);
+        sfx.pickup(ev.pu, { at: ev, remote: ev.id !== state.selfId });
         particles.ring(ev.x, ev.y, { radius: 52, color: info.color, life: 0.45, size: 3 });
         particles.burst(ev.x, ev.y, 16, { color: info.color, speed: 230, life: 0.55, size: 3 });
         if (ev.id === state.selfId) toast(`${info.label} · ¡cuidado!`, 1800);
         break;
       }
-      case 'wave':
-        if (ev.n > 1) toast(`Oleada ${ev.n}`, 1800);
+      case 'ricochet':
+        particles.burst(ev.x, ev.y, 4, { color: '#9dff6a', speed: 160, life: 0.22, size: 2 });
+        break;
+      case 'vortex':
+        sfx.vortexOpen(ev);
+        particles.ring(ev.x, ev.y, { radius: 80, color: '#a070ff', life: 0.5, size: 2.4 });
+        break;
+      case 'vortex_end':
+        sfx.blast(ev, 1);
+        shake.add(5);
+        particles.ring(ev.x, ev.y, { radius: ev.r ?? 125, color: '#d6c2ff', life: 0.5, size: 3 });
+        particles.burst(ev.x, ev.y, 28, { color: '#a070ff', speed: 300, life: 0.6, size: 3 });
+        break;
+      case 'chain':
+        fxState.lightning.push({ pts: ev.pts, t: 0.28 });
+        sfx.zap(ev.pts?.[0] ? { x: ev.pts[0][0], y: ev.pts[0][1] } : null);
+        break;
+      case 'gravity':
+        sfx.gravityBurst(ev);
+        particles.ring(ev.x, ev.y, { radius: ev.r ?? 150, color: '#7dffcf', life: 0.5, size: 3 });
+        break;
+      case 'inverted':
+        if (ev.id === state.selfId) { sfx.inverted(); toast('⇄ ¡Controles invertidos!', 1600); flash('#7dffcf', 0.25); }
+        break;
+      case 'decoy':
+        particles.ring(ev.x, ev.y, { radius: 40, color: '#8ad8ff', life: 0.4, size: 2 });
+        break;
+      case 'decoy_pop':
+        sfx.pop(ev);
+        particles.burst(ev.x, ev.y, 12, { color: '#8ad8ff', speed: 180, life: 0.35, size: 2 });
+        break;
+      case 'ram':
+        shake.add(ev.id === state.selfId ? 4 : 2);
+        particles.burst(ev.x, ev.y, ev.big ? 18 : 10, { color: ev.big ? '#fff38a' : '#ffb347', speed: 240, life: 0.35, size: 2.6 });
+        sfx.ram(ev);
+        break;
+      case 'bump':
+        sfx.bounce(ev);
+        particles.ring(ev.x, ev.y, { radius: 26, color: '#ff4fd8', life: 0.3, size: 2 });
+        if (ev.id === state.selfId) shake.add(2);
+        break;
+      case 'potato':
+        if (ev.id === state.selfId) { sfx.potatoTick(); toast('● ¡Bomba caliente! Pásala tocando a un rival', 2200); flash('#ff5a36', 0.3); }
+        break;
+      case 'potato_pass':
+        if (ev.id === state.selfId || ev.from === state.selfId) sfx.potatoTick();
+        if (ev.id === state.selfId) { toast(`● ${playerName(ev.from)} te pasó la bomba`, 1800); flash('#ff5a36', 0.3); }
+        else if (ev.from === state.selfId) toast('¡Bomba pasada!', 1200);
+        break;
+      case 'potato_boom':
+        sfx.blast(ev, 1.3);
+        shake.add(8);
+        particles.ring(ev.x, ev.y, { radius: ev.r ?? 120, color: '#ff5a36', life: 0.5, size: 3 });
+        particles.burst(ev.x, ev.y, 30, { color: '#ffb347', speed: 320, life: 0.6, size: 3 });
+        if (nearMe(ev.x, ev.y, 600)) flash('#ff5a36', 0.35);
+        break;
+      case 'blast': {
+        // Explosiones de área: nova, lanzador, nuclear, racimo, orbital…
+        // (antes había un segundo `case 'blast'` inalcanzable: sin sonido.)
+        const radius = Math.max(40, Number(ev.r) || 135);
+        const big = radius / 135;
+        const color = ev.w === 'nuke' ? '#d4ff3a' : ev.w === 'strike' ? '#ff3d6e' : ev.w === 'nova' ? '#ff75f4' : '#ff9f43';
+        if (ev.w === 'nuke') sfx.nuke(ev);
+        else sfx.blast(ev, Math.min(2, 0.6 + big * 0.5));
+        particles.burst(ev.x, ev.y, Math.min(70, 14 + Math.round(big * 12)), { color, speed: 200 + big * 80, life: 0.5 + big * 0.1, size: 3 });
+        particles.ring(ev.x, ev.y, { radius, color: ev.w === 'nuke' ? '#ffffff' : '#ffd166', life: 0.5, size: 2.6 + big });
+        if (ev.w === 'nuke') particles.ring(ev.x, ev.y, { radius: radius * 0.6, color, life: 0.8, size: 5 });
+        if (nearMe(ev.x, ev.y, radius + 300)) {
+          shake.add(Math.min(16, 2 + big * 4));
+          if (ev.w === 'nuke') flash('#f4ffd0', 0.6);
+          else if (ev.w === 'nova') flash('#ff75f4', 0.4);
+        } else if (ev.team === state.team || ev.id === state.selfId) shake.add(2.5);
+        break;
+      }
+      case 'rail': {
+        const color = state.roster.get(ev.id)?.color ?? '#9ff0ff';
+        fxState.rails.push({ ax: ev.ax, ay: ev.ay, bx: ev.bx, by: ev.by, w: ev.w ?? 16, color, t: 0.4 });
+        if (nearMe(ev.ax, ev.ay, 500)) shake.add(ev.id === state.selfId ? 3 : 1.5);
+        break;
+      }
+      case 'ascend':
+        sfx.ascend(ev.id === state.selfId ? null : ev);
+        particles.ring(ev.x, ev.y, { radius: 160, color: '#ffd700', life: 0.8, size: 4 });
+        particles.burst(ev.x, ev.y, 40, { color: '#fff3a0', speed: 300, life: 0.9, size: 3 });
+        if (ev.id === state.selfId) { flash('#ffd700', 0.5); shake.add(8); chaosBanner('¡ASCENSIÓN DORADA!', 'Invencible · ráfaga dorada · aura de energía', 'bounty'); }
+        else chaosBanner(`¡${playerName(ev.id).toUpperCase()} ASCIENDE!`, 'Huye o aguanta 12 s', 'bounty');
+        break;
+      case 'aura':
+        sfx.aura(ev);
+        particles.ring(ev.x, ev.y, { radius: ev.r ?? 220, color: '#ffd700', life: 0.35, size: 3 });
+        break;
+      case 'swap':
+        sfx.swap();
+        particles.ring(ev.ax, ev.ay, { radius: 40, color: '#ff9bd2', life: 0.5, size: 3 });
+        particles.ring(ev.bx, ev.by, { radius: 40, color: '#ff9bd2', life: 0.5, size: 3 });
+        if (ev.id === state.selfId || ev.other === state.selfId) { flash('#ff9bd2', 0.3); toast(`⇆ ¡Intercambio con ${playerName(ev.id === state.selfId ? ev.other : ev.id)}!`, 1800); }
+        break;
+      case 'tshot':
+        sfx.turretShot(ev);
+        break;
+      case 'mayhem': {
+        const [title, sub] = MAYHEM_EVENTS.labels[ev.t] ?? ['¡CAOS!', ''];
+        if (ev.warn) { sfx.siren(); toast(`⚠ ${title.replace(/[¡!]/g, '')} en ${Math.ceil(ev.s ?? 2)} s`, 1800); }
+        else { sfx.surge(); chaosBanner(title, sub, ev.t === 'bombard' ? 'bounty' : 'surge'); }
+        break;
+      }
+      case 'final_minute':
+        sfx.surge();
+        sfx.setFinal(true);
+        chaosBanner('¡ÚLTIMO MINUTO!', 'El doble de cápsulas', 'streak');
+        break;
+      case 'walls_warn':
+        toast('⚠ Los muros cambian en 3 s', 1800);
+        break;
+      case 'walls_shift':
+        sfx.wallsShift();
+        shake.add(3);
+        break;
+      case 'zone':
+        if (ev.stage === 'shrink') toast('⚠ La zona segura se encoge', 1800);
+        else if (ev.stage === 'full') toast('Zona segura restablecida', 1400);
+        break;
+      case 'surge':
+        sfx.surge();
+        chaosBanner('¡PICO DE ENERGÍA!', 'Todas las cápsulas son doradas', 'surge');
+        break;
+      case 'surge_end':
+        toast('Fin del Pico de Energía', 1400);
+        break;
+      case 'multi': {
+        const label = ev.n >= 4 ? '¡MASACRE!' : ev.n === 3 ? '¡TRIPLE!' : '¡DOBLE!';
+        if (ev.id === state.selfId) { sfx.streak(ev.n); chaosBanner(label, `${ev.n} bajas seguidas`, 'multi'); }
+        else addKillFeed(`${playerName(ev.id)} · ${label.replace(/[¡!]/g, '')}`, state.roster.get(ev.id)?.team);
+        break;
+      }
+      case 'streak':
+        if (ev.id === state.selfId) { sfx.streak(3); chaosBanner('¡EN RACHA!', `${ev.n} bajas sin caer`, 'streak'); }
+        else addKillFeed(`${playerName(ev.id)} está en racha (${ev.n})`, state.roster.get(ev.id)?.team);
+        break;
+      case 'bounty':
+        sfx.streak(5);
+        if (ev.id === state.selfId) chaosBanner('¡ERES LA RECOMPENSA!', 'Todos van a por ti · sobrevive', 'bounty');
+        else chaosBanner(`RECOMPENSA: ${playerName(ev.id)}`, 'Derríbalo y suma una baja extra', 'bounty');
+        break;
+      case 'bounty_claimed':
+        if (ev.id === state.selfId) {
+          sfx.win();
+          chaosBanner('¡RECOMPENSA COBRADA!', 'Baja extra para ti', 'bounty');
+          const v = state.latest?.ps?.find((x) => x[0] === ev.victim);
+          if (v) fxState.floaters.push({ x: v[2], y: v[3] - 24, text: '+1 RECOMPENSA', color: '#ffd84a', big: true, t: 0, life: 1.4 });
+        }
+        else addKillFeed(`${playerName(ev.id)} cobró la recompensa de ${playerName(ev.victim)}`, state.roster.get(ev.id)?.team);
+        break;
+      case 'blink':
+        sfx.blink(ev.id === state.selfId ? null : ev);
+        particles.ring(ev.x, ev.y, { radius: 48, color: '#72f6ff', life: 0.45, size: 2.5 });
+        // Saltador del arcade: también se marca dónde aparece.
+        if (ev.tx != null) particles.ring(ev.tx, ev.ty, { radius: 40, color: '#b48cff', life: 0.45, size: 2.5 });
+        break;
+      case 'wave': {
+        const info = waveInfo(ev.n);
+        if (ev.boss) {
+          sfx.bossAlarm();
+          chaosBanner(`¡${(BOSSES[ev.boss]?.label ?? 'Jefe').toUpperCase()}!`, info.endless ? `Infinito · oleada ${ev.n}` : `Jefe del sector ${info.sector}`, 'bounty');
+        } else if (info.index === 1 && ev.n > 1) {
+          chaosBanner(info.endless ? `OLEADA ${ev.n}` : `SECTOR ${info.sector}`, info.endless ? 'Modo infinito' : 'Nuevos enemigos a la vista', 'surge');
+        } else if (ev.n > 1) toast(`Oleada ${info.index}/5 · sector ${info.sector}`, 1800);
+        break;
+      }
+      case 'espawn':
+        sfx.enemySpawn(ev);
+        particles.ring(ev.x, ev.y, { radius: 26, color: '#ff6b5e', life: 0.4, size: 2 });
+        break;
+      case 'ehit':
+        sfx.enemyHit(ev);
+        particles.burst(ev.x, ev.y, 3, { color: '#ffd166', speed: 120, life: 0.2, size: 2 });
+        break;
+      case 'eshield':
+        sfx.enemyBlocked(ev);
+        particles.ring(ev.x, ev.y, { radius: 14, color: '#7fd8ff', life: 0.25, size: 1.6 });
+        break;
+      case 'eimmune':
+        sfx.enemyBlocked(ev);
+        particles.burst(ev.x, ev.y, 3, { color: '#c9b49a', speed: 90, life: 0.2, size: 2 });
+        break;
+      case 'eshot':
+        sfx.enemyFire(ev, ev.t === 1);
+        break;
+      case 'edeath':
+        sfx.enemyDeath(ev, ev.t === 'minelayer' || ev.t === 'carrier' || ev.t === 'gunship');
+        particles.burst(ev.x, ev.y, 14, { color: '#ff9f43', speed: 210, life: 0.45, size: 2.4 });
+        if (ev.by) fxState.floaters.push({ x: ev.x, y: ev.y, text: `+${(state.latest?.ar?.cb ?? 1) > 1 ? `×${state.latest.ar.cb}` : ''}`, color: '#ffd166', big: false, t: 0, life: 0.7 });
+        break;
+      case 'eboom':
+      case 'emine':
+        sfx.blast(ev, ev.part ? 1.2 : 0.8);
+        shake.add(ev.part ? 6 : 3);
+        particles.ring(ev.x, ev.y, { radius: ev.r ?? 80, color: '#ff6b5e', life: 0.45, size: 3 });
+        particles.burst(ev.x, ev.y, 18, { color: '#ffb347', speed: 260, life: 0.5, size: 2.6 });
+        break;
+      case 'combo':
+        if (ev.n >= 3) toast(`¡COMBO ×${ev.n}!`, 1200);
+        sfx.combo(ev.n);
+        break;
+      case 'boss':
+        shake.add(6);
+        break;
+      case 'boss_charge':
+        sfx.bossCharge(ev);
+        shake.add(4);
+        break;
+      case 'boss_laser':
+        sfx.bossLaser();
+        toast('⚠ ¡La Nodriza carga su láser!', 1800);
+        break;
+      case 'twin_down':
+        chaosBanner('¡NÚCLEO CAÍDO!', `Remata el otro en ${ev.s} s`, 'streak');
+        break;
+      case 'twin_revive':
+        toast('El núcleo ha revivido', 1600);
+        break;
+      case 'boss_down':
+        sfx.bossDown(ev);
+        shake.add(12);
+        flash('#ffd84a', 0.45);
+        state.slowmo = 1.2;
+        particles.ring(ev.x, ev.y, { radius: 220, color: '#ffd84a', life: 0.9, size: 4 });
+        particles.burst(ev.x, ev.y, 60, { color: '#ffd84a', speed: 380, life: 1.1, size: 3.4 });
+        chaosBanner('¡JEFE DERROTADO!', `+${ARCADE2.bossLifeBonus} reapariciones · cápsulas doradas`, 'bounty');
+        break;
+      case 'arcade_cleared':
+        chaosBanner('¡SECTORES LIBERADOS!', state.arcadeEndless ? 'Ahora, modo infinito' : 'Victoria', 'bounty');
+        break;
+      case 'upgrade_offer':
+        sfx.upgradeOffer();
+        break;
+      case 'upgrade':
+        if (ev.id === state.selfId) { sfx.upgradeChosen(); toast(`${UPGRADES[ev.u]?.icon ?? ''} ${UPGRADES[ev.u]?.label ?? ev.u} · nivel ${ev.lv}`, 1600); }
+        break;
+      case 'revive_all':
+        flash('#6ef7a8', 0.3);
+        toast(`✚ ${playerName(ev.id)} rescató al equipo`, 1800);
+        break;
+      case 'team_shield':
+        toast(`⬡ Escudo de equipo (${playerName(ev.id)})`, 1600);
         break;
       case 'lives':
-        if (ev.n <= 3) toast(`Reapariciones restantes: ${ev.n}`, 2000);
+        if (ev.up) toast(`♥ +1 reaparición (${ev.n})`, 1600);
+        else if (ev.n <= 3) toast(`Reapariciones restantes: ${ev.n}`, 2000);
         break;
       case 'eliminated':
-        if (ev.id === state.selfId) toast('Sin reapariciones: quedas fuera', 2600);
+        if (ev.id === state.selfId) { sfx.lose(); toast(ev.mode && ev.mode !== 'arcade' ? 'Sin vidas: quedas fuera. Mira cómo termina.' : 'Sin reapariciones: quedas fuera', 2600); }
+        else if (ev.mode === 'stocks') toast(`${playerName(ev.id)} queda fuera`, 1600);
         break;
       case 'mode':
         toast(`Modo: ${MODE_LABEL[ev.mode] ?? ev.mode}`, 2000);
@@ -1487,7 +1904,7 @@ function handleEvents(snap) {
       case 'hill_move':
         // La colina salta: se mueve el marcador local y se limpia el aviso.
         state.hill = { ...state.hill, x: ev.x, y: ev.y, nextX: null, nextY: null, remaining: ev.remaining ?? state.hill.remaining };
-        sfx.ui();
+        sfx.hillMove();
         toast('¡La colina se ha movido!', 1900);
         particles.ring(ev.x, ev.y, { radius: 90, color: '#ffd166', life: 0.7, size: 3 });
         particles.burst(ev.x, ev.y, 18, { color: '#3ff2ff', speed: 220, life: 0.6, size: 2.6 });
@@ -1504,21 +1921,25 @@ function handleEvents(snap) {
         break;
       // ── LAB TÁCTICO: eventos opcionales (sin shake extra de cámara) ──
       case 'downed':
+        sfx.hit(ev, ev.id === state.selfId);
         particles.ring(ev.x, ev.y, { radius: 46, color: TEAM_COLORS[ev.team] ?? '#ffffff', life: 0.6, size: 2 });
         particles.burst(ev.x, ev.y, 10, { color: '#ffd166', speed: 120, life: 0.5, size: 2.2 });
         if (ev.id === state.selfId) toast(`¡Derribado! ${downedStatusText({ downedRemaining: TACTICAL.downed.seconds })}`, 2600);
         else if (ev.team === state.team) addKillFeed(`${playerName(ev.id)} derribado`, ev.team);
         break;
       case 'revived':
+        if (ev.id === state.selfId || ev.by === state.selfId) sfx.pickup('revive');
         particles.ring(ev.x, ev.y, { radius: 54, color: '#6ef7a8', life: 0.6, size: 2.4 });
         if (ev.id === state.selfId) toast('¡Te han rescatado!', 1800);
         else if (ev.by === state.selfId) toast(`Rescataste a ${playerName(ev.id)}`, 1800);
         break;
       case 'cover_break':
+        sfx.rock(1, ev);
         particles.burst(ev.x, ev.y, 14, { color: '#9fc4ff', speed: 170, life: 0.5, size: 2.6 });
         particles.ring(ev.x, ev.y, { radius: 40, color: '#bcd9ff', life: 0.4, size: 2 });
         break;
       case 'dash':
+        sfx.dash(ev.id === state.selfId ? null : ev);
         if (ev.id !== state.selfId) {
           particles.burst(ev.x, ev.y, 5, { color: TEAM_COLORS[ev.team] ?? '#ffffff', speed: 120, life: 0.3, size: 2 });
         }
@@ -1531,17 +1952,8 @@ function handleEvents(snap) {
         particles.burst(ev.x, ev.y, 8, { color: '#ffd166', speed: 150, life: 0.28, size: 2 });
         break;
       // ── LAB CIUDADELA v0.2: explosiones, humo, armas de mapa y rebotes ──
-      case 'blast': {
-        // Explosión (lanzador explosivo): sin fuego amigo, con auto-daño.
-        sfx.blast();
-        const radius = Math.max(40, Number(ev.r ?? ev.w ?? 135));
-        if (ev.team === state.team || ev.id === state.selfId) shake.add(2.5);
-        particles.burst(ev.x, ev.y, 16, { color: '#ff9f43', speed: 240, life: 0.5, size: 3 });
-        particles.ring(ev.x, ev.y, { radius, color: '#ffd166', life: 0.45, size: 2.6 });
-        break;
-      }
       case 'smoke': {
-        sfx.smoke();
+        sfx.smoke(ev);
         const radius = Math.max(20, Number(ev.r ?? ev.w ?? 145));
         particles.burst(ev.x, ev.y, 10, { color: '#c9d6e6', speed: 90, life: 0.8, size: 4 });
         particles.ring(ev.x, ev.y, { radius: radius * 0.6, color: '#9fb3c8', life: 0.6, size: 3 });
@@ -1549,14 +1961,14 @@ function handleEvents(snap) {
         break;
       }
       case 'bounce':
-        sfx.bounce();
+        sfx.bounce(ev);
         particles.burst(ev.x, ev.y, 5, { color: '#bcd9ff', speed: 110, life: 0.25, size: 2 });
         break;
       case 'weapon_pickup': {
         const info = weaponInfo(ev.w ?? ev.weapon ?? 'sniper');
         particles.ring(ev.x, ev.y, { radius: 34, color: '#7fe9ff', life: 0.5, size: 2.4 });
         particles.burst(ev.x, ev.y, 8, { color: '#7fe9ff', speed: 140, life: 0.45, size: 2.4 });
-        sfx.ui();
+        if (ev.id === state.selfId) sfx.pickup('mine');
         if (ev.id === state.selfId) toast(`${info.short} recogido · ${info.label}`, 2000);
         break;
       }
@@ -1802,6 +2214,8 @@ function currentInput() {
     mouse: { inside: mouse.inside, aiming: mouse.aiming && !downed, fire: mouse.fire, angle: state.aimAngle },
     touch: { ...fingers, interact: false },
     tacticalProfile: state.tactical,
+    // Francotiradores: apuntado de KOTH (clic derecho / LT) sin el resto del perfil.
+    aimProfile: state.tactical || state.mode === 'asteroids',
     aiming: state.aiming,
     lastAimAngle: state.aimAngle,
     shipAngle: state.pred?.angle ?? state.view?.players?.find(p => p.id === state.selfId)?.angle ?? state.aimAngle,
@@ -1832,7 +2246,7 @@ function currentInput() {
  * presupuesto de 60 mensajes/s. La mira local no espera a nadie.
  */
 function sendInput(now, input) {
-  const wire = { ...input, weapon: state.tactical && state.mode === 'koth' ? state.weapon : 'auto', model: state.model };
+  const wire = { ...input, weapon: state.tactical ? state.weapon : 'auto', model: state.model };
   state.intent = wire;
   const digest = intentDigest(wire);
   const actionDigest = intentDigest(wire, ACTION_FIELDS) + `|dashId:${wire.dashId ?? ''}`;
@@ -1889,21 +2303,16 @@ function updateController(now) {
   if (overlay) {
     controller.suppressGameplay();
     // En menús ✕/A confirma y NUNCA dispara ni rebota.
-    const controls = [...overlay.querySelectorAll('button, select')].filter(node => !node.disabled && node.getClientRects().length);
-    if (pad.move && controls.length) {
-      const index = controls.indexOf(document.activeElement);
-      controls[(index < 0 ? 0 : (index + pad.move + controls.length) % controls.length)].focus();
+    const buttons = [...overlay.querySelectorAll('button')].filter(b => !b.disabled && b.getClientRects().length);
+    if (pad.move && buttons.length) {
+      const index = buttons.indexOf(document.activeElement);
+      buttons[(index < 0 ? 0 : (index + pad.move + buttons.length) % buttons.length)].focus();
     }
     if (pad.pressed.confirm) {
       sfx.unlock();
-      const focused = controls.includes(document.activeElement) ? document.activeElement :
+      const focused = buttons.includes(document.activeElement) ? document.activeElement :
         overlay.querySelector('button.primary:not(:disabled)');
-      if (focused?.tagName === 'SELECT') {
-        const options = [...focused.options].filter(option => !option.disabled);
-        const index = options.indexOf(focused.selectedOptions[0]);
-        focused.value = options[(index + 1) % options.length]?.value ?? focused.value;
-        focused.dispatchEvent(new Event('change', { bubbles: true }));
-      } else focused?.click();
+      focused?.click();
     }
     return;
   }
@@ -1925,8 +2334,8 @@ function updateController(now) {
       interact: !!pad.tactical?.interact,
     };
     // □/X cicla SOLO armas disponibles (las especiales exigen munición).
-    if (state.tactical && state.mode === 'koth' && pad.pressed.weapon) cycleWeaponAmmo(1);
-    if (state.tactical && state.mode === 'koth' && pad.assteroids) {
+    if (state.tactical && pad.pressed.weapon) cycleWeaponAmmo(1);
+    if (state.tactical && pad.assteroids) {
       if (pad.pressed.selectAuto) selectWeapon('auto');
       if (pad.pressed.selectSniper || pad.pressed.sniper) selectWeapon('sniper');
       if (pad.pressed.selectBoomer) selectWeapon('boomer');
@@ -1944,10 +2353,64 @@ function toggleMute() {
   if (!muted) sfx.ui();
 }
 
+const SOUND_PACK_SLOTS = [
+  ['shoot', 'Disparo'], ['shoot-nova', 'Disparo Nova'], ['explosion', 'Explosión'], ['pickup', 'Recoger cápsula'],
+  ['blink', 'Motor de Salto'], ['engine', 'Motor'], ['boost', 'Boost'], ['hit', 'Impacto en el casco'],
+  ['shield', 'Escudo'], ['death', 'Nave destruida'], ['win', 'Victoria'], ['lose', 'Derrota'],
+  ['menu', 'Clic de menú'], ['music', 'Música de fondo'],
+];
+
+function renderSoundPack() {
+  const saved = new Map(sfx.soundPackList().map((item) => [item.key, item.name]));
+  el.soundPackList.innerHTML = '';
+  for (const [key, label] of SOUND_PACK_SLOTS) {
+    const row = document.createElement('div');
+    row.className = 'sound-pack-row';
+    const name = document.createElement('div');
+    name.innerHTML = `<b>${escapeHtml(label)}</b><small>${escapeHtml(saved.get(key) ?? 'Sintetizado (por defecto)')}</small>`;
+    const choose = document.createElement('label');
+    choose.className = 'ghost';
+    choose.textContent = 'ELEGIR';
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'audio/wav,audio/mpeg,audio/ogg,audio/*';
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        await sfx.setCustomSound(key, file);
+        sfx.unlock();
+        renderSoundPack();
+        toast(`${label}: sonido actualizado`, 1400);
+      } catch (error) { toast(error?.message ?? 'No se pudo cargar ese audio', 2200); }
+    });
+    choose.append(input);
+    const actions = document.createElement('button');
+    actions.type = 'button';
+    actions.className = 'ghost';
+    actions.textContent = saved.has(key) ? 'PROBAR' : 'POR DEFECTO';
+    actions.disabled = !saved.has(key);
+    actions.addEventListener('click', () => { sfx.unlock(); sfx.previewCustomSound(key); });
+    row.append(name, choose, actions);
+    if (saved.has(key)) {
+      const clear = document.createElement('button');
+      clear.type = 'button'; clear.className = 'ghost'; clear.textContent = '×'; clear.title = 'Volver al sonido sintetizado'; clear.setAttribute('aria-label', `Quitar sonido propio de ${label}`);
+      clear.addEventListener('click', async () => { await sfx.removeCustomSound(key); renderSoundPack(); });
+      row.append(clear);
+    }
+    el.soundPackList.append(row);
+  }
+}
+
+async function openSoundPack() {
+  sfx.unlock();
+  await sfx.loadSoundPack();
+  renderSoundPack();
+  show(el.soundPack, true);
+}
+
 // ───────────────────────────────────────────────── LAB CIUDADELA (armas y flancos)
 /** Selección ABSOLUTA de arma (1/2/3/4, □/X cicla, rueda del ratón). */
 function selectWeapon(next, { announce = true } = {}) {
-  if (state.mode !== 'koth') return;
   const wanted = sanitizeInputIntent({ weapon: next }).weapon;
   // Las especiales solo se equipan con munición de pad recogida (autoridad del
   // servidor: si el servidor no la reconoce, la vista vuelve a `auto`).
@@ -1963,16 +2426,7 @@ function selectWeapon(next, { announce = true } = {}) {
     toast(`${info.short} · ${info.label}`, 1600);
   }
   sfx.ui();
-  revealWeaponStrip();
   renderWeaponUi();
-}
-
-let weaponStripTimer = null;
-function revealWeaponStrip(ms = 1800) {
-  if (!state.tactical || state.mode !== 'koth') return;
-  show(el.weaponStrip, true);
-  clearTimeout(weaponStripTimer);
-  weaponStripTimer = setTimeout(() => show(el.weaponStrip, false), ms);
 }
 
 /** Cicla armas DISPONIBLES (nunca deja el arma en una especial vacía). */
@@ -2052,13 +2506,9 @@ function buildWeaponUi() {
 /** Muestra u oculta el HUD táctico según `tac.on` confirmado por el servidor. */
 function renderTacticalUi() {
   const on = state.tactical;
-  const showWeapons = on && state.mode === 'koth';
   document.documentElement.classList.toggle('tac-mode', on);
-  if (!showWeapons) {
-    clearTimeout(weaponStripTimer);
-    show(el.weaponStrip, false);
-  }
-  show(el.weaponVital, showWeapons);
+  show(el.weaponStrip, on);
+  show(el.weaponVital, on);
   show(el.chaosArmoryBtn, on && state.mode === 'chaos' && state.phase === 'playing');
   show(el.chaosArmoryTop, on && state.mode === 'chaos' && state.phase === 'playing');
   show(el.dashVital, on);
@@ -2260,7 +2710,59 @@ function buildView(now, input = state.frameInput) {
     y: pu[2],
     type: POWERUP_TYPES[pu[3]] ?? 'repair',
     remaining: pu[4],
+    golden: pu[5] === 1,
   }));
+
+  // Caos Orbital: rachas, recompensa y agujeros negros.
+  const chaos = dataB.cx ?? null;
+  const streaks = new Map(chaos?.[3] ?? []);
+  for (const p of players) {
+    p.streak = streaks.get(p.id) ?? 0;
+    p.bounty = chaos?.[2] != null && chaos[2] === p.id;
+  }
+  const vortices = (dataB.vx ?? []).map((v) => ({ x: v[0], y: v[1], left: v[2], owner: v[3] }));
+  const mh = dataB.mh ?? null;
+  const mayhem = mh ? {
+    strikes: (mh.st ?? []).map((s) => ({ x: s[0], y: s[1], left: s[2], total: s[3] })),
+    turrets: (mh.tu ?? []).map((u) => ({ x: u[0], y: u[1], angle: u[2], owner: u[3], left: u[4], color: state.roster.get(u[3])?.color ?? '#ffe066' })),
+    pending: mh.ev ? { type: mh.ev[0], left: mh.ev[1] } : null,
+  } : null;
+  // Buffs visibles de cada nave (estela de color, cuchillas, ariete, inversión).
+  const buffRows = new Map((dataB.bf ?? []).map((row) => [row[0], row]));
+  const potatoes = new Map(chaos?.[4] ?? []);
+  for (const p of players) {
+    const row = buffRows.get(p.id);
+    p.buffs = row ? Object.fromEntries(BUFF_KEYS.map((k, i) => [k, row[i + 1] ?? 0])) : null;
+    p.potato = potatoes.get(p.id) ?? null;
+  }
+  const decoys = (dataB.dc ?? []).map((d) => {
+    const owner = players.find((p) => p.id === d[3]);
+    return { x: d[0], y: d[1], angle: d[2], owner: d[3], color: owner?.color ?? '#8ad8ff', model: owner?.model, team: owner?.team };
+  });
+  // Arcade 2.0: enemigos interpolados por id, disparos, minas y jefe.
+  let arcade = null;
+  if (dataB.ar) {
+    const enA = new Map((dataA.ar?.en ?? []).map((e) => [e[0], e]));
+    const enemies = dataB.ar.en.map((eB) => {
+      const eA = enA.get(eB[0]) ?? eB;
+      const [x, y] = lerpPos(eA[2], eA[3], eB[2], eB[3], t, world);
+      return { id: eB[0], type: eB[1], x, y, angle: eB[4], hp: eB[5], shielded: !!(eB[6] & 1), telegraph: !!(eB[6] & 2), confused: !!(eB[6] & 4), down: !!(eB[6] & 8), r: eB[7], dest: Array.isArray(eB[8]) ? { x: eB[8][0], y: eB[8][1] } : null };
+    });
+    arcade = {
+      enemies,
+      shots: dataB.ar.es.map((s) => ({ x: s[0], y: s[1], orb: s[2] === 1, lance: s[2] === 2, angle: s[3] ?? 0 })),
+      mines: dataB.ar.mn.map((m) => ({ x: m[0], y: m[1], armed: m[2] === 1 })),
+      boss: dataB.ar.bo,
+    };
+    const ups = new Map(dataB.ar.up.map((u) => [u[0], u[2]]));
+    for (const p of players) p.upgrades = ups.get(p.id) ?? null;
+  }
+  const mf = dataB.mf ?? null;
+  const mapFx = mf ? {
+    well: mf.well ? { x: mf.well[0], y: mf.well[1], radius: mf.well[2], core: mf.well[3] } : null,
+    zone: mf.zone ? { x: mf.zone[0], y: mf.zone[1], r: mf.zone[2], stage: mf.zone[3], next: mf.zone[4] } : null,
+    shift: mf.shift ?? null,
+  } : null;
 
   // Armas recogibles del mapa (autoridad del servidor) y nubes de humo activas.
   const weaponPads = tactical.weaponPads;
@@ -2283,6 +2785,14 @@ function buildView(now, input = state.frameInput) {
     bullets,
     asteroids,
     pickups,
+    vortices,
+    mayhem,
+    rails: fxState.rails,
+    decoys,
+    mapFx,
+    arcade,
+    lightning: fxState.lightning,
+    floaters: fxState.floaters,
     hillStatus: dataB.hs,
     hillCounts: dataB.hc,
     score: dataB.sc,
@@ -2325,6 +2835,28 @@ function buildView(now, input = state.frameInput) {
   return view;
 }
 
+/** Mejoras de Arcade del propio piloto (del último snapshot). */
+function myUpgrades() {
+  const row = state.latest?.ar?.up?.find((u) => u[0] === state.selfId);
+  return row?.[2] ?? {};
+}
+
+/**
+ * ¿Saldrá de verdad una bala? El servidor no dispara si ya tienes el tope de
+ * balas vivas (o el máximo de vórtices): así no suena un disparo fantasma.
+ */
+function canPredictShot(weapon, shot) {
+  const snap = state.latest;
+  if (!snap) return true;
+  if (state.mode === 'asteroids') return !(snap.bs ?? []).some((b) => b[5] === state.selfId);
+  if (state.mode === 'asteroids3' && (snap.bs ?? []).filter((b) => b[5] === state.selfId).length >= KNOCKOUT.maxLive) return false;
+  if (weapon !== 'auto') return true;
+  const live = (snap.bs ?? []).reduce((n, b) => n + (b[5] === state.selfId ? 1 : 0), 0);
+  if (live >= shot.maxLive) return false;
+  if (shot.kind === 'vortex' && (snap.vx?.length ?? 0) >= 6) return false;
+  return true;
+}
+
 function predictSelf(serverMe, now, input = state.frameInput) {
   const dt = state.lastDt ?? 1 / 60;
   // Intención PLANA ya muestreada este frame (rot/thrust/brake/boost/aim/
@@ -2357,7 +2889,26 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   pred.boostTimer = state.predBoostTimer;
   // Predicción con el mundo del servidor y la MISMA física compartida: si se
   // apunta, el paso lleva aim/moveX/moveY igual que el servidor autoritativo.
-  state.predThrusting = advancePrediction(pred, input, dt, state.world);
+  // Granada gravitatoria: el servidor invierte giro y lateral; la predicción
+  // hace lo mismo para que la nave no dé tirones.
+  const flown = (state.buffs.inverted ?? 0) > 0
+    ? { ...input, rot: -(Number(input.rot) || 0), moveX: -(Number(input.moveX) || 0), moveY: -(Number(input.moveY) || 0) }
+    : input;
+  // Mismos multiplicadores de velocidad que el servidor (sobremarcha, turbo,
+  // mini, estrella, ascensión): sin esto la nave daría tirones al acelerar.
+  pred.speedBoost = ((state.buffs.overdrive ?? 0) > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(state.buffs);
+  // Knockout: si el servidor dice que la nave va LANZADA (por encima del tope),
+  // la predicción abre el mismo tope y adopta el golpe de inmediato.
+  const serverSpeed = Math.hypot(serverMe.vx, serverMe.vy);
+  pred.knockSpeed = Math.max(0, (pred.knockSpeed ?? 0) * Math.exp(-SHIP.damping * dt));
+  if (pred.knockSpeed <= SHIP.maxSpeed) pred.knockSpeed = 0;
+  if (state.mode === 'asteroids3' && serverSpeed > SHIP.boostMaxSpeed * 1.05 && serverSpeed > pred.knockSpeed) {
+    pred.knockSpeed = serverSpeed;
+    if (serverSpeed > Math.hypot(pred.vx, pred.vy) + 150) { pred.vx = serverMe.vx; pred.vy = serverMe.vy; }
+  }
+  state.predThrusting = advancePrediction(pred, flown, dt, state.world);
+  if (state.predThrusting) sfx.engine(state.predBoostTimer > 0);
+  sfx.setListener(pred.x, pred.y, state.world);
   resolvePredictionCovers(pred);
   state.predBoostTimer = Math.max(0, state.predBoostTimer - dt);
   state.predBoostCd = Math.max(0, state.predBoostCd - dt);
@@ -2373,12 +2924,21 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   // Disparo local (solo efecto; el servidor decide el daño). Cada arma usa SU
   // cadencia del contrato: nunca se predice el sniper como automático continuo.
   state.predFireCd = Math.max(0, state.predFireCd - dt);
-  const weapon = state.tactical ? state.weapon : 'auto';
-  const fireCd = weapon === 'plasma' ? TACTICAL.shotgun.cooldown
-    : Number(weaponInfo(weapon).cadence) || BULLET.cooldown;
-  if (input.fire && state.predFireCd <= 0) {
+  // Francotiradores: todos llevan solo el rifle (cadencia propia del modo).
+  const duel = state.mode === 'asteroids';
+  const weapon = duel ? 'sniper' : state.tactical ? state.weapon : 'auto';
+  // Mismo perfil que el servidor (buffs incluidos): el disparo suena cuando
+  // y como dispara de verdad — rápido, triple, láser, rebote, etc.
+  const shot = autoShotProfile(state.buffs);
+  const rateUp = state.mode === 'arcade' ? 1 - 0.15 * (myUpgrades().rate ?? 0) : 1;
+  const fireCd = duel ? ARSENAL.sniper.cooldown : state.mode === 'asteroids3' ? Math.max(KNOCKOUT.cooldown, shot.cooldown) : (weapon === 'plasma' ? TACTICAL.shotgun.cooldown * (state.buffs.rapid > 0 ? TACTICAL.shotgun.rapidFactor : 1)
+    : weapon === 'auto' ? shot.cooldown
+    : Number(weaponInfo(weapon).cadence) || BULLET.cooldown) * rateUp;
+  if (input.fire && state.predFireCd <= 0 && state.phase === 'playing' && canPredictShot(weapon, shot)) {
     state.predFireCd = fireCd;
-    sfx.shoot(weapon);
+    const kind = weapon === 'auto' ? shot.kind : weapon;
+    sfx.shoot(kind, { n: weapon === 'auto' ? shot.shots : 1, rapid: shot.rapid });
+    state.shotLedger.push(performance.now());
     const [muzzleX, muzzleY] = muzzlePoint(pred, state.world, SHIP.radius + 8);
     if (weapon === 'plasma') {
       particles.burst(muzzleX, muzzleY, TACTICAL.shotgun.pellets + 2,
@@ -2431,9 +2991,8 @@ function updateHud(dt, view) {
   hudAcc += dt;
   const snap = state.latest;
   if (!snap) return;
-  if (state.tacticalUiOn !== state.tactical || state.tacticalUiMode !== state.mode) {
+  if (state.tacticalUiOn !== state.tactical) {
     state.tacticalUiOn = state.tactical;
-    state.tacticalUiMode = state.mode;
     renderTacticalUi();
   }
 
@@ -2458,9 +3017,6 @@ function updateHud(dt, view) {
       state.ammoSig = ammoSig;
       renderWeaponUi();
     }
-    const canEnd = state.host === state.selfId && (state.phase === 'playing' || state.phase === 'countdown');
-    show(el.endGameBtn, canEnd);
-    show(el.endGameHelpBtn, canEnd);
 
     // Marcador según modo: colina, bajas por equipo, líder/segundo o puntos y
     // oleada compartidos. Las barras usan el objetivo real de cada columna.
@@ -2483,7 +3039,8 @@ function updateHud(dt, view) {
       // En cooperativo la reserva común es el dato crítico; los puntos y la
       // oleada ya viven en las dos columnas del marcador.
       el.waveInfo.textContent =
-        snap.lv > 0 ? `REAPARICIONES ${snap.lv}` : 'SIN REAPARICIONES · SOBREVIVID';
+        (snap.lv > 0 ? `REAPARICIONES ${snap.lv}` : 'SIN REAPARICIONES · SOBREVIVID')
+        + ((snap.ar?.cb ?? 1) > 1 ? ` · COMBO ×${snap.ar.cb}` : '');
       el.waveInfo.classList.toggle('danger', snap.lv <= 3);
     } else if (koth) {
       const status = snap.hs;
@@ -2537,7 +3094,7 @@ function updateHud(dt, view) {
       el.selfTeam.className = `tag ${teamBased ? me[1] : 'flat'}`;
       const respawn = alive || downed ? '' : eliminated ? ' · sin reapariciones' : ` · respawn ${Math.ceil(me[11])}s`;
       el.selfStats.textContent = `K ${me[12]} · D ${me[13]}${respawn}`;
-      el.netStats.textContent = `ping ${net.ping} ms · ${state.fps} fps`;
+      el.netStats.textContent = `ping ${net.ping} ms · ${state.fps} fps${quality.level ? ` · FX ${QUALITY_NAMES[quality.level]}` : ''}`;
     }
     renderTacticalStatus(view);
     renderTacticalHint();
@@ -2548,6 +3105,161 @@ function updateHud(dt, view) {
 }
 
 /** Barra de buffs propios con temporizador visible. */
+/**
+ * Caos Orbital: chip del Pico de Energía (activo o cuenta atrás) en el HUD.
+ * Fuera de Caos se oculta.
+ */
+function updateChaosHud(snap) {
+  const chip = $('chaos-surge');
+  if (!chip) return;
+  const cx = snap.cx;
+  const on = state.mode === 'chaos' && Array.isArray(cx) && snap.ph === 'playing';
+  show(chip, on);
+  document.documentElement.classList.toggle('chaos-surging', on && cx[0] > 0);
+  if (!on) return;
+  const extra = [];
+  if (cx[5]) extra.push('ÚLTIMO MINUTO');
+  const zone = snap.mf?.zone;
+  if (zone) extra.push(zone[3] === 'shrink' ? 'ZONA ENCOGIENDO' : zone[3] === 'hold' ? `Zona se abre en ${Math.ceil(zone[4])}s` : `Zona se encoge en ${Math.ceil(Math.max(0, zone[4] - 35))}s`);
+  if (snap.mf?.shift != null) extra.push(`Muros cambian en ${Math.ceil(snap.mf.shift)}s`);
+  const tail = extra.length ? ` · ${extra.join(' · ')}` : '';
+  if (cx[0] > 0) {
+    chip.textContent = `⚡ PICO DE ENERGÍA ${Math.ceil(cx[0])}s${tail}`;
+    chip.classList.add('live');
+  } else {
+    chip.textContent = `Pico en ${Math.ceil(cx[1])}s${tail}`;
+    chip.classList.remove('live');
+  }
+}
+
+/** Efectos efímeros dibujados por el renderer (rayos y textos flotantes). */
+const fxState = { lightning: [], floaters: [], rails: [] };
+function stepFx(dt) {
+  for (const r of fxState.rails) r.t -= dt;
+  fxState.rails = fxState.rails.filter((r) => r.t > 0);
+  for (const l of fxState.lightning) l.t -= dt;
+  fxState.lightning = fxState.lightning.filter((l) => l.t > 0);
+  for (const f of fxState.floaters) f.t += dt;
+  fxState.floaters = fxState.floaters.filter((f) => f.t < f.life);
+}
+
+/** ¿Pasa (x,y) cerca de mi nave? (para destellos y sacudidas locales). */
+function nearMe(x, y, radius) {
+  const me = state.pred ?? state.latest?.ps?.find((p) => p[0] === state.selfId);
+  if (!me) return false;
+  const mx = Array.isArray(me) ? me[2] : me.x;
+  const my = Array.isArray(me) ? me[3] : me.y;
+  const w = state.world ?? { w: 1e9, h: 1e9 };
+  const dx = Math.abs(mx - x), dy = Math.abs(my - y);
+  return Math.hypot(Math.min(dx, w.w - dx), Math.min(dy, w.h - dy)) <= radius;
+}
+
+/** Destello de pantalla (respeta movimiento reducido: solo un tinte suave). */
+function flash(color = '#ffffff', strength = 0.35) {
+  const node = $('screen-flash');
+  if (!node) return;
+  node.style.setProperty('--flash', color);
+  node.style.setProperty('--flash-a', String(strength));
+  node.classList.remove('on');
+  void node.offsetWidth;
+  node.classList.add('on');
+}
+
+/** Arcade 2.0: barra del jefe y selector de mejoras. */
+let upgradeOfferKey = '';
+function updateArcadeHud(snap) {
+  const ar = state.mode === 'arcade' && snap.ph === 'playing' ? snap.ar : null;
+  const bar = $('boss-bar');
+  if (bar) {
+    const bo = ar?.bo;
+    show(bar, !!bo);
+    if (bo) {
+      const def = BOSSES[bo[0]];
+      $('boss-name').textContent = `${def?.label ?? bo[0]} · FASE ${bo[1]}`;
+      const segs = $('boss-segs');
+      const fracs = bo[2] ?? [];
+      if (segs.childElementCount !== fracs.length) segs.innerHTML = fracs.map(() => '<i><b></b></i>').join('');
+      fracs.forEach((f, i) => { segs.children[i].firstElementChild.style.width = `${Math.round(f * 100)}%`; });
+      const notes = {
+        colossus: 'Destruye los puntos débiles brillantes: el casco de roca es inmune.',
+        mothership: bo[3] ? (bo[3][1] > 0 ? '⚠ ¡LÁSER EN CARGA!' : 'Esquiva el láser giratorio') : 'Las torretas reducen a la mitad el daño al casco.',
+        twins: bo[4] > 0 ? `¡Remata el otro núcleo en ${bo[4].toFixed(1)} s o revivirá!` : 'Cuidado con el rayo que une los núcleos.',
+      };
+      $('boss-note').textContent = notes[bo[0]] ?? '';
+    }
+  }
+  const picker = $('upgrade-picker');
+  if (!picker) return;
+  const mine = ar?.up?.find((u) => u[0] === state.selfId);
+  const offer = ar?.ph === 'intermission' ? mine?.[1] : null;
+  show(picker, !!offer);
+  if (!offer) { upgradeOfferKey = ''; return; }
+  $('up-timer').textContent = `Elige con 1 · 2 · 3 (mando: X · Y · B) — ${Math.ceil(ar.it)} s`;
+  const key = offer.join(',');
+  if (key === upgradeOfferKey) return;
+  upgradeOfferKey = key;
+  const levels = mine?.[2] ?? {};
+  const cards = picker.querySelector('.up-cards');
+  cards.innerHTML = '';
+  offer.forEach((type, i) => {
+    const u = UPGRADES[type];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'up-card';
+    btn.innerHTML = `<span class="up-key">${i + 1}</span><b class="up-icon">${escapeHtml(u.icon)}</b><strong>${escapeHtml(u.label)}</strong><small>${escapeHtml(u.desc)}</small><em>Nivel ${(levels[type] ?? 0) + 1}/${u.max}</em>`;
+    btn.addEventListener('click', () => pickUpgrade(i));
+    cards.append(btn);
+  });
+}
+
+function pickUpgrade(i) {
+  if ($('upgrade-picker')?.classList.contains('hidden')) return;
+  net.send({ t: 'upgrade', pick: i });
+  sfx.ui();
+  show($('upgrade-picker'), false);
+}
+
+// Teclas 1-3 en el selector (antes que la selección de armas).
+window.addEventListener('keydown', (event) => {
+  if ($('upgrade-picker')?.classList.contains('hidden') !== false) return;
+  const idx = ['Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3'].indexOf(event.code);
+  if (idx < 0) return;
+  const i = idx % 3;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  pickUpgrade(i);
+}, true);
+
+// Mando: X, Y y B eligen la carta 1, 2 y 3 (por flanco).
+let padPickHeld = [false, false, false];
+function pollUpgradePad() {
+  const picker = $('upgrade-picker');
+  if (!picker || picker.classList.contains('hidden')) { padPickHeld = [false, false, false]; return; }
+  const pads = navigator.getGamepads?.() ?? [];
+  const now = [false, false, false];
+  for (const pad of pads) {
+    if (!pad) continue;
+    [2, 3, 1].forEach((b, i) => { if (pad.buttons?.[b]?.pressed) now[i] = true; });
+  }
+  now.forEach((down, i) => { if (down && !padPickHeld[i]) pickUpgrade(i); });
+  padPickHeld = now;
+}
+
+/** Gran rótulo central (multibajas, rachas, recompensa, Pico). */
+let chaosBannerTimer = 0;
+function chaosBanner(title, sub = '', kind = 'multi') {
+  const node = $('chaos-banner');
+  if (!node) return;
+  node.querySelector('b').textContent = title;
+  node.querySelector('small').textContent = sub;
+  node.className = `chaos-banner ${kind}`;
+  // Reinicia la animación aunque llegue otro rótulo mientras se ve el anterior.
+  void node.offsetWidth;
+  node.classList.add('show');
+  window.clearTimeout(chaosBannerTimer);
+  chaosBannerTimer = window.setTimeout(() => node.classList.remove('show'), 1900);
+}
+
 function renderBuffBar() {
   const rows = [];
   for (const type of POWERUP_TYPES) {
@@ -2556,7 +3268,54 @@ function renderBuffBar() {
     const info = powerupInfo(type);
     rows.push(`<span class="buff-chip" style="--buff:${info.color}"><b>${info.icon}</b>${escapeHtml(info.short)} ${t.toFixed(1)}s</span>`);
   }
-  el.buffBar.innerHTML = rows.join('');
+  // Solo se toca el DOM si cambia algo (los segundos van a 0.1 s, no a 60 Hz).
+  const html = rows.join('');
+  if (html !== state.buffHtml) {
+    state.buffHtml = html;
+    el.buffBar.innerHTML = html;
+  }
+}
+
+// ── Calidad gráfica automática ─────────────────────────────────────────
+// Si el juego baja de ~48 fps durante 2 s seguidos se quitan efectos caros
+// (1: sombras difusas; 2: además mitad de partículas y sin mezcla aditiva).
+// Vuelve a subir tras un rato estable a 57+, cada vez con más paciencia para
+// no oscilar. localStorage 'orbit-hill-quality' = '0' | '1' | '2' la fija.
+const QUALITY_NAMES = ['alta', 'media', 'baja'];
+const quality = { forced: readForcedQuality(), level: 0, low: 0, high: 0, upWait: 12 };
+function readForcedQuality() {
+  try {
+    const v = localStorage.getItem('orbit-hill-quality');
+    return v === '0' || v === '1' || v === '2' ? Number(v) : null;
+  } catch { return null; }
+}
+function applyQuality(level) {
+  quality.level = level;
+  renderer.setQuality(level);
+  particles.density = level >= 2 ? 0.5 : 1;
+}
+function autoQuality(fps) {
+  if (quality.forced !== null) {
+    if (quality.level !== quality.forced || renderer.quality !== quality.forced) applyQuality(quality.forced);
+    return;
+  }
+  // Pestaña oculta o fuera de partida: los fps no dicen nada del dibujo.
+  if (document.visibilityState !== 'visible' || state.screen !== 'playing') {
+    quality.low = 0;
+    quality.high = 0;
+    return;
+  }
+  if (fps < 48) { quality.low += 1; quality.high = 0; }
+  else if (fps >= 57) { quality.high += 1; quality.low = 0; }
+  else { quality.low = 0; quality.high = 0; }
+  if (quality.low >= 2 && quality.level < 2) {
+    applyQuality(quality.level + 1);
+    quality.low = 0;
+    quality.upWait = Math.min(120, quality.upWait * 2);
+  } else if (quality.high >= quality.upWait && quality.level > 0) {
+    applyQuality(quality.level - 1);
+    quality.high = 0;
+  }
 }
 
 let lastFrame = performance.now();
@@ -2569,6 +3328,7 @@ function frame(now) {
     state.fps = state.frames;
     state.frames = 0;
     state.fpsAt = now;
+    autoQuality(state.fps);
   }
 
   updateController(now);
@@ -2582,7 +3342,12 @@ function frame(now) {
 
   const view = buildView(now, input) ?? state.view;
   shake.update(dt);
-  particles.update(dt);
+  const slow = (state.slowmo ?? 0) > 0;
+  state.slowmo = Math.max(0, (state.slowmo ?? 0) - dt);
+  document.documentElement.classList.toggle('slowmo', slow);
+  particles.update(slow ? dt * 0.3 : dt);
+  stepFx(slow ? dt * 0.3 : dt);
+  pollUpgradePad();
 
   if (view) {
     renderer.draw(view, {
@@ -2665,14 +3430,6 @@ $('rematch-btn').addEventListener('click', () => {
   $('rematch-info').textContent = 'Voto enviado. La revancha empieza cuando voten todos (o el anfitrión la fuerce).';
 });
 
-function endCurrentGame() {
-  if (state.phase !== 'playing' && state.phase !== 'countdown') return;
-  net.send({ t: 'end_game' });
-  toast('Terminando partida…', 1200);
-}
-el.endGameBtn.addEventListener('click', endCurrentGame);
-el.endGameHelpBtn.addEventListener('click', endCurrentGame);
-
 function leaveRoom() {
   net.close();
   state.code = null;
@@ -2690,6 +3447,16 @@ $('leave-btn').addEventListener('click', leaveRoom);
 $('leave-btn-2').addEventListener('click', leaveRoom);
 
 el.muteBtn.addEventListener('click', toggleMute);
+el.fxVolume.addEventListener('input', () => sfx.setEffectsVolume(Number(el.fxVolume.value) / 100));
+el.musicVolume.addEventListener('input', () => sfx.setMusicVolume(Number(el.musicVolume.value) / 100));
+el.engineVolume?.addEventListener('input', () => sfx.setEngineLevel(Number(el.engineVolume.value) / 100));
+el.soundPackBtn.addEventListener('click', openSoundPack);
+$('endless-toggle')?.addEventListener('change', (event) => {
+  net.send({ t: 'arcade_endless', on: event.target.checked });
+});
+el.soundPackMenuBtn.addEventListener('click', openSoundPack);
+el.soundPackClose.addEventListener('click', () => show(el.soundPack, false));
+el.soundPack.addEventListener('click', (event) => { if (event.target === el.soundPack) show(el.soundPack, false); });
 $('help-btn').addEventListener('click', () => show(el.help, el.help.classList.contains('hidden')));
 $('help-close').addEventListener('click', () => show(el.help, false));
 
@@ -2736,6 +3503,10 @@ function buildControllerProfiles() {
 buildControllerProfiles();
 el.nameInput.value = state.name;
 el.muteBtn.textContent = sfx.muted ? '🔇' : '🔊';
+el.fxVolume.value = String(Math.round(sfx.fxVolume * 100));
+el.musicVolume.value = String(Math.round(sfx.musicVolume * 100));
+if (el.engineVolume) el.engineVolume.value = String(Math.round(sfx.engineLevel * 100));
+sfx.loadSoundPack().catch(() => {});
 buildCameraUi();
 buildWorldSettings();
 buildCreateOptions();

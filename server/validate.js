@@ -60,6 +60,8 @@ export const CLIENT_MESSAGE_TYPES = new Set([
   'battlefield',
   'input',
   'chaos_armory',
+  'upgrade',
+  'arcade_endless',
   'start',
   'rematch',
   'chat',

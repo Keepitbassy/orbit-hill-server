@@ -1,6 +1,8 @@
 // Orbit Hill - constantes compartidas entre servidor autoritativo y cliente.
 // Este módulo es la unica fuente de verdad de las reglas de juego.
 
+import { MAYHEM, MAYHEM_TYPES, MAYHEM_WEIGHTS, MAYHEM_HAZARDS, MAYHEM_INFO } from './mayhem.js';
+
 export const TICK_RATE = 60;               // ticks de simulacion por segundo
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_RATE = 20;           // snapshots de red por segundo
@@ -52,6 +54,16 @@ export const TEAM_SIZE = 4;                // maximo 4 jugadores por equipo
 // El anfitrión elige el modo en el lobby (o entre rondas) y el servidor lo
 // valida. `koth` conserva las reglas originales de rey de la colina.
 export const MODES = ['koth', 'tdm', 'ffa', 'arcade', 'asteroids', 'asteroids3', 'stocks', 'chaos'];
+
+/**
+ * Categorías del selector de modos, en el orden en que se muestran: Caos
+ * primero, Social en medio y Rank (competitivo por equipos) al final.
+ */
+export const MODE_GROUPS = Object.freeze([
+  Object.freeze({ id: 'chaos', label: 'Caos', blurb: 'Armas desmedidas, cápsulas y eventos', modes: Object.freeze(['chaos']) }),
+  Object.freeze({ id: 'social', label: 'Social', blurb: 'Con amigos, sin presión', modes: Object.freeze(['arcade', 'ffa', 'asteroids3', 'stocks']) }),
+  Object.freeze({ id: 'rank', label: 'Rank', blurb: 'Competitivo por equipos', modes: Object.freeze(['koth', 'tdm', 'asteroids']) }),
+]);
 export const MODE_DEFAULT = 'koth';
 
 export const KILLS_TO_WIN = { tdm: 25, ffa: 15 };
@@ -61,8 +73,8 @@ export const MODE_LABEL = {
   tdm: 'Combate por equipos',
   ffa: 'Todos contra todos',
   arcade: 'Arcade cooperativo',
-  asteroids: 'Asteroids clásico',
-  asteroids3: 'Asteroids · 3 impactos',
+  asteroids: 'Francotiradores',
+  asteroids3: 'Knockout',
   stocks: 'Stocks · último en pie',
   chaos: 'Caos orbital',
 };
@@ -71,10 +83,10 @@ export const MODE_OBJECTIVE = {
   koth: 'Domina la colina sin rivales dentro y llega a 100 puntos.',
   tdm: '4 contra 4: suma 25 bajas de equipo antes que el rival.',
   ffa: 'Cada piloto por su cuenta: 15 bajas antes que nadie.',
-  arcade: 'Cooperativo 1-8: superad 5 oleadas de asteroides con 12 reapariciones comunes.',
-  asteroids: 'Duelo de equipos: balas puntuales, 3 vidas por piloto y retroceso al impacto.',
-  asteroids3: 'Duelo de equipos: tres impactos para destruir; los dos primeros empujan.',
-  stocks: 'Último equipo en pie: configura las vidas y no reapareces al agotarlas.',
+  arcade: 'Arcade 2.0 cooperativo 1-8: oleadas de enemigos, un jefe por sector y mejoras entre oleadas. Las rocas son solo cobertura.',
+  asteroids: 'Duelo de equipos con el rifle de KOTH: apunta (clic derecho / LT) para el tiro de 110. 3 vidas.',
+  asteroids3: 'Duelo de equipos: 3 vidas de 3 puntos; cada impacto te lanza volando (y más lejos cada vez).',
+  stocks: 'Cada piloto por su cuenta: al agotar tus vidas no reapareces. Gana el último en pie.',
   chaos: 'Combate casual: armas, powerups y explosiones por toda la arena. Gana quien consiga 30 bajas.',
 };
 
@@ -87,9 +99,38 @@ export const MODE_RULES = {
   arcade: { teamBased: false, bots: false, botsFill: 'none', pvp: false, timeLimit: null, target: null, usesHill: false },
   asteroids: { teamBased: true, bots: true, botsFill: 'teams', pvp: true, timeLimit: 360, target: null, usesHill: false },
   asteroids3: { teamBased: true, bots: true, botsFill: 'teams', pvp: true, timeLimit: 360, target: null, usesHill: false },
-  stocks: { teamBased: true, bots: true, botsFill: 'teams', pvp: true, timeLimit: 360, target: null, usesHill: false },
+  stocks: { teamBased: false, bots: true, botsFill: 'players', pvp: true, timeLimit: 360, target: null, usesHill: false },
   chaos: { teamBased: false, bots: true, botsFill: 'players', pvp: true, timeLimit: 360, target: 30, usesHill: false },
 };
+
+/**
+ * Francotiradores (modo `asteroids`): el rifle de Rey de la Colina como única
+ * arma, sin munición. Apuntar (clic derecho / LT) frena la nave y carga el
+ * disparo: a la cadera hace 60, con la mira fija (`AIM.steadySeconds`) 110 y
+ * derriba de un tiro. Cadencia, velocidad y alcance: `ARSENAL.sniper`.
+ */
+export const SNIPER_DUEL = Object.freeze({
+  lives: 3,
+  radius: 4,
+  push: 300,
+  sight: 1500,        // largo de la mira láser (solo mientras apunta)
+});
+
+/**
+ * Knockout (modo `asteroids3`): 3 puntos de vida y golpes que LANZAN la nave.
+ * El empujón rompe el tope de velocidad normal (`knockSpeed`) y crece con cada
+ * punto perdido: el segundo golpe te manda más lejos que el primero.
+ */
+export const KNOCKOUT = Object.freeze({
+  hits: 3,
+  lives: 3,           // 3 vidas de 3 puntos: sin vidas, fuera
+  push: 1080,         // primer golpe: sale volando (tope normal 560)
+  pushGrowth: 0.4,    // +40 % por cada punto ya perdido
+  maxFling: 1800,
+  grace: 1.1,         // invulnerable tras cada impacto (parpadeo)
+  cooldown: 0.5,      // cadencia pausada: cada impacto pesa
+  maxLive: 3,
+});
 
 export const SHIP = {
   radius: 13,
@@ -167,7 +208,113 @@ export const POWERUP_TYPES = [
   // Riesgos exclusivos de Caos: se ven como objetos del mapa y se activan
   // al tocarlos, igual que una ayuda.
   'jam', 'volatile',
+  // v0.4: armas nuevas de Caos (al final para no mover los índices de red).
+  'ricochet', 'vortex',
+  // v0.5
+  'chain', 'blades', 'ram', 'decoy', 'gravity', 'potato',
+  // Arcade 2.0 (cooperativas)
+  'revive', 'teamshield', 'life',
+  // v0.7 · Caos total (shared/mayhem.js)
+  ...MAYHEM_TYPES,
 ];
+
+/**
+ * Caos Orbital: peso de cada cápsula en el sorteo. Lo divertido abunda; la
+ * reparación y las trampas escasean. Los tipos sin peso no salen en Caos.
+ */
+export const CHAOS_DROP_WEIGHTS = Object.freeze({
+  repair: 4, shield: 6, rapid: 8, spread: 8,
+  laser: 8, heavy: 7, homing: 7, mine: 5, barrage: 8, nova: 6,
+  overdrive: 6, magnet: 4, leech: 5, blink: 5,
+  jam: 2, volatile: 2,
+  ricochet: 8, vortex: 5,
+  chain: 7, blades: 6, ram: 5, decoy: 4, gravity: 4, potato: 3,
+  ...MAYHEM_WEIGHTS,
+});
+
+/** Trampas: nunca salen doradas ni durante un Pico de Energía. */
+export const CHAOS_HAZARDS = Object.freeze(['jam', 'volatile', 'potato', ...MAYHEM_HAZARDS]);
+
+/** Sorteo ponderado determinista (usa el rng de la partida). */
+export function pickChaosPowerup(rng, { noHazards = false } = {}) {
+  const entries = Object.entries(CHAOS_DROP_WEIGHTS).filter(([type]) => !(noHazards && CHAOS_HAZARDS.includes(type)));
+  const total = entries.reduce((sum, [, w]) => sum + w, 0);
+  let roll = rng() * total;
+  for (const [type, w] of entries) {
+    roll -= w;
+    if (roll < 0) return type;
+  }
+  return entries[entries.length - 1][0];
+}
+
+/**
+ * Ritmo de Caos Orbital: cápsulas doradas, Pico de Energía, rachas y
+ * recompensa. Todo vive aquí para que servidor, HUD y tests compartan valores.
+ */
+export const CHAOS = Object.freeze({
+  goldenChance: 0.07,      // probabilidad de que una cápsula normal salga dorada
+  goldenFactor: 2,         // la dorada duplica la duración del efecto
+  goldenRepair: 35,        // y además repara algo de casco
+  surgeEvery: 60,          // segundos de juego entre Picos de Energía
+  surgeSeconds: 10,        // duración del Pico
+  surgeAmbientEvery: 0.7,  // durante el Pico cae una tanda mucho más a menudo
+  streakHot: 3,            // racha que hace brillar la nave
+  bountyStreak: 5,         // racha que la convierte en recompensa
+  bountyBonus: 1,          // bajas extra por derribar a la recompensa
+  multiWindow: 3.2,        // segundos para encadenar bajas (doble, triple…)
+  ricochet: Object.freeze({ seconds: 9, speed: 760, life: 1.7, damage: 20, bounces: 3, cooldown: 0.24 }),
+  vortex: Object.freeze({
+    seconds: 9, speed: 260, life: 1.3, cooldown: 1.1,
+    duration: 2.4, pullRadius: 270, pull: 1050, coreRadius: 70,
+    tick: 0.25, tickDamage: 7, collapseRadius: 125, collapseDamage: 45, maxActive: 6,
+  }),
+  // v0.5 · ritmo
+  protectSeconds: 1.2,     // protección al aparecer (se pierde al disparar)
+  spawnBuffSeconds: 3,     // cada vida empieza con un empujón aleatorio
+  spawnBuffPool: Object.freeze(['rapid', 'spread', 'overdrive', 'laser', 'ricochet', 'homing']),
+  finalMinute: 60,         // último minuto: el doble de cápsulas
+  // v0.5 · armas
+  chain: Object.freeze({ seconds: 8, speed: 900, life: 0.9, damage: 16, cooldown: 0.3, jumps: 2, range: 240, jumpDamage: 12 }),
+  blades: Object.freeze({ seconds: 9, count: 3, orbit: 40, spin: 5.2, radius: 9, damage: 14, hitEvery: 0.35 }),
+  ram: Object.freeze({ seconds: 6, damage: 34, knock: 520, hitEvery: 0.6 }),
+  decoy: Object.freeze({ seconds: 6, count: 2, spread: 0.7 }),
+  gravity: Object.freeze({ seconds: 8, speed: 480, life: 0.85, cooldown: 0.9, radius: 150, invertSeconds: 3 }),
+  potato: Object.freeze({ fuse: 5, minFuse: 1.5, passEvery: 0.6, damage: 70, splashRadius: 120, splashDamage: 35 }),
+});
+
+/**
+ * Perfil del cañón base según los buffs activos: qué proyectil sale, cada
+ * cuánto y cuántas balas por disparo. Lo usan el servidor (autoritativo) y el
+ * cliente (para que el sonido del disparo suene EXACTAMENTE cuando dispara).
+ */
+export function autoShotProfile(buffs = {}) {
+  const on = (k) => (buffs[k] ?? 0) > 0;
+  // Caos total: armas desmedidas primero, luego la ascensión (ráfaga dorada).
+  const mega = ['nuke', 'cluster', 'rail', 'flame'].find(on);
+  if (mega) {
+    const M = MAYHEM[mega];
+    const maxLive = mega === 'flame' ? M.maxLive : 8;
+    return { kind: mega, cooldown: M.cooldown, maxLive, shots: 1, rapid: false, spread: false, barrage: false, special: true };
+  }
+  if (on('ascend') && !['vortex', 'gravity', 'chain', 'ricochet', 'mine', 'nova', 'laser', 'homing'].some(on)) {
+    return { kind: 'ki', cooldown: MAYHEM.ascend.cooldown, maxLive: 24, shots: 3, rapid: true, spread: true, barrage: false, special: true };
+  }
+  const kind = on('vortex') ? 'vortex' : on('gravity') ? 'gravity' : on('chain') ? 'chain'
+    : on('ricochet') ? 'ricochet' : on('mine') ? 'mine' : on('nova') ? 'nova'
+    : on('laser') ? 'laser' : on('homing') ? 'homing' : on('heavy') ? 'heavy' : 'auto';
+  const rapid = on('rapid');
+  const barrage = on('barrage');
+  const spread = on('spread');
+  const special = !['auto', 'heavy'].includes(kind);
+  const cooldown = kind === 'vortex' ? CHAOS.vortex.cooldown
+    : kind === 'gravity' ? CHAOS.gravity.cooldown
+    : kind === 'chain' ? (rapid ? POWERUP.rapidCooldown : CHAOS.chain.cooldown)
+    : kind === 'ricochet' ? (rapid ? POWERUP.rapidCooldown : CHAOS.ricochet.cooldown)
+    : on('heavy') ? 0.11 : rapid ? POWERUP.rapidCooldown : barrage ? 0.32 : special ? 0.34 : BULLET.cooldown;
+  const maxLive = barrage ? POWERUP.spreadMaxLive : rapid ? POWERUP.rapidMaxLive : spread ? POWERUP.spreadMaxLive : BULLET.maxLive;
+  const shots = barrage ? POWERUP.barrageCount : spread ? POWERUP.spreadCount : 1;
+  return { kind, cooldown, maxLive, shots, rapid, spread, barrage, special };
+}
 
 // ───────────────────────────────────────────────────────── armas del prototipo
 // Selección ABSOLUTA por input (`weapon`): el cliente dice cuál quiere y el
@@ -198,6 +345,19 @@ export const POWERUP_INFO = {
   blink: { label: 'Motor de salto', short: 'BLINK', color: '#72f6ff', icon: '↯' },
   jam: { label: 'Pulso EMP', short: 'EMP', color: '#b9a6ff', icon: '⌁' },
   volatile: { label: 'Carga volátil', short: '¡!', color: '#ff475f', icon: '✹' },
+  ricochet: { label: 'Rebotador', short: 'REB', color: '#9dff6a', icon: '⟲' },
+  vortex: { label: 'Agujero negro', short: 'VTX', color: '#a070ff', icon: '◍' },
+  chain: { label: 'Cadena eléctrica', short: 'ZAP', color: '#bff6ff', icon: 'ϟ' },
+  blades: { label: 'Cuchillas orbitales', short: 'CUC', color: '#ff8fd0', icon: '✲' },
+  ram: { label: 'Ariete', short: 'RAM', color: '#ffb347', icon: '▶' },
+  decoy: { label: 'Señuelo', short: 'SEÑ', color: '#8ad8ff', icon: '◇' },
+  gravity: { label: 'Granada gravitatoria', short: 'GRV', color: '#7dffcf', icon: '⇄' },
+  potato: { label: 'Bomba caliente', short: 'BOM', color: '#ff5a36', icon: '●' },
+  inverted: { label: 'Controles invertidos', short: 'INV', color: '#7dffcf', icon: '⇄' },
+  revive: { label: 'Pulso de rescate', short: 'RES', color: '#6ef7a8', icon: '✚' },
+  teamshield: { label: 'Escudo de equipo', short: 'EQP', color: '#9fe8ff', icon: '⬡' },
+  life: { label: 'Reaparición extra', short: '+1UP', color: '#ffd84a', icon: '♥' },
+  ...MAYHEM_INFO,
 };
 
 /** Info legible de un powerup (con respaldo seguro para la UI). */
@@ -207,7 +367,7 @@ export function powerupInfo(type) {
 
 // Modo arcade cooperativo: oleadas finitas, sin bots y sin reinicios infinitos.
 export const ARCADE = {
-  wavesToWin: 5,
+  wavesToWin: 15,      // Arcade 2.0: 3 sectores × 5 oleadas (jefe en la 5.ª)
   sharedLives: 12,     // reserva comun de reapariciones
   waveBase: 6,         // asteroides de la oleada 1
   waveGrowth: 3,       // +3 por oleada
@@ -281,6 +441,6 @@ export const NET = {
 };
 
 export const BOT_NAMES = [
-  'Vega', 'Nyx', 'Kepler', 'Rhea', 'Orion', 'Titán', 'Nova', 'Wren',
+  'Vega', 'Nyx', 'Kepler', 'Rhea', 'Orion', 'Titán', 'Lyra', 'Wren',
   'Halley', 'Sirio', 'Lyra', 'Atlas', 'Mira', 'Caronte', 'Zeta', 'Ío',
 ];

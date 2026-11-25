@@ -6,9 +6,12 @@ import { WORLD } from '/shared/constants.js';
 const TAU = Math.PI * 2;
 
 export class Particles {
-  constructor(max = 1200) {
+  constructor(max = 900) {
     this.max = max;
     this.list = [];
+    this.cursor = 0;
+    // 1 = todas las partículas; la calidad baja reduce la densidad de ráfagas.
+    this.density = 1;
     // El mundo puede cambiar entre partidas (arenas del servidor): se ajusta
     // sin tocar las constantes compartidas.
     this.world = { w: WORLD.w, h: WORLD.h };
@@ -22,11 +25,11 @@ export class Particles {
 
   clear() {
     this.list.length = 0;
+    this.cursor = 0;
   }
 
   spawn(p) {
-    if (this.list.length >= this.max) this.list.shift();
-    this.list.push({
+    const item = {
       x: p.x,
       y: p.y,
       vx: p.vx ?? 0,
@@ -41,7 +44,15 @@ export class Particles {
       angle: p.angle ?? 0,
       alpha: p.alpha ?? 1,
       glow: p.glow ?? 1,
-    });
+    };
+    // Lleno: se recicla la ranura más antigua (sin shift(), que es O(n)).
+    if (this.list.length >= this.max) {
+      this.cursor = (this.cursor + 1) % this.list.length;
+      this.list[this.cursor] = item;
+    } else {
+      this.list.push(item);
+    }
+    return item;
   }
 
   burst(x, y, count, opts = {}) {
@@ -55,7 +66,8 @@ export class Particles {
       shape = 'spark',
       drag = 1.8,
     } = opts;
-    for (let i = 0; i < count; i++) {
+    const n = this.density >= 1 ? count : Math.max(1, Math.round(count * this.density));
+    for (let i = 0; i < n; i++) {
       const a = dir + (Math.random() - 0.5) * spread;
       const s = speed * (0.35 + Math.random() * 0.85);
       this.spawn({
@@ -74,15 +86,17 @@ export class Particles {
 
   ring(x, y, opts = {}) {
     const { radius = 40, color = '#ffffff', life = 0.5, size = 3 } = opts;
-    this.spawn({ x, y, life, size, color, shape: 'ring', drag: 0, sv: radius, glow: 1 });
-    const p = this.list[this.list.length - 1];
+    const p = this.spawn({ x, y, life, size, color, shape: 'ring', drag: 0, sv: radius, glow: 1 });
     p.targetRadius = radius;
     return p;
   }
 
   update(dt) {
-    const next = [];
-    for (const p of this.list) {
+    // Compactación en el sitio: sin arrays nuevos por frame (menos GC).
+    const list = this.list;
+    let j = 0;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
       p.life -= dt;
       if (p.life <= 0) continue;
       if (p.shape === 'ring') {
@@ -95,36 +109,66 @@ export class Particles {
         p.y = (p.y + p.vy * dt + this.world.h) % this.world.h;
         p.angle += p.spin * dt;
       }
-      next.push(p);
+      list[j++] = p;
     }
-    this.list = next;
+    list.length = j;
+    if (this.cursor >= j) this.cursor = 0;
   }
 
-  draw(ctx) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+  /**
+   * Dibujo POR LOTES: las partículas se agrupan por forma, color y tramo de
+   * opacidad, y cada grupo es un solo trazo. Pasar de ~1000 trazos sueltos a
+   * unas decenas es lo que mantiene los 60 fps en pleno Caos.
+   * `cull` = rectángulo visible de la copia toroidal actual (o null).
+   */
+  draw(ctx, cull = null, quality = 0) {
+    const groups = new Map();
     for (const p of this.list) {
-      const t = Math.max(0, p.life / p.maxLife);
-      ctx.globalAlpha = Math.min(1, t * 1.5) * p.alpha;
-      ctx.strokeStyle = p.color;
-      ctx.fillStyle = p.color;
-      ctx.lineWidth = Math.max(0.7, p.size * 0.5);
-      if (p.shape === 'ring') {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, Math.max(1, p.radius ?? p.size), 0, TAU);
-        ctx.stroke();
-      } else if (p.shape === 'spark') {
-        const len = Math.min(22, Math.hypot(p.vx, p.vy) * 0.05) * t + 2;
-        const a = Math.atan2(p.vy, p.vx);
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x - Math.cos(a) * len, p.y - Math.sin(a) * len);
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, Math.max(0.6, p.size * t), 0, TAU);
-        ctx.fill();
+      if (cull) {
+        const m = p.shape === 'ring' ? (p.radius ?? p.size) + 4 : 26;
+        if (p.x + m < cull.l || p.x - m > cull.r || p.y + m < cull.t || p.y - m > cull.b) continue;
       }
+      const t = Math.max(0, p.life / p.maxLife);
+      const alpha = Math.min(1, t * 1.5) * p.alpha;
+      if (alpha <= 0.02) continue;
+      const band = Math.min(4, Math.ceil(alpha * 4)); // 1..4
+      const wide = p.size >= 3 ? 1 : 0;
+      const key = `${p.shape === 'ring' || p.shape === 'spark' ? p.shape : 'dot'}|${p.color}|${band}|${wide}`;
+      let g = groups.get(key);
+      if (!g) { g = []; groups.set(key, g); }
+      g.push(p, t);
+    }
+    if (!groups.size) return;
+    ctx.save();
+    if (quality < 2) ctx.globalCompositeOperation = 'lighter';
+    for (const [key, g] of groups) {
+      const [shape, color, band, wide] = key.split('|');
+      ctx.globalAlpha = Number(band) / 4;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = wide === '1' ? 1.8 : 1;
+      ctx.beginPath();
+      for (let i = 0; i < g.length; i += 2) {
+        const p = g[i];
+        const t = g[i + 1];
+        if (shape === 'ring') {
+          const r = Math.max(1, p.radius ?? p.size);
+          ctx.moveTo(p.x + r, p.y);
+          ctx.arc(p.x, p.y, r, 0, TAU);
+        } else if (shape === 'spark') {
+          const sp = Math.hypot(p.vx, p.vy);
+          const len = Math.min(22, sp * 0.05) * t + 2;
+          const k = sp > 0.001 ? len / sp : 0;
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * k, p.y - p.vy * k);
+        } else {
+          const r = Math.max(0.6, p.size * t);
+          ctx.moveTo(p.x + r, p.y);
+          ctx.arc(p.x, p.y, r, 0, TAU);
+        }
+      }
+      if (shape === 'dot') ctx.fill();
+      else ctx.stroke();
     }
     ctx.restore();
   }

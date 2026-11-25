@@ -418,7 +418,7 @@ export function parseTacticalCover(row) {
     parsed.w = Math.max(0, finite(row[6], 0));
     parsed.h = Math.max(0, finite(row[7], 0));
     const kind = row[8];
-    parsed.kind = kind === 'wall' || kind === 'block' || kind === 'hex'
+    parsed.kind = kind === 'wall' || kind === 'block' || kind === 'hex' || kind === 'bumper'
       ? kind
       : parsed.w > 0 && parsed.h > 0 ? 'block' : 'hex';
   }
@@ -473,9 +473,14 @@ export function parseSmoke(row) {
 }
 
 /** Índice 6 de la fila de bala: kind de las armas del arsenal v2. */
+/** Proyectiles de cápsula de Caos que tienen su propio dibujo. */
+export const POWERUP_PROJECTILES = Object.freeze(['laser', 'heavy', 'homing', 'mine', 'nova', 'ricochet', 'vortex', 'flame', 'nuke', 'cluster', 'bomblet', 'ki', 'turret']);
+
 export function parseBulletKind(row) {
   const raw = Array.isArray(row) ? row[6] : undefined;
-  return ALL_WEAPONS.includes(raw) ? raw : 'auto';
+  // Antes solo se aceptaban las 4 armas tácticas y la orbe Nova, las minas o
+  // el láser se pintaban como una bala normal.
+  return ALL_WEAPONS.includes(raw) || POWERUP_PROJECTILES.includes(raw) ? raw : 'auto';
 }
 
 /**
@@ -496,13 +501,15 @@ export function parseTactical(raw, { mode } = {}) {
   const dashCooldown = hasDashCooldown
     ? sanitizeDashCooldown(raw.dashCooldown)
     : DASH_COOLDOWN_FALLBACK;
-  if (on) {
-    if (Array.isArray(raw?.ps)) {
-      for (const row of raw.ps) {
-        const parsed = parseTacticalPlayer(row);
-        if (parsed) players.set(parsed.id, parsed);
-      }
+  // Filas por piloto: también en Francotiradores (usa el apuntado y su
+  // carga), aunque `on` siga siendo solo koth/tdm.
+  if ((on || (raw?.on === true && mode === 'asteroids')) && Array.isArray(raw?.ps)) {
+    for (const row of raw.ps) {
+      const parsed = parseTacticalPlayer(row);
+      if (parsed) players.set(parsed.id, parsed);
     }
+  }
+  if (on) {
     if (Array.isArray(raw?.cs)) {
       for (const row of raw.cs) {
         const parsed = parseTacticalCover(row);

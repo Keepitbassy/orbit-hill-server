@@ -127,7 +127,10 @@ export function stepShip(ship, input, dt, world = WORLD) {
   ship.vy *= damp;
 
   const speed = Math.hypot(ship.vx, ship.vy);
-  const cap = (omni && input.aim ? AIM.maxSpeed : boosting ? SHIP.boostMaxSpeed : SHIP.maxSpeed) * speedFactor;
+  // Knockout: un golpe puede LANZAR la nave por encima del tope normal; el
+  // servidor decide `knockSpeed` (y lo deja caer), aquí solo se respeta.
+  const knock = Number.isFinite(ship.knockSpeed) ? ship.knockSpeed : 0;
+  const cap = Math.max(knock, (omni && input.aim ? AIM.maxSpeed : boosting ? SHIP.boostMaxSpeed : SHIP.maxSpeed) * speedFactor);
   if (speed > cap) {
     ship.vx = (ship.vx / speed) * cap;
     ship.vy = (ship.vy / speed) * cap;

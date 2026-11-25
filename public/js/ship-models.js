@@ -11,7 +11,7 @@
 //   · spectre     → horquilla: dos púas delanteras y cola en delta
 //   · alastar     → caza de cuatro alas con refuerzos en X
 //   · interceptor → dardo angular con dos motores y travesaños
-//   · arwing      → ala en flecha con espina larga y cola de lanza
+//   · flecha      → ala en flecha con espina larga y cola de lanza
 //   · lobo        → alas en garra con costillas agresivas
 //   · prism-wing  → lanza central, alas blancas barridas y módulos azules
 //
@@ -36,13 +36,29 @@ export const MODEL_STYLE = Object.freeze({
     spine: true, spineFront: 0.96, spineBack: -0.64, bolts: 4, ring: 1, mark: '#ffb0a0', finSpan: 0.95,
     braces: Object.freeze([[-0.66, -0.42, 0.54, -0.28], [-0.66, 0.42, 0.54, 0.28]]),
   }),
-  arwing: Object.freeze({
+  flecha: Object.freeze({
     spine: true, spineFront: 1.28, spineBack: -0.48, bolts: 5, ring: 1, mark: '#9ff7e8', finSpan: 1.2,
     braces: Object.freeze([[0.34, -0.38, -0.24, -1.06], [0.34, 0.38, -0.24, 1.06]]),
   }),
   lobo: Object.freeze({
     spine: true, spineFront: 1.22, spineBack: -0.7, bolts: 6, ring: 1, mark: '#ffc48f', finSpan: 1.2,
     braces: Object.freeze([[0.26, -0.4, 0.82, -0.9], [0.26, 0.4, 0.82, 0.9], [-0.7, -0.3, -0.18, -0.18], [-0.7, 0.3, -0.18, 0.18]]),
+  }),
+  manta: Object.freeze({
+    spine: true, spineFront: 1.0, spineBack: -1.45, bolts: 6, ring: 1, mark: '#b8a8ff', finSpan: 1.3,
+    braces: Object.freeze([[0.5, -0.32, -0.35, -1.3], [0.5, 0.32, -0.35, 1.3]]),
+  }),
+  aguja: Object.freeze({
+    spine: true, spineFront: 1.9, spineBack: -1.0, bolts: 3, ring: 1, mark: '#ffe08a', finSpan: 1.0,
+    braces: Object.freeze([[0.62, -0.38, 0.42, -0.16], [0.62, 0.38, 0.42, 0.16]]),
+  }),
+  escarabajo: Object.freeze({
+    spine: true, spineFront: 0.9, spineBack: -1.1, bolts: 8, ring: 1, mark: '#9fffb8', finSpan: 0.9,
+    braces: Object.freeze([[0.7, -0.86, -0.9, -0.56], [0.7, 0.86, -0.9, 0.56], [1.0, -0.3, 1.4, -0.56], [1.0, 0.3, 1.4, 0.56]]),
+  }),
+  tridente: Object.freeze({
+    spine: true, spineFront: 1.75, spineBack: -1.1, bolts: 6, ring: 1, mark: '#ff9fd0', finSpan: 1.1,
+    braces: Object.freeze([[0.3, -0.62, -1.0, -0.8], [0.3, 0.62, -1.0, 0.8]]),
   }),
   // Homenaje original: alas blancas de gran envergadura, paneles azules
   // laterales y cabina oscura. No usa texturas, imágenes ni marcas externas.
@@ -303,9 +319,13 @@ export function modelTag(model) {
     case 'spectre': return 'HORQUILLA';
     case 'alastar': return 'ALA';
     case 'interceptor': return 'GEMELO';
-    case 'arwing': return 'CAZADOR';
+    case 'flecha': return 'CAZADOR';
     case 'lobo': return 'LOBO';
     case 'prism-wing': return 'PRISMA';
+    case 'manta': return 'MANTA';
+    case 'aguja': return 'AGUJA';
+    case 'escarabajo': return 'CAPARAZÓN';
+    case 'tridente': return 'TRIDENTE';
     default: return 'DARDO';
   }
 }

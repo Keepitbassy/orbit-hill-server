@@ -30,7 +30,15 @@ import { HILL, SHIP, SPAWN_AREA, WORLD } from './constants.js';
 import { clamp, torusDelta, torusDistance, wrapDelta } from './physics.js';
 import { hillBounds, hillMinDistance } from './rules.js';
 
-export const BATTLEFIELDS = Object.freeze([{id:'orbit',label:'Órbita abierta'},{id:'citadel',label:'Ciudadela orbital'}]);
+export const BATTLEFIELDS = Object.freeze([
+  {id:'orbit',label:'Órbita abierta'},
+  {id:'citadel',label:'Ciudadela orbital'},
+  // v0.5: mapas pensados para Caos Orbital (funcionan en cualquier modo).
+  {id:'bumpers',label:'Arena de rebote'},
+  {id:'vortice',label:'Vórtice central'},
+  {id:'deriva',label:'Campo a la deriva'},
+  {id:'encoge',label:'Arena que se encoge'},
+]);
 export const sanitizeBattlefield = id => BATTLEFIELDS.some(m=>m.id===id) ? id : null;
 
 /** Marco de diseño de la Ciudadela (arena clásica 1800×1200). Se escala a las
@@ -128,6 +136,7 @@ export function buildBattlefield(id, world, seed = 1) {
   const ox = (w.w - DESIGN.w * k) / 2;
   const oy = (w.h - DESIGN.h * k) / 2;
   const s = (n) => n * k;
+  if (map !== 'citadel') return buildChaosMap(map, w, { k, ox, oy, s }, seed);
 
   const covers = [];
   let nextId = 1;
@@ -156,6 +165,95 @@ export function buildBattlefield(id, world, seed = 1) {
       cyan: { x: ox + s(CITADEL_SPAWNS.cyan.x), y: oy + s(CITADEL_SPAWNS.cyan.y) },
       coral: { x: ox + s(CITADEL_SPAWNS.coral.x), y: oy + s(CITADEL_SPAWNS.coral.y) },
     },
+  };
+}
+
+/**
+ * Mapas de Caos (diseño 1800×1200, escalado como la Ciudadela). Además de
+ * coberturas devuelven `features`, que el servidor anima:
+ *   · bumpers : coberturas circulares indestructibles que despiden la nave
+ *   · well    : pozo gravitatorio fijo en el centro
+ *   · shift   : dos juegos de muros que se alternan cada `every` s
+ *   · zone    : zona segura circular que se encoge y se reinicia
+ *   · asteroidFactor : multiplicador de rocas en circulación
+ */
+const CHAOS_MAP_ZONES = Object.freeze({
+  bumpers: [{ id: 'pit', label: 'Pista de rebote', x: 560, y: 330, w: 680, h: 540 }],
+  vortice: [{ id: 'eye', label: 'Ojo del vórtice', x: 650, y: 350, w: 500, h: 500 }],
+  deriva: [{ id: 'drift', label: 'Corriente de rocas', x: 300, y: 200, w: 1200, h: 800 }],
+  encoge: [{ id: 'core', label: 'Núcleo seguro', x: 700, y: 400, w: 400, h: 400 }],
+});
+
+function buildChaosMap(map, w, { k, ox, oy, s }, seed) {
+  const covers = [];
+  let nextId = 1;
+  const rect = (key, kind, x, y, rw, rh) => covers.push(makeCover({ kind, x, y, w: rw, h: rh }, key, key, nextId++, s, ox, oy, seed, x + rw / 2 < 900 ? 'w' : 'e'));
+  const bumper = (key, x, y, r) => covers.push({
+    id: nextId++, key, kind: 'bumper', x: ox + s(x), y: oy + s(y), w: 0, h: 0, r: s(r),
+    hp: 99999, maxHp: 99999, variant: 0, side: x < 900 ? 'w' : 'e',
+  });
+  const features = {};
+  const spawns = { cyan: { x: ox + s(260), y: oy + s(600) }, coral: { x: ox + s(1540), y: oy + s(600) } };
+
+  if (map === 'bumpers') {
+    // Siete pilares de rebote en hexágono + cuatro bloques bajos en las esquinas.
+    bumper('bump-c', 900, 600, 46);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      bumper(`bump-${i}`, 900 + Math.cos(a) * 250, 600 + Math.sin(a) * 210, 34);
+    }
+    rect('blk-nw', 'block', 300, 220, 64, 64);
+    rect('blk-ne', 'block', 1436, 220, 64, 64);
+    rect('blk-sw', 'block', 300, 916, 64, 64);
+    rect('blk-se', 'block', 1436, 916, 64, 64);
+    features.bumpers = true;
+  } else if (map === 'vortice') {
+    // Anillo de bloques con ocho entradas alrededor de un pozo gravitatorio.
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const cx = 900 + Math.cos(a) * 380;
+      const cy = 600 + Math.sin(a) * 300;
+      rect(`ring-${i}`, 'block', cx - 34, cy - 34, 68, 68);
+    }
+    features.well = { x: ox + s(900), y: oy + s(600), radius: s(520), pull: 360, core: s(58), coreDps: 18 };
+    features.richCenter = { x: ox + s(900), y: oy + s(600), radius: s(300) };
+  } else if (map === 'deriva') {
+    // Muros que cambian: A = barras horizontales, B = barras verticales.
+    const A = [], B = [];
+    const keep = (list, key, kind, x, y, rw, rh) => list.push({ key, kind, x, y, w: rw, h: rh });
+    keep(A, 'drift-a1', 'wall', 420, 330, 300, 24);
+    keep(A, 'drift-a2', 'wall', 1080, 330, 300, 24);
+    keep(A, 'drift-a3', 'wall', 420, 846, 300, 24);
+    keep(A, 'drift-a4', 'wall', 1080, 846, 300, 24);
+    keep(A, 'drift-a5', 'wall', 760, 588, 280, 24);
+    keep(B, 'drift-b1', 'wall', 600, 200, 24, 280);
+    keep(B, 'drift-b2', 'wall', 1176, 200, 24, 280);
+    keep(B, 'drift-b3', 'wall', 600, 720, 24, 280);
+    keep(B, 'drift-b4', 'wall', 1176, 720, 24, 280);
+    keep(B, 'drift-b5', 'wall', 888, 460, 24, 280);
+    const toCovers = (list) => list.map((r, i) => makeCover(r, r.key, r.key, 100 + i, s, ox, oy, seed, r.x < 900 ? 'w' : 'e'));
+    features.shift = { every: 45, warn: 3, layouts: [toCovers(A), toCovers(B)] };
+    for (const c of features.shift.layouts[0]) covers.push({ ...c, id: nextId++ });
+    features.asteroidFactor = 2.2;
+  } else if (map === 'encoge') {
+    rect('core-n', 'block', 866, 330, 68, 68);
+    rect('core-s', 'block', 866, 802, 68, 68);
+    rect('core-w', 'block', 600, 566, 68, 68);
+    rect('core-e', 'block', 1132, 566, 68, 68);
+    features.zone = {
+      x: w.w / 2, y: w.h / 2,
+      maxR: Math.hypot(w.w, w.h) / 2, minR: Math.min(w.w, w.h) * 0.2,
+      full: 15, shrink: 25, hold: 10, pulse: 0.5, damage: 7,
+    };
+  }
+
+  return {
+    id: map,
+    covers,
+    zones: (CHAOS_MAP_ZONES[map] ?? []).map((z) => ({ id: z.id, label: z.label, x: ox + s(z.x), y: oy + s(z.y), w: s(z.w), h: s(z.h) })),
+    pads: [],
+    spawns,
+    features,
   };
 }
 

@@ -9,7 +9,9 @@
 // en Node.
 
 import { DEFAULT_ARENA, DEFAULT_HILL_SECONDS, arenaDims, normalizeArena, normalizeHillSeconds } from './camera-options.js';
-import { STOCK_OPTIONS, STOCKS_DEFAULT } from '/shared/constants.js';
+// Ruta relativa: en el navegador /js/../../shared se normaliza a /shared y en
+// Node apunta a la carpeta shared/ real, así el módulo sigue siendo testeable.
+import { STOCK_OPTIONS, STOCKS_DEFAULT } from '../../shared/constants.js';
 
 /** Ventana de aviso de la próxima colina (segundos). */
 export const HILL_WARN_SECONDS = 5;

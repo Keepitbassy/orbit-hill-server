@@ -162,16 +162,9 @@ export function createGameServer(options = {}) {
       }
       settings.hillSeconds = hillSeconds;
     }
-    // Caos Orbital arranca abierto; los demás modos conservan Ciudadela.
+    // Campo de batalla opcional (Ciudadela por defecto en las salas nuevas).
     // Viaja APARTE de `settings` para no alterar el contrato existente.
-    settings.battlefield = mode === 'chaos' ? 'orbit' : BATTLEFIELD_DEFAULT;
-    const teamCyan = Number(msg.teamCyan ?? 4);
-    const teamCoral = Number(msg.teamCoral ?? 4);
-    if (!Number.isInteger(teamCyan) || !Number.isInteger(teamCoral) || teamCyan < 1 || teamCyan > TEAM_SIZE || teamCoral < 1 || teamCoral > TEAM_SIZE) {
-      client.send({ t: 'error', code: 'equipos_invalidos', message: 'Cada equipo debe tener entre 1 y 4 pilotos.' });
-      return;
-    }
-    settings.teamTargets = { cyan: teamCyan, coral: teamCoral };
+    settings.battlefield = BATTLEFIELD_DEFAULT;
     if (msg.battlefield !== undefined) {
       const battlefield = sanitizeBattlefield(msg.battlefield);
       if (!battlefield) {
@@ -478,10 +471,11 @@ if (isMain) {
   // la interfaz local. Para jugar desde otro equipo de la LAN:
   //   npm run start:lan   (ORBIT_HILL_HOST=0.0.0.0 ORBIT_HILL_PORT=8797)
   // y abre http://<tu-ip-local>:8797 desde el otro dispositivo.
-  // Cloud hosts normally provide PORT and require 0.0.0.0. Local play keeps
-  // the safer loopback default unless ORBIT_HILL_HOST is explicitly supplied.
-  const host = process.env.ORBIT_HILL_HOST ?? (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
-  const port = Number(process.env.PORT ?? process.env.ORBIT_HILL_PORT ?? 8799);
+  // Alojamiento (Render, Railway, Fly…): el proveedor asigna `PORT` y hay que
+  // escuchar en todas las interfaces. En local nada cambia.
+  const hosted = !!process.env.PORT && !process.env.ORBIT_HILL_PORT;
+  const host = process.env.ORBIT_HILL_HOST ?? (hosted ? '0.0.0.0' : '127.0.0.1');
+  const port = Number(process.env.ORBIT_HILL_PORT ?? process.env.PORT ?? 8799);
   const server = createGameServer({
     host,
     port,

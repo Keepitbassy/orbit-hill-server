@@ -101,13 +101,6 @@ export class Net {
 }
 
 export function defaultUrl() {
-  // config.js connects a static Netlify build to its separately deployed game server.
-  const configured = String(globalThis.ORBIT_HILL_SERVER_URL ?? '').trim();
-  if (configured) {
-    const url = new URL(configured, location.href);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    return url.href;
-  }
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}`;
 }

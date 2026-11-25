@@ -7,7 +7,7 @@
 //
 // Autoridad: el servidor. Aquí solo se decide QUÉ se pide, nunca qué ocurre.
 
-import { SHIP_DEFAULT, SHIP_MODELS, sanitizeShipModel } from '../../shared/ships.js';
+import { SHIP_DEFAULT, SHIP_HULLS, SHIP_MODELS, sanitizeShipModel } from '../../shared/ships.js';
 import { BATTLEFIELDS, sanitizeBattlefield } from '../../shared/battlefield.js';
 import { angleDelta, wrapDelta } from '../../shared/physics.js';
 import { AIM } from '../../shared/arsenal.js';
@@ -42,9 +42,13 @@ const MODEL_BLURB = Object.freeze({
   spectre: 'Alas retraídas y silueta de baja firma.',
   alastar: 'Cuatro alas en X, morro fino y lectura clara en giro.',
   interceptor: 'Fuselaje angular con dos motores y travesaños.',
-  arwing: 'Ala en flecha, morro de lanza y estela de caza arcade.',
+  flecha: 'Ala en flecha, morro de lanza y estela de caza arcade.',
   lobo: 'Alas en garra, costillas marcadas y cola agresiva.',
   'prism-wing': 'Lanza central, alas blancas barridas y módulos azules.',
+  manta: 'Ala volante enorme y cola de aguijón: se ve de lejos.',
+  aguja: 'Fuselaje finísimo envuelto en un aro solar.',
+  escarabajo: 'Caparazón redondo con dos mandíbulas al frente.',
+  tridente: 'Tres púas delanteras y triple tobera.',
 });
 
 /**
@@ -59,7 +63,7 @@ export function modelPreviewSvg(raw) {
     spectre: '<path d="M32 8 L38 36 L50 50 L32 44 L14 50 L26 36 Z"/><path d="M32 20 L34 38 L30 38 Z"/>',
     alastar: '<path d="M32 7 L38 24 L54 18 L43 34 L57 46 L37 39 L32 56 L27 39 L7 46 L21 34 L10 18 L26 24 Z"/><path d="M32 20 L35 35 L32 44 L29 35 Z"/>',
     interceptor: '<path d="M32 6 L38 24 L44 46 L36 43 L32 52 L28 43 L20 46 L26 24 Z"/><path d="M20 45 L25 54 M44 45 L39 54"/><path d="M27 28 H37"/>',
-    arwing: '<path d="M32 5 L38 27 L58 38 L39 36 L32 51 L25 36 L6 38 L26 27 Z"/><path d="M32 17 L34 33 L32 42 L30 33 Z"/>',
+    flecha: '<path d="M32 5 L38 27 L58 38 L39 36 L32 51 L25 36 L6 38 L26 27 Z"/><path d="M32 17 L34 33 L32 42 L30 33 Z"/>',
     lobo: '<path d="M32 4 L40 24 L58 18 L46 36 L55 53 L36 39 L32 57 L28 39 L9 53 L18 36 L6 18 L24 24 Z"/><path d="M32 18 L35 34 L32 45 L29 34 Z"/><path d="M27 42 L22 49 M37 42 L42 49"/>',
     'prism-wing': '<path d="M32 3 L40 24 L61 16 L48 33 L59 51 L36 41 L32 61 L28 41 L5 51 L16 33 L3 16 L24 24 Z" fill="#0a1626" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>'
       + '<path d="M28 24 L13 19 L8 27 L26 33 Z" fill="#f4f9ff" stroke="#ffffff" stroke-width="0.7"/>'
@@ -68,8 +72,15 @@ export function modelPreviewSvg(raw) {
       + '<path d="M55 27 L49 23 L47 29 L52 33 Z" fill="#2f9dff" stroke="#bfe9ff" stroke-width="0.7"/>'
       + '<path d="M32 17 L36 27 L32 36 L28 27 Z" fill="#07131f" stroke="#8fd8ff" stroke-width="1"/>',
   };
-  const body = shapes[id] ?? shapes[MODEL_DEFAULT];
+  // Cascos sin dibujo a mano: la silueta real, con el morro hacia arriba.
+  const body = shapes[id] ?? hullSvgPath(id);
   return `<svg class="model-preview" viewBox="0 0 64 64" role="img" aria-hidden="true">${body}</svg>`;
+}
+
+function hullSvgPath(id) {
+  const hull = SHIP_HULLS[id]?.hull ?? SHIP_HULLS[MODEL_DEFAULT].hull;
+  const pts = hull.map(([x, y]) => `${(32 + y * 15).toFixed(1)} ${(32 - x * 15).toFixed(1)}`);
+  return `<path d="M${pts.join(' L')} Z"/>`;
 }
 
 /** Elección de mapa saneada (respaldo = Ciudadela, el mapa de las salas nuevas). */
@@ -84,10 +95,17 @@ export function battlefieldMeta(raw) {
 }
 
 /** Un fondo de pantalla por mapa, solo como pista visual en el selector. */
+const BATTLEFIELD_HINTS = Object.freeze({
+  citadel: 'Patio superior, pabellón central, laterales desde los spawns, jardín/reactor y balcones.',
+  bumpers: 'Pilares de neón que te despiden al tocarlos: combate sin pausa y sin pasillos para campear.',
+  vortice: 'Un pozo gravitatorio en el centro atrae naves y cápsulas; lo mejor (y lo dorado) cae cerca del núcleo.',
+  deriva: 'El doble de rocas a la deriva y muros que cambian de forma cada 45 s (aviso 3 s antes).',
+  encoge: 'La zona segura se encoge en oleadas y vuelve a abrirse; fuera de ella pierdes casco.',
+});
+
 export function battlefieldHint(raw) {
-  return sanitizeBattlefieldChoice(raw) === 'citadel'
-    ? 'Patio superior, pabellón central, laterales desde los spawns, jardín/reactor y balcones.'
-    : 'Arena abierta clásica: rocas, colina móvil y coberturas repartidas.';
+  const id = sanitizeBattlefieldChoice(raw);
+  return BATTLEFIELD_HINTS[id] ?? 'Arena abierta clásica: rocas, colina móvil y coberturas repartidas.';
 }
 
 /**
@@ -178,6 +196,7 @@ export function resolveFlightIntent({
   mouse = null,
   touch = null,
   tacticalProfile = false,
+  aimProfile = tacticalProfile,
   aiming = false,
   lastAimAngle = 0,
   shipAngle = lastAimAngle,
@@ -195,14 +214,16 @@ export function resolveFlightIntent({
   // humo, ni rebote, ni esquiva, ni rescate: el servidor los ignora y aquí ni
   // siquiera se piden (un mando no cambia las reglas de esos modos).
   const tactical = tacticalProfile === true;
-  const pointerAim = tactical && mouse?.inside === true && mouse?.aiming === true;
-  const nextAiming = tactical && !downed && (pointerAim || v2?.aim === true);
+  // Apuntado: perfil táctico o modos que lo usan solo (Francotiradores).
+  const canAim = tactical || aimProfile === true;
+  const pointerAim = canAim && mouse?.inside === true && mouse?.aiming === true;
+  const nextAiming = canAim && !downed && (pointerAim || v2?.aim === true);
 
   const intent = {
     rot: 0, thrust: false, brake: false, fire: false, boost: false,
     weapon: tactical ? normalizeWeapon(weapon) : DEFAULT_WEAPON,
     dash: 0, interact: false,
-    aim: nextAiming, aimAngle: tactical ? lastAimAngle : 0,
+    aim: nextAiming, aimAngle: canAim ? lastAimAngle : 0,
     moveX: 0, moveY: 0,
     smoke: false, bounce: false,
     model: sanitizeModelChoice(model),

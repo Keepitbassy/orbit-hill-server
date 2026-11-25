@@ -1,12 +1,21 @@
 {
-  "name": "orbit-hill-online-server",
+  "name": "orbit-hill-skins",
+  "version": "0.9.0",
   "private": true,
-  "version": "1.0.0",
+  "description": "Orbit Hill \u2014 laboratorio de combate t\u00e1ctico espacial",
   "type": "module",
+  "main": "server/server.js",
   "scripts": {
     "start": "node server/server.js",
+    "start:hosted": "node server/server.js",
     "start:lan": "ORBIT_HILL_HOST=0.0.0.0 node server/server.js",
-    "test:syntax": "node --check server/server.js && node --check public/js/main.js"
+    "tunnel": "cloudflared tunnel --url http://localhost:8799",
+    "test": "node --test --test-timeout=90000 --test-reporter=spec test/*/*.test.js",
+    "test:unit": "node --test --test-reporter=spec test/unit/*.test.js",
+    "test:integration": "node --test --test-timeout=90000 --test-reporter=spec test/integration/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "dependencies": {
     "ws": "^8.18.0"
