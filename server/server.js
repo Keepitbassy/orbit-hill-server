@@ -5,6 +5,8 @@
 import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { networkInterfaces } from 'node:os';
+import { SHIP_MODELS } from '../shared/ships.js';
 import { WebSocketServer } from 'ws';
 
 import { RoomManager, teamErrorES, settingsErrorES, battlefieldErrorES, listBattlefields } from './room.js';
@@ -12,7 +14,6 @@ import { RateLimiter, parseClientFrame, isKnownMessage } from './validate.js';
 import { createStaticHandler } from './static.js';
 import { sanitizeBattlefield } from '../shared/battlefield.js';
 import {
-  DT,
   TICK_RATE,
   NET,
   TEAMS,
@@ -43,6 +44,18 @@ const ROOT = join(__dirname, '..');
 
 let clientSeq = 0;
 
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const a of list ?? []) {
+      if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+    }
+  }
+  // Las redes domésticas típicas primero (192.168.x / 10.x).
+  return out.sort((a, b) => rank(a) - rank(b));
+  function rank(ip) { return ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : 2; }
+}
+
 export function createGameServer(options = {}) {
   const {
     host = '127.0.0.1',
@@ -60,6 +73,15 @@ export function createGameServer(options = {}) {
   const staticHandler = createStaticHandler({ publicDir, sharedDir });
 
   const httpServer = createHttpServer((req, res) => {
+    if (req.url === '/lan') {
+      // Modo TV: direcciones LAN para el QR cuando la pantalla abre localhost.
+      const addr = httpServer.address();
+      const bound = typeof addr === 'object' && addr ? addr.address : '';
+      const lan = bound === '0.0.0.0' || bound === '::';
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ lan, port: addr?.port ?? null, ips: lan ? lanAddresses() : [] }));
+      return;
+    }
     if (req.url === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
@@ -141,6 +163,11 @@ export function createGameServer(options = {}) {
       return;
     }
     const name = sanitizeName(msg.name) ?? 'Piloto';
+    // Dispositivo con el que juega (presentación de equipos): mando, táctil o teclado.
+    client.device = msg.lite === true ? 'pad' : ['pad', 'touch', 'kb'].includes(msg.dev) ? msg.dev : 'kb';
+    // Mandos de la pantalla TV (sin selector de nave): una nave distinta por mando.
+    client.model = typeof msg.model === 'string' ? msg.model
+      : msg.lite === true ? SHIP_MODELS[(clientSeq + 1) % SHIP_MODELS.length].id : null; // se sanea en addPlayer
     const team = TEAMS.includes(msg.team) ? msg.team : null;
     const mode = sanitizeMode(msg.mode) ?? MODE_DEFAULT;
     // Arena y ritmo de colina opcionales: si el cliente no los manda se
@@ -174,7 +201,7 @@ export function createGameServer(options = {}) {
       settings.battlefield = battlefield;
     }
     const room = manager.createRoom(mode, settings);
-    const res = room.addClient(client, { name, team });
+    const res = msg.spectate === true ? room.addSpectator(client) : room.addClient(client, { name, team });
     if (!res.ok) {
       manager.deleteRoom(room.code);
       client.send({ t: 'error', code: res.reason, message: teamErrorES(res.reason) });
@@ -203,8 +230,15 @@ export function createGameServer(options = {}) {
       return;
     }
     const name = sanitizeName(msg.name) ?? 'Piloto';
+    // Dispositivo con el que juega (presentación de equipos): mando, táctil o teclado.
+    client.device = msg.lite === true ? 'pad' : ['pad', 'touch', 'kb'].includes(msg.dev) ? msg.dev : 'kb';
+    // Mandos de la pantalla TV (sin selector de nave): una nave distinta por mando.
+    client.model = typeof msg.model === 'string' ? msg.model
+      : msg.lite === true ? SHIP_MODELS[(clientSeq + 1) % SHIP_MODELS.length].id : null; // se sanea en addPlayer
     const team = TEAMS.includes(msg.team) ? msg.team : null;
-    const res = room.addClient(client, { name, team });
+    // Gamepads de la pantalla TV: jugador normal, pero sin snapshots.
+    client.lite = msg.lite === true;
+    const res = msg.spectate === true ? room.addSpectator(client) : room.addClient(client, { name, team });
     if (!res.ok) {
       client.send({ t: 'error', code: res.reason, message: teamErrorES(res.reason) });
       return;
@@ -213,7 +247,7 @@ export function createGameServer(options = {}) {
     client.room = room;
     sendWelcome(client, room, res.team);
     room.broadcastRoster();
-    log(`${name} entró a ${code} (${room.humanCount()}/${MAX_HUMANS_PER_ROOM})`);
+    log(`${name} entró a ${code}${client.spectator ? ' como pantalla' : ''} (${room.humanCount()}/${MAX_HUMANS_PER_ROOM})`);
   }
 
   function sendWelcome(client, room, team) {
@@ -225,6 +259,7 @@ export function createGameServer(options = {}) {
       name: client.name,
       code: room.code,
       team,
+      spectator: client.spectator === true,
       host: room.hostId,
       mode,
       modeLabel: MODE_LABEL[mode],

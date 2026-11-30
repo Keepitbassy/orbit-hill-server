@@ -176,6 +176,7 @@ export function neutralTactical() {
     smokeAmmo: 0,
     bounceCd: 0,
     aimCharge01: 0,
+    aimTime: 0,
   };
 }
 
@@ -322,6 +323,7 @@ export function sanitizeInputIntent(raw = {}) {
     aimAngle: sanitizeAimAngle(source.aimAngle),
     moveX: clampAxis(source.moveX),
     moveY: clampAxis(source.moveY),
+    ...(Number.isFinite(source.dashX) && Number.isFinite(source.dashY) ? { dashX: clampAxis(source.dashX), dashY: clampAxis(source.dashY) } : {}),
     smoke: source.smoke === true,
     bounce: source.bounce === true,
     model: sanitizeShipModel(source.model) ?? SHIP_DEFAULT,
@@ -396,6 +398,7 @@ export function parseTacticalPlayer(row) {
     parsed.smokeAmmo = count(row[10]);
     parsed.bounceCd = Math.max(0, finite(row[11], 0));
     parsed.aimCharge01 = clamp01(row[12]);
+    parsed.aimTime = Math.max(0, finite(row[13], 0));
   }
   return parsed;
 }

@@ -12,7 +12,9 @@
 // con rescate y perdigones de plasma. Todo se pinta respetando el pipeline
 // toroidal por tiles y se activa únicamente si la vista trae `tactical: true`.
 
-import { WORLD, HILL, TEAM_COLORS, ASTEROID_SIZES, SHIP, powerupInfo, POWERUP, SNIPER_DUEL } from '/shared/constants.js';
+import { WORLD, HILL, TEAM_COLORS, ASTEROID_SIZES, SHIP, powerupInfo, POWERUP } from '/shared/constants.js';
+import { sniperSight } from '/shared/arsenal.js';
+import { coverContact } from '/shared/battlefield.js';
 import { TACTICAL } from '/shared/tactical.js';
 import { asteroidShape } from '/shared/physics.js';
 import { makeStarfield } from './fx.js';
@@ -24,7 +26,6 @@ import {
   edgePointer,
   followCamera,
   followView,
-  nearestTile,
   overviewView,
   screenPoint,
   worldPoint,
@@ -93,6 +94,29 @@ function makeIdleRocks(world, count) {
   return rocks;
 }
 
+/**
+ * Tramos de un rayo en un mundo toroidal: desde (ox,oy), dirección unitaria
+ * (ux,uy) y largo `len`, partido en cada borde y continuado por el opuesto.
+ */
+function wrappedPieces(ox, oy, ux, uy, len, W, H) {
+  const out = [];
+  let x = ((ox % W) + W) % W;
+  let y = ((oy % H) + H) % H;
+  let left = len;
+  for (let guard = 0; guard < 8 && left > 1e-6; guard++) {
+    const tx = ux > 1e-9 ? (W - x) / ux : ux < -1e-9 ? -x / ux : Infinity;
+    const ty = uy > 1e-9 ? (H - y) / uy : uy < -1e-9 ? -y / uy : Infinity;
+    const step = Math.min(left, tx, ty);
+    const nx = x + ux * step;
+    const ny = y + uy * step;
+    out.push([x, y, nx, ny]);
+    left -= step;
+    x = step === tx ? (ux > 0 ? 0 : W) : nx;
+    y = step === ty ? (uy > 0 ? 0 : H) : ny;
+  }
+  return out;
+}
+
 export class Renderer {
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
@@ -151,7 +175,14 @@ export class Renderer {
     try {
       const style = getComputedStyle(document.documentElement);
       const px = (name) => parseFloat(style.getPropertyValue(name)) || 0;
-      this.inset = { top: px('--safe-top'), right: px('--safe-right'), bottom: px('--safe-bottom'), left: px('--safe-left') };
+      // --hud-reserve-*: franjas que la interfaz ocupa (modo TV) y que la arena
+      // completa no debe pisar.
+      this.inset = {
+        top: px('--safe-top') + px('--hud-reserve-top'),
+        right: px('--safe-right') + px('--hud-reserve-right'),
+        bottom: px('--safe-bottom') + px('--hud-reserve-bottom'),
+        left: px('--safe-left') + px('--hud-reserve-left'),
+      };
     } catch {
       this.inset = { ...ZERO_INSET };
     }
@@ -409,7 +440,7 @@ export class Renderer {
       this.drawBullets(ctx, view);
       this.drawTrails(ctx, view);
       this.drawDecoys(ctx, view);
-      if (view.mode === 'asteroids') this.drawSniperSights(ctx, view, opts.selfId);
+      this.drawSniperSights(ctx, view, opts.selfId);
       this.drawShips(ctx, view, opts);
       this.drawLightning(ctx, view);
       opts.particles?.draw(ctx, this.cull, this.quality);
@@ -1167,7 +1198,7 @@ export class Renderer {
       const hidden = this.smokeHides(p, isSelf);
       if (hidden) continue; // oculto por humo: ni casco, ni nombre, ni minimapa
       if (p.alive && ((p.streak ?? 0) >= 3 || p.bounty)) this.drawStreakAura(ctx, p);
-      this.drawShip(ctx, p, isSelf, { tactical, helpInRange });
+      this.drawShip(ctx, p, isSelf, { tactical, helpInRange, mode: view.mode });
       if (p.alive) this.drawChaosGear(ctx, p);
     }
   }
@@ -1843,52 +1874,86 @@ export class Renderer {
    */
   drawSniperSights(ctx, view, selfId) {
     const rocks = view.asteroids ?? [];
-    const L = SNIPER_DUEL.sight;
+    const covers = view.covers ?? [];
     ctx.save();
     ctx.lineCap = 'round';
     for (const p of view.players ?? []) {
-      // Como en KOTH: la mira solo existe mientras el piloto apunta, y se
-      // vuelve sólida (y avisa a todos) cuando el tiro ya hace 110.
+      // La mira existe mientras se apunta con el rifle (Francotiradores, o el
+      // arma sniper): sale de la nave y se ALEJA; el tiro llega hasta ella.
       if (!p.alive || !p.aiming) continue;
+      if (view.mode !== 'asteroids' && p.weapon !== 'sniper') continue;
       const self = p.id === selfId;
       const steady = (p.aimCharge ?? 0) >= 1;
+      const L = sniperSight(p.aimTime ?? 0, true);
       const ux = Math.cos(p.angle);
       const uy = Math.sin(p.angle);
       const ox = p.x + ux * SHIP.radius;
       const oy = p.y + uy * SHIP.radius;
       let len = L;
+      const W = this.world.w;
+      const H = this.world.h;
+      // Rocas (copias del toro: el tiro cruza los bordes como el servidor).
       for (const a of rocks) {
         const r = (ASTEROID_SIZES[a.size] ?? ASTEROID_SIZES[2]).r;
-        const fx = a.x - ox;
-        const fy = a.y - oy;
-        const t = fx * ux + fy * uy;
-        if (t <= 0 || t - r > len) continue;
-        const d2 = fx * fx + fy * fy - t * t;
-        if (d2 > r * r) continue;
-        len = Math.min(len, t - Math.sqrt(r * r - d2));
+        for (const sx of [-W, 0, W]) for (const sy of [-H, 0, H]) {
+          const fx = a.x + sx - ox;
+          const fy = a.y + sy - oy;
+          const t = fx * ux + fy * uy;
+          if (t <= 0 || t - r > len) continue;
+          const d2 = fx * fx + fy * fy - t * t;
+          if (d2 > r * r) continue;
+          len = Math.min(len, t - Math.sqrt(r * r - d2));
+        }
+      }
+      const wrapX = (x) => ((x % W) + W) % W;
+      const wrapY = (y) => ((y % H) + H) % H;
+      // Coberturas (Ciudadela): el tiro se corta en la primera pared.
+      if (covers.length) {
+        for (let d = 0; d <= len; d += 8) {
+          const qx = wrapX(ox + ux * d);
+          const qy = wrapY(oy + uy * d);
+          if (covers.some((c) => coverContact(qx, qy, 1, c, this.world))) { len = d; break; }
+        }
       }
       if (len <= 0) continue;
-      if (!this.vis(ox + ux * len * 0.5, oy + uy * len * 0.5, len * 0.5 + 20)) continue;
       const color = p.color ?? TEAM_COLORS[p.team] ?? '#ffffff';
-      const grad = ctx.createLinearGradient(ox, oy, ox + ux * len, oy + uy * len);
       const alpha = (steady ? 0.85 : 0.22 + 0.3 * (p.aimCharge ?? 0)) * (self ? 1 : 0.85);
-      grad.addColorStop(0, hexA(steady ? '#ffffff' : color, alpha));
-      grad.addColorStop(1, hexA(color, 0));
-      ctx.strokeStyle = grad;
+      ctx.strokeStyle = hexA(steady ? '#ffffff' : color, alpha * 0.8);
       ctx.lineWidth = steady ? 2.2 : self ? 1.4 : 1.1;
       if (!steady) ctx.setLineDash([10, 8]);
       else ctx.setLineDash([]);
+      // La línea se parte en los bordes y sigue por el lado opuesto (toro).
       ctx.beginPath();
-      ctx.moveTo(ox, oy);
-      ctx.lineTo(ox + ux * len, oy + uy * len);
-      ctx.stroke();
-      if (len < L) {
-        // Punto de impacto en la roca.
-        ctx.fillStyle = hexA(color, 0.7);
-        ctx.beginPath();
-        ctx.arc(ox + ux * len, oy + uy * len, 2.5, 0, TAU);
-        ctx.fill();
+      for (const [ax, ay, bx, by] of wrappedPieces(ox, oy, ux, uy, len, W, H)) {
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
       }
+      ctx.stroke();
+      // Mira (crosshair) donde llegará el tiro: tamaño constante en pantalla.
+      const k = 1 / Math.max(0.08, this.scale);
+      const cx = wrapX(ox + ux * len);
+      const cy = wrapY(oy + uy * len);
+      const blocked = len < L - 1;
+      const R = (self ? 13 : 10) * k;
+      ctx.setLineDash([]);
+      ctx.strokeStyle = blocked ? hexA('#ff5a4e', 0.95) : hexA(steady ? '#ffffff' : color, self ? 1 : 0.85);
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 2 * k;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        ctx.moveTo(cx + dx * R * 0.45, cy + dy * R * 0.45);
+        ctx.lineTo(cx + dx * R * 1.55, cy + dy * R * 1.55);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = blocked ? '#ff5a4e' : color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.2 * k, 0, TAU);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -1949,19 +2014,21 @@ export class Renderer {
     }
     for (const r of view.rails ?? []) {
       const k = Math.max(0, r.t / 0.4);
+      const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
+      if (len <= 0) continue;
+      const ox = ((r.ax % this.world.w) + this.world.w) % this.world.w;
+      const oy = ((r.ay % this.world.h) + this.world.h) % this.world.h;
+      const pieces = wrappedPieces(ox, oy, (r.bx - r.ax) / len, (r.by - r.ay) / len, len, this.world.w, this.world.h);
+      const path = () => { ctx.beginPath(); for (const [ax, ay, bx, by] of pieces) { ctx.moveTo(ax, ay); ctx.lineTo(bx, by); } };
       ctx.save();
       ctx.lineCap = 'round';
       ctx.strokeStyle = hexA(r.color, 0.35 * k);
       ctx.lineWidth = r.w * 2.2 * k + 2;
-      ctx.beginPath();
-      ctx.moveTo(r.ax, r.ay);
-      ctx.lineTo(r.bx, r.by);
+      path();
       ctx.stroke();
       ctx.strokeStyle = `rgba(255,255,255,${0.95 * k})`;
       ctx.lineWidth = Math.max(1, r.w * 0.5 * k);
-      ctx.beginPath();
-      ctx.moveTo(r.ax, r.ay);
-      ctx.lineTo(r.bx, r.by);
+      path();
       ctx.stroke();
       ctx.restore();
     }
@@ -2078,6 +2145,22 @@ export class Renderer {
       ctx.restore();
     }
 
+    // Aro de piloto humano: identifica tu nave (y la de tus amigos) frente a
+    // bots, asteroides y fondo, con grosor constante en pantalla.
+    if (!p.bot) {
+      ctx.save();
+      const k = 1 / Math.max(this.scale, 0.08);
+      ctx.globalAlpha = 0.7;
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = Math.max(2, 2.2 * k);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(SHIP.radius * sc + 7, 18 * k), 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Nombre + barra de vida (legibles a cualquier escala).
     const labelScale = Math.min(1, 1 / Math.max(this.scale, 0.25));
     const lift = Math.max(SHIP.radius * sc + 16, 26 / this.scale) * (this.scale < 1 ? 1 : 1);
@@ -2096,13 +2179,17 @@ export class Renderer {
     ctx.fillRect(p.x - w / 2, barY, w * hpFrac, 3.5);
     ctx.restore();
 
-    // Insignia intermitente de reaparición (1P, 2P … / 1P · TÚ).
-    if (p.badge) this.drawBadge(ctx, p, color, isSelf);
+    // Faro de reaparición (anillos que se cierran + flecha) e insignia 1P/2P.
+    if (p.badge) {
+      this.drawSpawnBeacon(ctx, p, color);
+      this.drawBadge(ctx, p, color, isSelf);
+    }
 
     // Indicadores propios del prototipo táctico (solo la propia nave).
-    if (opts.tactical && isSelf) this.drawTacticalSelf(ctx, p);
-    else if (isSelf && p.aiming) {
-      // Francotiradores: misma retícula de carga que el rifle de KOTH.
+    // Con el rifle (Francotiradores o arma sniper) la única mira es la del
+    // francotirador (`drawSniperSights`): no se dibuja la retícula genérica.
+    if (opts.tactical && isSelf) this.drawTacticalSelf(ctx, p, opts.mode);
+    else if (isSelf && p.aiming && opts.mode !== 'asteroids' && p.weapon !== 'sniper') {
       drawAimReticle(ctx, p, { time: this.time, scale: Math.max(0.08, this.scale), charge01: p.aimCharge ?? 0, aimAngle: p.angle });
     }
   }
@@ -2112,7 +2199,7 @@ export class Renderer {
    * activa bajo la nave. Solo para la nave propia: el estado táctico real del
    * snapshot decide cuándo está lista la esquiva.
    */
-  drawTacticalSelf(ctx, p) {
+  drawTacticalSelf(ctx, p, mode) {
     const info = tacticalPlayer(p, TACTICAL);
     const dash = dashState(info, this.dashCooldown);
     const ready = dash.ready;
@@ -2139,7 +2226,7 @@ export class Renderer {
     // Retícula de apuntado (botón derecho / LT-L2): pequeña, con la carga
     // estable del disparo. Nunca cambia el zoom: se dibuja en unidades de mundo.
     // Va ANTES del corte por insignia: el apuntado no se pierde al reaparecer.
-    if (info.aiming) {
+    if (info.aiming && mode !== 'asteroids' && p.weapon !== 'sniper') {
       drawAimReticle(ctx, p, {
         time: this.time,
         scale: Math.max(0.08, this.scale),
@@ -2194,6 +2281,58 @@ export class Renderer {
   }
 
   /**
+   * Faro de reaparición: tres anillos del color de la nave que se cierran sobre
+   * ella y una flecha grande que parpadea. Tamaño constante en PANTALLA, así se
+   * ve igual en la vista de arena completa de la TV que en el celular.
+   */
+  drawSpawnBeacon(ctx, p, color) {
+    const t = p.badge.progress;            // 0 → 1 en SPAWN_BADGE_MS
+    const k = 1 / Math.max(this.scale, 0.08);
+    const near = Math.max(SHIP.radius + 8, 20 * k);
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 18;
+    // Anillos que convergen (3 pulsos en los primeros 2/3 del tiempo).
+    if (t < 0.67) {
+      const phase = (t / 0.67 * 3) % 1;
+      const ease = 1 - (1 - phase) ** 3;
+      const r = near + (170 * k - near) * (1 - ease);
+      ctx.globalAlpha = 0.95 - phase * 0.55;
+      ctx.lineWidth = 5 * k;
+      ctx.strokeStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, TAU);
+      ctx.stroke();
+      ctx.lineWidth = 3 * k;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    // Flecha grande que apunta a la nave y parpadea (encendida/apagada).
+    const on = Math.sin(t * Math.PI * 10) > -0.35;
+    if (on) {
+      const size = 30 * k;
+      const bob = Math.sin(this.time * 9) * 4 * k;
+      const flip = p.y - near - size * 1.6 < 0; // pegada al borde superior → por debajo
+      const dir = flip ? -1 : 1;
+      const tipY = p.y - dir * (near + 20 * k + bob);
+      const baseY = tipY - dir * size;
+      ctx.globalAlpha = 1 - Math.max(0, t - 0.8) * 4;
+      ctx.beginPath();
+      ctx.moveTo(p.x, tipY);
+      ctx.lineTo(p.x - size * 0.62, baseY);
+      ctx.lineTo(p.x + size * 0.62, baseY);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 3 * k;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
    * Indicador sobre la nave al reaparecer: número de plaza estable (1P, 2P…),
    * con "TÚ" añadido en la propia. Grande y legible al escalar la arena,
    * parpadea y se desvanece al agotarse.
@@ -2212,7 +2351,7 @@ export class Renderer {
     const w = Math.max(64, ctx.measureText(label).width + Math.max(26, 12 / this.scale));
     const h = Math.max(28, 20 / this.scale);
     const margin = Math.max(12, 3 / this.scale);
-    const gap = Math.max(56, h / 2 + 12 / this.scale);
+    const gap = Math.max(90, h / 2 + 80 / this.scale);
     const above = p.y - SHIP.radius - gap;
     const belowGap = Math.max(30, h / 2 + 12 / this.scale);
     const preferredY = above - h / 2 < margin ? p.y + SHIP.radius + belowGap : above;

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Match } from '../../server/match.js';
 import { mulberry32 } from '../../shared/physics.js';
 import { KNOCKOUT, MODE_LABEL, MODE_RULES, SHIP, SNIPER_DUEL } from '../../shared/constants.js';
-import { ARSENAL, AIM } from '../../shared/arsenal.js';
+import { ARSENAL, AIM, SNIPER_SIGHT, sniperSight } from '../../shared/arsenal.js';
 import { stepShip } from '../../shared/physics.js';
 import { parseTactical } from '../../public/js/tactical-client.js';
 import { ENEMIES, unlockedEnemies } from '../../shared/arcade2.js';
@@ -61,23 +61,26 @@ test('Knockout: un impacto empuja fuerte y da un respiro; la ráfaga ya no mata 
   assert.equal(b.alive, false, 'sin vidas queda fuera: no reaparece');
 });
 
-test('Francotiradores: solo rifle, una bala en vuelo, sin cápsulas y fuera al agotar vidas', () => {
+test('Francotiradores: solo rifle instantáneo, sin cápsulas y fuera al agotar vidas', () => {
   const m = playing('asteroids', 3);
   const [a, b] = m.list();
+  m.asteroids = [];
   place(a, 400, 600, 0);
-  m.firePlayer(a);
-  const shot = m.bullets.filter((x) => x.owner === a.id);
-  assert.equal(shot.length, 1);
-  assert.equal(shot[0].kind, 'sniper');
+  place(b, 700, 600);
+  b.protectUntil = 0;
+  m.drainEvents();
+  a.aiming = true;
+  a.aimTime = SNIPER_SIGHT.growSeconds;
+  assert.equal(m.firePlayer(a), 1);
+  assert.equal(m.bullets.filter((x) => x.owner === a.id).length, 0, 'sin balas en vuelo');
   assert.equal(a.fireCd, ARSENAL.sniper.cooldown);
-  assert.equal(shot[0].damage, ARSENAL.sniper.damageHip, 'sin apuntar: tiro a la cadera');
-  a.fireCd = 0;
-  assert.equal(m.firePlayer(a), 0, 'una sola bala viva');
+  assert.ok(m.drainEvents().some((e) => e.k === 'rail' && e.sn), 'tiro dibujado como línea');
+  assert.equal(b.lives, SNIPER_DUEL.lives - 1, 'one shot, one kill: un tiro quita una vida');
   assert.equal(m.maybeDrop({ x: 1, y: 1 }), null, 'sin cápsulas');
-  for (let i = 0; i < SNIPER_DUEL.lives; i++) {
+  for (let i = 1; i < SNIPER_DUEL.lives; i++) {
     run(m, 4);
     b.protectUntil = 0;
-    m.damagePlayer(b, ARSENAL.sniper.damageAimed, a.id, { x: b.x, y: b.y });
+    m.damagePlayer(b, 9999, a.id, { x: b.x, y: b.y });
   }
   assert.equal(b.lives, 0);
   run(m, 6);
@@ -199,25 +202,30 @@ test('física: knockSpeed abre el tope, sin él se recorta como siempre', () => 
   assert.ok(flung.vx > 1400);
 });
 
-test('Francotiradores: apuntar como en KOTH carga el tiro de 110', () => {
+test('Francotiradores: al apuntar la mira se aleja y el tiro llega hasta ella', () => {
   const m = playing('asteroids');
   const [a] = m.list();
+  m.asteroids = [];
+  for (const p of m.list()) if (p !== a) place(p, 100, 100);
   place(a, 400, 600, 0);
   a.input = { seq: 1, aim: true, aimAngle: Math.PI / 2, moveX: 1, moveY: 0, thrust: true, boost: true };
-  for (let t = 0; t < AIM.steadySeconds + 0.1; t += 1 / 60) m.tick(1 / 60);
+  for (let t = 0; t < 0.6; t += 1 / 60) m.tick(1 / 60);
   assert.equal(a.aiming, true);
-  assert.equal(a.aimCharge01, 1);
   assert.ok(Math.hypot(a.vx, a.vy) <= AIM.maxSpeed + 1e-6, 'apuntando se va lento');
-  assert.ok(Math.abs(a.angle - Math.PI / 2) < 0.05, 'el morro sigue la mira');
-  a.fireCd = 0;
-  a.input = { ...a.input, fire: true };
-  m.firePlayer(a);
-  const b = m.bullets.find((x) => x.owner === a.id);
-  assert.equal(b.damage, ARSENAL.sniper.damageAimed);
-  assert.equal(b.aimed, true);
-  // Las filas de apuntado llegan al cliente aunque no sea modo táctico.
+  assert.ok(a.angle > 0.3 && a.angle <= Math.PI / 2 + 1e-6, `apuntando el morro sigue la mira, sin pasarse (${a.angle})`);
+  assert.ok(AIM.turnSpeed < 6.5 && AIM.preciseTurn < AIM.turnSpeed, 'apuntando se gira más lento (y con stick, aún más)');
+  const reach = sniperSight(a.aimTime, true);
+  assert.ok(reach > SNIPER_SIGHT.min + 100, 'la mira ya se alejó');
+  // Las filas de apuntado (con el tiempo apuntando) llegan al cliente.
   const tac = parseTactical(m.snapshot().tac, { mode: 'asteroids' });
   assert.equal(tac.players.get(a.id)?.aiming, true);
+  assert.ok(tac.players.get(a.id)?.aimTime > 0.4);
+  a.fireCd = 0;
+  m.drainEvents();
+  m.firePlayer(a);
+  const rail = m.drainEvents().find((e) => e.k === 'rail' && e.sn);
+  const len = Math.hypot(rail.bx - rail.ax, rail.by - rail.ay);
+  assert.ok(Math.abs(len - reach) < 8, `el tiro llega hasta la mira (${len} vs ${reach})`);
 });
 
 test('Francotiradores: a la cadera hacen falta dos tiros; con la mira fija, uno', () => {

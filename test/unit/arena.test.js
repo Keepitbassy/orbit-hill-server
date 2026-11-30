@@ -323,7 +323,7 @@ test('el temporizador de la colina solo corre en playing y en koth', () => {
   const nextAtStart = { ...m.hillNext };
   const countdownTicks = toPlaying(m);
   assert.equal(m.phase, 'playing');
-  assert.ok(countdownTicks >= 180 && countdownTicks <= 182, `la cuenta atrás dura ~3 s (${countdownTicks} ticks)`);
+  assert.ok(countdownTicks >= 360 && countdownTicks <= 362, `la cuenta atrás dura ~6 s (${countdownTicks} ticks)`);
   assert.equal(m.hillMoves, 0);
   assert.equal(m.hill.x, 1200, 'durante la cuenta atrás la colina sigue en el centro');
 

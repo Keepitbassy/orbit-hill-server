@@ -83,7 +83,7 @@ test('integración: 8 humanos en cooperativo, entrada tardía y salida sin bots'
 
     // ── Arranca la partida cooperativa ───────────────────────────────────
     host.send({ t: 'start' });
-    await host.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 6000, 'partida en curso');
+    await host.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 10000, 'partida en curso');
     const playing = findLast(host.inbox, 'snap');
     assert.equal(playing.gm, 'arcade');
     assert.equal(playing.wv, 1, 'empieza en la oleada 1');
@@ -202,7 +202,7 @@ test('integración: solo el anfitrión cambia el modo y nunca en partida', async
 
     // Durante la partida el cambio queda bloqueado por el servidor.
     host.send({ t: 'start' });
-    await host.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 6000, 'partida en curso');
+    await host.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 10000, 'partida en curso');
     host.send({ t: 'mode', mode: 'arcade' });
     const e3 = await host.waitFor((m) => m.t === 'error' && m.code === 'en_partida');
     assert.equal(e3.code, 'en_partida');
@@ -235,7 +235,7 @@ test('integración: dos salas aisladas con modos distintos no se ven entre sí',
 
     // Cada sala arranca su propia partida sin afectar a la otra.
     a1.send({ t: 'start' });
-    await a1.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 6000, 'ffa en curso');
+    await a1.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 10000, 'ffa en curso');
     await b1.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'lobby', 4000, 'beta sigue en la sala');
     assert.equal(findLast(b1.inbox, 'snap').ph, 'lobby', 'la otra sala sigue en lobby');
 
@@ -277,7 +277,7 @@ test('integración: la cuenta atrás protege y el snapshot publica la protecció
     await otro.waitFor('welcome');
 
     host.send({ t: 'start' });
-    await host.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 6000, 'partida en curso');
+    await host.waitUntil((inbox) => findLast(inbox, 'snap')?.ph === 'playing', 10000, 'partida en curso');
 
     // En la cuenta atrás las naves ya estaban protegidas; al empezar a jugar
     // la protección se reinicia (2.5 s completos) y es visible en el snapshot.

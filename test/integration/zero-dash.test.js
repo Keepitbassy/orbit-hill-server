@@ -50,7 +50,7 @@ test('ZERO DASH: 8 clientes, cooldown 0 en sala/snapshot/dashCd y revancha', asy
       await sleep(20);
     };
 
-    await pump(200);
+    await pump(380); // cuenta atrás de 6 s
     assert.equal(m.phase, 'playing', 'la partida está en curso');
     m.asteroids = [];
     m.respawnTimer = -1e6;

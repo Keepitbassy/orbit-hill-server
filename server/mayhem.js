@@ -331,7 +331,7 @@ export const mayhemMethods = {
     }
     this.stepStrikes(dt);
     this.stepTurrets(dt);
-    if (this.mode === 'chaos') this.stepMayhemDirector(dt);
+    if (this.chaosOn) this.stepMayhemDirector(dt);
   },
 
   stepStrikes(dt) {

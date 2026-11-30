@@ -260,7 +260,7 @@ test('integración: las desconexiones liberan el puesto y los bots lo cubren', a
 
     // El anfitrión sigue pudiendo arrancar y ahora tiene un puesto de nuevo libre.
     host.send({ t: 'start' });
-    const snap = await host.waitFor((m) => m.t === 'snap' && m.ph === 'countdown', 6000);
+    const snap = await host.waitFor((m) => m.t === 'snap' && m.ph === 'countdown', 9000);
     assert.equal(snap.ps.length, 8, '4 vs 4 con bots');
 
     const recambio = await openClient(url, 'recambio');

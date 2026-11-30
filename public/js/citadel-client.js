@@ -320,6 +320,11 @@ export function resolveFlightIntent({
   if (tactical) {
     intent.dash = dashKeys === 1 ? 1 : dashKeys === -1 ? -1
       : pad?.tactical?.dash === 1 ? 1 : pad?.tactical?.dash === -1 ? -1 : 0;
+    // Mando: la esquiva sale en la dirección del stick derecho (no solo lateral).
+    if (!dashKeys && intent.dash && Math.hypot(pad?.tactical?.dashX ?? 0, pad?.tactical?.dashY ?? 0) > 0.5) {
+      intent.dashX = pad.tactical.dashX;
+      intent.dashY = pad.tactical.dashY;
+    }
   }
   return { intent, aiming: false, aimAngle: lastAimAngle, aimSource: 'none' };
 }
@@ -368,6 +373,7 @@ export function createDashLatch() {
       const dir = intent.dash || 0;
       if (dir && (pulse || dir !== previous)) {
         pending = { dash: dir, dashId: ++serial, moveX: intent.moveX, moveY: intent.moveY,
+          ...(Number.isFinite(intent.dashX) ? { dashX: intent.dashX, dashY: intent.dashY } : {}),
           ...(intent.flight ? { flight: intent.flight } : {}) };
       }
       previous = dir;

@@ -28,7 +28,7 @@ import { normalizeGamepadProfile } from './gamepad-profiles.js';
 export const DASH_DEADZONE = 0.35;
 export const AIM_TRIGGER = 0.4;        // gatillo analógico considerado pulsado
 export const AIM_STICK_DEADZONE = 0.3; // zona muerta del stick derecho apuntando
-const neutralTactical = () => ({ weaponToggle: false, interact: false, dash: 0 });
+const neutralTactical = () => ({ weaponToggle: false, interact: false, dash: 0, dashX: 0, dashY: 0 });
 const neutralV2 = () => ({
   aim: false, aimAngle: null, moveX: 0, moveY: 0,
   smoke: false, bounce: false, fire: false, thrust: false, brake: false,
@@ -44,7 +44,7 @@ function readStandardPad(pad) {
       input: neutral, tactical: neutralTactical(), buttons: {},
       sticks: { leftX: 0, leftY: 0, rightX: 0, rightY: 0 },
       v2: neutralV2(),
-      direction: 0, supported: false,
+      direction: 0, nav: null, supported: false,
     };
   }
   const x = axis(0), y = axis(1), rx = axis(2), ry = axis(3);
@@ -62,7 +62,11 @@ function readStandardPad(pad) {
     tactical: {
       weaponToggle: down(2),
       interact: down(3),
-      dash: rx > DASH_DEADZONE ? 1 : rx < -DASH_DEADZONE ? -1 : 0,
+      // Esquiva hacia donde apunta el stick derecho (360°). `dash` conserva el
+      // contrato -1|0|1 y `dashX/dashY` llevan la dirección real.
+      dash: rightStick > DASH_DEADZONE ? (rx < 0 ? -1 : 1) : 0,
+      dashX: rightStick > DASH_DEADZONE ? rx / rightStick : 0,
+      dashY: rightStick > DASH_DEADZONE ? ry / rightStick : 0,
     },
     buttons: {
       confirm: down(0), back: down(1), scoreboard: down(8), menu: down(9),
@@ -83,6 +87,9 @@ function readStandardPad(pad) {
     },
     direction: down(13) || down(15) || y > 0.6 || x > 0.6 ? 1 :
       down(12) || down(14) || y < -0.6 || x < -0.6 ? -1 : 0,
+    // Navegación de menús en 4 direcciones (cruceta o stick izquierdo).
+    nav: down(12) || y < -0.6 ? 'up' : down(13) || y > 0.6 ? 'down'
+      : down(14) || x < -0.6 ? 'left' : down(15) || x > 0.6 ? 'right' : null,
   };
 }
 
@@ -196,7 +203,14 @@ export class Controller {
       this.nextMove = now + (state.direction !== this.lastDirection ? 350 : 160);
     }
     this.lastDirection = state.direction;
-    const result = { ...state, pressed, move, connected: !!pad, family: padFamily(pad?.id), changed };
+    // Igual que `move`, pero con dirección (arriba/abajo/izquierda/derecha).
+    let nav = null;
+    if (state.nav && (state.nav !== this.lastNav || now >= this.nextNav)) {
+      nav = state.nav;
+      this.nextNav = now + (state.nav !== this.lastNav ? 350 : 160);
+    }
+    this.lastNav = state.nav ?? null;
+    const result = { ...state, pressed, move, nav, connected: !!pad, family: padFamily(pad?.id), changed };
     if (this.gameplayBlocked) {
       const held = Object.entries(state.buttons).some(([key, value]) => value && key !== 'menu' && key !== 'scoreboard') ||
         state.input.fire || state.input.thrust || state.input.boost || state.input.brake || state.assteroids?.thrust ||

@@ -152,6 +152,11 @@ export function sanitizeInput(raw) {
     input.dash = clamp(Number.isFinite(raw.dash) ? Math.trunc(raw.dash) : 0, -1, 1);
   }
   if (Number.isSafeInteger(raw.dashId) && raw.dashId >= 0) input.dashId = raw.dashId;
+  // Dirección libre de la esquiva (stick derecho); opcional.
+  if (Number.isFinite(raw.dashX) && Number.isFinite(raw.dashY)) {
+    input.dashX = clamp(Number(raw.dashX), -1, 1);
+    input.dashY = clamp(Number(raw.dashY), -1, 1);
+  }
   if (Object.hasOwn(raw, 'interact')) {
     input.interact = raw.interact === true;
   }

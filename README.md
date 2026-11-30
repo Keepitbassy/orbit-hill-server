@@ -1,3 +1,13 @@
+# Orbit Hill v0.10.0 — Modo local, sniper nuevo y premios
+
+- **Modo TV** (`/?tv`): una pantalla grande muestra la arena completa; los celulares entran por **QR** y se vuelven mando a pantalla completa (👁 cambia a ver el juego). Los gamepads de esa computadora se unen con ✕/A (perfil Assteroids · Giro) y la pantalla también puede jugar con teclado y ratón sin dejar de ser anfitriona.
+- **Todo con mando**: menús en 4 direcciones (cruceta o stick), listas, casillas y deslizadores; Start inicia, abre los ajustes en partida y fuerza la revancha; los pilotos con mando votan la revancha con ✕/A.
+- **Formato de sala** 1v1 a 4v4 (2 a 8 pilotos en todos contra todos), con o sin bots, y **+ Caos** para mezclar las reglas de Caos Orbital en otros modos.
+- **Sniper hitscan**: al apuntar, la mira sale de la nave y se aleja; el tiro llega al instante hasta ella (una línea) y apuntando es *one shot, one kill*. Sin apuntar llega igual de lejos con daño de cadera. Apuntando, la nave gira más lento (y con stick, muy lento).
+- **Encontrar tu nave**: faro de anillos + flecha al reaparecer o al quedarte quieto, aro de color en las naves humanas y colores de piloto con más contraste.
+- **Presentación de equipos** (estilo CoD/Gears) durante la cuenta atrás de 6 s, y **MVP, premios y jugada de la partida** al final; anuncios en vivo de multibajas, rachas y tiros larguísimos.
+- La nave elegida se ve en todos los modos; esquiva 360° con el stick derecho (perfil Ciudadela); escopeta de plasma más rápida con el mismo alcance.
+
 # Orbit Hill v0.6.0 — Arcade 2.0
 
 El **Arcade cooperativo** (1-8 pilotos) pasa a ser una campaña completa:
@@ -249,8 +259,24 @@ Mantener botón derecho para apuntar y mover la mira; botón izquierdo o Espacio
 
 ## Pruebas
 
-**441/441 pruebas aprobadas.** La prueba específica de red usa ocho clientes WebSocket y verifica cooldown 0, evasiones encadenadas y revancha. `npm test` ejecuta reglas, geometría, controles, renderer y multijugador, incluida una sala con ocho clientes WebSocket. El servidor decide movimiento, munición, explosiones, colisiones, recogidas y rescates. La suite de cascos valida Prisma Alada en catálogo, saneado de entrada, geometría, dibujo con contexto 2D y vista previa SVG sin recursos externos.
+**522/522 pruebas aprobadas** (v0.10). La prueba específica de red usa ocho clientes WebSocket y verifica cooldown 0, evasiones encadenadas y revancha. `npm test` ejecuta reglas, geometría, controles, renderer y multijugador, incluida una sala con ocho clientes WebSocket. El servidor decide movimiento, munición, explosiones, colisiones, recogidas y rescates. La suite de cascos valida Prisma Alada en catálogo, saneado de entrada, geometría, dibujo con contexto 2D y vista previa SVG sin recursos externos.
 
 El humo oculta entidades en la presentación y en la visión de los bots; el protocolo sigue compartiendo el estado de la sala. La prueba visual confirmó entrada a sala, combate, humo, modelos, cámara y minimapa. Los botones físicos del mando requieren tu prueba de juego; su asignación se comprobó automáticamente. El equilibrio y la comodidad del mando se afinan mediante partidas reales. La adaptación de estas nuevas mecánicas a iPhone queda para más adelante.
 
 [Revisión táctica anterior](README-v01.md).
+
+## Modo local: pantalla grande + celulares como mando
+
+1. En la computadora conectada al monitor abre **`/?tv`** (o el botón «📺 Modo TV» del menú).
+   Elige modo y mapa y pulsa **Crear sala en esta pantalla**. La pantalla no tiene nave: muestra la arena completa.
+2. Cada jugador escanea el **QR** con su celular y pulsa **Entrar como mando**. En partida el celular
+   se vuelve un mando a pantalla completa; **👁 Ver juego** cambia a la vista normal y **🎮 Mando** regresa.
+3. Los gamepads conectados a la computadora de la pantalla se unen pulsando **✕/A** y salen con Share/View en la sala.
+   Usan el perfil **Assteroids · Giro**: stick izquierdo mueve, stick derecho gira, LT apunta, RT dispara, LB propulsa.
+   El primer mando también navega los menús; **Start** inicia la partida, abre los ajustes en partida y fuerza la revancha.
+4. **⌨️ Jugar también en esta pantalla** (panel del QR) suma a quien está en la computadora, con teclado y ratón.
+5. En la sala, el anfitrión elige **formato** (1v1 a 4v4) y si se **rellenan huecos con bots**.
+
+Para jugar en casa con poco retraso arranca el servidor con `npm run start:lan`: si la pantalla abre
+`localhost`, el QR usa automáticamente la IP de la red local. En Render el QR usa la URL pública.
+En iPhone, «Añadir a pantalla de inicio» quita las barras de Safari.

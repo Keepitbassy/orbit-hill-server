@@ -74,8 +74,8 @@ test('TACTICAL conserva los valores del contrato y añade solo topes', () => {
     {
       pellets: 7,
       damage: 16,
-      speed: 840,
-      life: .36,
+      speed: 1080, // v0.9: perdigones más rápidos con el mismo alcance (~302)
+      life: .28,
       cooldown: .85,
       spread: .12,
       maxLive: 14,
@@ -251,7 +251,7 @@ test('la escopeta dispara 7 perdigones de daño 16 con vida y cooldown propios',
     assert.equal(b.kind, 'plasma');
     assert.equal(b.damage, TACTICAL.shotgun.damage);
     assert.equal(b.life, TACTICAL.shotgun.life);
-    assert.ok(Math.hypot(b.vx, b.vy) >= TACTICAL.shotgun.speed - 1, 'vuela a 840 px/s');
+    assert.ok(Math.hypot(b.vx, b.vy) >= TACTICAL.shotgun.speed - 1, 'vuela a la velocidad del contrato');
   }
   assert.ok(Math.abs(p.fireCd - TACTICAL.shotgun.cooldown) < 1e-9, 'cooldown .85 s');
 
@@ -447,7 +447,7 @@ test('el golpe letal derriba una vez por vida y no cuenta la baja todavía', () 
 
   const snap = m.snapshot();
   const row = snap.tac.ps.find((r) => r[0] === 'p2');
-  assert.equal(row.length, 13, '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,v0.2…]');
+  assert.equal(row.length, 14, '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,v0.2…,aimTime]');
   assert.equal(row[1], 'auto');
   assert.ok(row[3] > 0, 'downedRemaining > 0 distingue de muerto');
   assert.equal(row[5], TACTICAL.downed.hp);
@@ -842,8 +842,8 @@ test('el snapshot táctico respeta el contrato y el clásico no cambia', () => {
   for (const row of snap.tac.ps) {
     assert.equal(
       row.length,
-      13,
-      '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,model,aiming,ammoSniper,ammoBoomer,smokeAmmo,bounceCd,aimCharge01]',
+      14,
+      '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,model,aiming,ammoSniper,ammoBoomer,smokeAmmo,bounceCd,aimCharge01,aimTime]',
     );
     assert.ok(['auto', 'plasma'].includes(row[1]));
     assert.ok(row[4] >= 0 && row[4] <= 1, 'reviveProgress 0..1');

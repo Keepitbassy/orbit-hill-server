@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { createGameServer } from '../../server/server.js';
 import { TestClient, sleep } from '../helpers/client.js';
 import { DT, NET, SHIP } from '../../shared/constants.js';
-import { AIM, AMMO_MAX, SMOKE } from '../../shared/arsenal.js';
+import { AIM, AMMO_MAX, SMOKE, SNIPER_SIGHT } from '../../shared/arsenal.js';
 
 test('LAB Ciudadela: ocho clientes comparten mapa, pads, francotirador y humo', async () => {
   const server = createGameServer({ port: 0, autoTick: false });
@@ -79,7 +79,7 @@ test('LAB Ciudadela: ocho clientes comparten mapa, pads, francotirador y humo', 
     // ── 3. Arranque con reloj manual ──────────────────────────────────────
     clients[0].send({ t: 'start' });
     await clients[0].waitFor((msg) => msg.t === 'roster' && msg.phase === 'countdown');
-    await pump(260);
+    await pump(440); // cuenta atrás de 6 s + margen
     assert.equal(m.phase, 'playing');
     m.asteroids = [];
     m.respawnTimer = -1e6; // sin oleadas: el test manda
@@ -102,7 +102,7 @@ test('LAB Ciudadela: ocho clientes comparten mapa, pads, francotirador y humo', 
       assert.ok(Buffer.byteLength(JSON.stringify(s)) <= NET.maxSnapshotBytes);
       assert.equal(s.ps.length, 8);
       assert.equal(s.tac.ps.length, 8);
-      assert.ok(s.tac.ps.every((r) => r.length === 13));
+      assert.ok(s.tac.ps.every((r) => r.length === 14));
     }
     void ref;
 
@@ -141,7 +141,8 @@ test('LAB Ciudadela: ocho clientes comparten mapa, pads, francotirador y humo', 
       boost: false,
     });
     await sleep(20);
-    await pump(Math.round(AIM.steadySeconds * 60) + 8);
+    // La mira se aleja mientras se apunta: hay que dejarla llegar hasta el rival.
+    await pump(Math.round(SNIPER_SIGHT.growSeconds * 60) + 8);
     assert.equal(shooter.aiming, true, 'el apuntado es estado del servidor');
     assert.equal(shooter.aimCharge01, 1, `carga estable en ${AIM.steadySeconds} s`);
     await all((s) => s.tac.ps.some((p) => p[0] === shooter.id && p[7] === true && p[12] >= 1));
@@ -150,7 +151,7 @@ test('LAB Ciudadela: ocho clientes comparten mapa, pads, francotirador y humo', 
     await sleep(20);
     await pump(30);
     assert.equal(shooter.ammoSniper, AMMO_MAX.sniper - 1, 'una bala por disparo');
-    assert.equal(foe.downed, true, '110 de daño derriban a una nave intacta');
+    assert.equal(foe.downed, true, 'one shot, one kill: el tiro hasta la mira derriba');
     await all((s) => s.ev?.some((e) => e.k === 'shoot' && e.w === 'sniper'));
     clients[0].send({ t: 'input', seq: 4, weapon: 'auto', aim: false, fire: false, rot: 0, thrust: false, boost: false });
     await sleep(20);
@@ -247,7 +248,7 @@ test('LAB Ciudadela: en modos clásicos (ffa) el servidor ignora la intención t
       await sleep(20);
     };
     clients[0].send({ t: 'start' });
-    await pump(260);
+    await pump(440); // cuenta atrás de 6 s + margen
     assert.equal(m.phase, 'playing');
     m.asteroids = [];
     m.respawnTimer = -1e6;

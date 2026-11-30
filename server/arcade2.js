@@ -43,7 +43,7 @@ export const arcadeMethods = {
   },
 
   get fullArsenal() {
-    return this.mode === 'chaos' || this.mode === 'arcade';
+    return this.mode === 'chaos' || this.mode === 'arcade' || this.chaosOn;
   },
 
   upgradeLevel(p, type) {

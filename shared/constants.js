@@ -40,7 +40,9 @@ export const TEAMS = ['cyan', 'coral'];
 // fuego amigo, y el color identifica al jugador. Son equipos sintéticos que
 // solo existen para pintar y ordenar la tabla; nunca forman alianzas.
 export const FFA_TEAMS = ['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'];
-export const FFA_COLORS = ['#3ff2ff', '#ff6b5e', '#ffd166', '#6ef7a8', '#b18cff', '#ff9f43', '#5ec8ff', '#ff7ad9'];
+// Colores por piloto (todos contra todos). El piloto 1 ya no es cian: el cian y
+// el azul claro se confundían con la rejilla del fondo y con los asteroides.
+export const FFA_COLORS = ['#d4ff3a', '#ff5a4e', '#ffc23d', '#3dffb0', '#b38cff', '#ff8a2a', '#ff5cd6', '#3ff2ff'];
 const FFA_COLOR_MAP = Object.fromEntries(FFA_TEAMS.map((t, i) => [t, FFA_COLORS[i]]));
 const FFA_LABEL_MAP = Object.fromEntries(FFA_TEAMS.map((t, i) => [t, `Piloto ${i + 1}`]));
 
@@ -251,6 +253,9 @@ export function pickChaosPowerup(rng, { noHazards = false } = {}) {
  * Ritmo de Caos Orbital: cápsulas doradas, Pico de Energía, rachas y
  * recompensa. Todo vive aquí para que servidor, HUD y tests compartan valores.
  */
+// Modos que admiten la mezcla «+ Caos» (armas, cápsulas, picos y eventos).
+export const CHAOS_MIX_MODES = Object.freeze(['koth', 'tdm', 'ffa', 'stocks', 'asteroids', 'asteroids3']);
+
 export const CHAOS = Object.freeze({
   goldenChance: 0.07,      // probabilidad de que una cápsula normal salga dorada
   goldenFactor: 2,         // la dorada duplica la duración del efecto
@@ -404,7 +409,8 @@ export const HILL_WARN_SECONDS = 5;   // aviso del próximo destino a partir de 
 
 export const SCORE_TO_WIN = 100;
 export const MATCH_SECONDS = 360;       // limite de tiempo por partida
-export const COUNTDOWN_SECONDS = 3;
+// Cuenta atrás (también dura la presentación de equipos). Antes 3 s.
+export const COUNTDOWN_SECONDS = 6;
 export const RESPAWN_SECONDS = 3;
 export const PROTECT_SECONDS = 2.5;
 export const ENDED_SECONDS = 45;        // pausa final antes de rendirse la sala

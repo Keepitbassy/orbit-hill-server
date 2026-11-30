@@ -59,7 +59,7 @@ export class TestClient {
   }
 
   /** Espera un mensaje que cumpla el predicado. */
-  waitFor(matcher, timeoutMs = 4000) {
+  waitFor(matcher, timeoutMs = 9000) {
     const match = typeof matcher === 'string' ? (m) => m.t === matcher : matcher;
     const existing = this.inbox.find(match);
     if (existing) return Promise.resolve(existing);
@@ -78,7 +78,7 @@ export class TestClient {
   }
 
   /** Espera a que se cumpla una condición sobre los mensajes acumulados. */
-  waitUntil(check, timeoutMs = 5000, label = 'condición') {
+  waitUntil(check, timeoutMs = 9000, label = 'condición') {
     const start = Date.now();
     return new Promise((resolve, reject) => {
       const tick = () => {

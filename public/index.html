@@ -150,6 +150,23 @@
             <p class="lab-badge" id="lab-badge">Caos Orbital · v0.9.0</p>
           </header>
 
+          <!-- Modo local: entrar desde el QR de la pantalla TV -->
+          <section class="menu-card couch-join" id="couch-join" aria-label="Entrar a la sala de la pantalla">
+            <h2 class="card-title"><span>📱</span>Sala <b id="couch-join-code">----</b></h2>
+            <p class="dim">Tu celular será el mando; mira la nave en la pantalla grande.</p>
+            <label class="field"><span>Tu nombre</span><input id="couch-name" maxlength="14" autocomplete="off" /></label>
+            <button id="couch-join-btn" class="primary big">Entrar como mando</button>
+            <button id="couch-more" class="ghost">Más opciones (nave, unirse con otro código)</button>
+            <div id="couch-error" class="error hidden"></div>
+          </section>
+
+          <!-- Modo TV: esta pantalla solo mira la arena -->
+          <section class="menu-card tv-intro" id="tv-intro" aria-label="Modo TV">
+            <h2 class="card-title"><span>📺</span>Modo TV · pantalla grande</h2>
+            <p class="dim">Esta pantalla muestra la arena completa y no tiene nave. Elige modo y mapa, crea la sala y los jugadores entran escaneando el QR con su celular, o pulsando ✕/A en un mando conectado a esta computadora.</p>
+            <a class="ghost tv-exit" href="/">Salir del modo TV</a>
+          </section>
+
           <div class="menu-grid">
             <!-- Piloto y hangar -->
             <section class="menu-card pilot-card" aria-label="Piloto">
@@ -215,6 +232,7 @@
 
               <div class="menu-actions">
                 <button id="create-btn" class="primary">Crear sala</button>
+                <a id="tv-btn" class="ghost tv-link" href="/?tv">📺 Modo TV (pantalla grande + celulares como mando)</a>
                 <div class="join-row">
                   <input id="code-input" maxlength="6" placeholder="CÓDIGO" autocomplete="off" />
                   <button id="join-btn">Unirse</button>
@@ -288,6 +306,17 @@
           </div>
 
           <p class="dim" id="lobby-rules"></p>
+          <div id="roster-size-row" class="roster-size-row hidden">
+            <label>Formato
+              <select id="team-size-select">
+                <option value="1">1 vs 1</option><option value="2">2 vs 2</option>
+                <option value="3">3 vs 3</option><option value="4">4 vs 4</option>
+              </select>
+            </label>
+            <label class="bots-toggle"><input type="checkbox" id="bots-toggle" /><span>Rellenar con bots</span></label>
+            <small id="roster-size-note" class="dim"></small>
+          </div>
+          <label id="chaos-mix-row" class="endless-row chaos-mix-row hidden"><input type="checkbox" id="chaos-mix-toggle" /><span>🔥 <b>+ Caos</b>: armas desmedidas, cápsulas, Picos de Energía y eventos de Caos Orbital. El objetivo y el marcador siguen siendo los de este modo (lo decide el anfitrión).</span></label>
           <label id="endless-row" class="endless-row hidden"><input type="checkbox" id="endless-toggle" /> Modo infinito tras el jefe final (lo decide el anfitrión)</label>
           <div class="world-settings-block">
             <h3>Arena y colina</h3>
@@ -324,6 +353,14 @@
           <h2 id="end-title">¡Victoria!</h2>
           <p id="end-sub" class="dim"></p>
           <p class="dim" id="end-mode"></p>
+          <!-- MVP, jugada de la partida y premios -->
+          <div id="end-awards" class="end-awards hidden">
+            <div id="mvp-card" class="mvp-card"></div>
+            <div class="award-side">
+              <div id="award-play" class="award-play hidden"></div>
+              <ul id="award-list" class="award-list"></ul>
+            </div>
+          </div>
           <div class="world-settings-block">
             <h3>Arena y colina</h3>
             <div id="end-settings"></div>
@@ -335,6 +372,7 @@
           <div id="end-flat" class="flat-list hidden"></div>
           <div class="lobby-actions">
             <button id="rematch-btn" class="primary">Votar revancha</button>
+            <button id="rematch-force-btn" class="primary hidden">Revancha ya (anfitrión)</button>
             <button id="leave-btn-2" class="ghost">Salir de la sala</button>
           </div>
           <p class="dim" id="rematch-info">La sala vuelve al lobby al terminar el tiempo de pausa.</p>
@@ -391,6 +429,13 @@
             <div id="help-settings"></div>
           </div>
           <p class="dim">Cierra con H, Esc o el botón.</p>
+          <div class="help-audio">
+            <h3>Sonido</h3>
+            <label>Efectos <input id="help-fx" type="range" min="0" max="100" data-mirror="fx-volume" /></label>
+            <label>Música <input id="help-music" type="range" min="0" max="100" data-mirror="music-volume" /></label>
+            <label>Motor <input id="help-engine" type="range" min="0" max="150" data-mirror="engine-volume" /></label>
+            <p class="dim">Con el mando: ↑↓ para elegir, ←→ para ajustar.</p>
+          </div>
           <button id="help-close" class="primary">Volver</button>
         </div>
       </div>
@@ -405,12 +450,42 @@
         </div>
       </div>
 
+      <!-- Modo TV: QR para unirse y lista de mandos -->
+      <aside id="couch-panel" class="hidden" aria-label="Unirse desde el celular">
+        <canvas id="couch-qr" aria-label="Código QR para unirse"></canvas>
+        <div class="couch-info">
+          <b>Escanea para jugar</b>
+          <span class="couch-code">Sala <b id="couch-code">----</b></span>
+          <small id="couch-url"></small>
+          <small id="couch-note" class="dim"></small>
+          <ul id="couch-pads"></ul>
+          <div id="tv-play-box" class="tv-play-box">
+            <input id="tv-play-name" maxlength="14" placeholder="Tu nombre" autocomplete="off" />
+            <button id="tv-play-btn" class="ghost">⌨️ Jugar también en esta pantalla</button>
+          </div>
+        </div>
+      </aside>
+      <button id="pad-view-toggle" class="hidden" aria-label="Volver al mando">🎮 Mando</button>
+
       <section id="touch-controls" class="hidden" aria-label="Controles de vuelo táctiles">
+        <div id="pad-bar">
+          <i id="pad-color"></i>
+          <b id="pad-name">Piloto</b>
+          <div class="pad-hp"><i id="pad-hp"></i></div>
+          <span id="pad-status"></span>
+          <button id="pad-view-btn" aria-label="Ver el juego en el celular">👁 Ver juego</button>
+        </div>
         <div class="touch-stick-wrap"><div id="touch-stick" role="group" aria-label="Joystick: lados girar, arriba acelerar, abajo frenar"><span class="stick-up">ACELERAR</span><span class="stick-turn">↶ &nbsp; ↷</span><span id="touch-knob"></span><span class="stick-down">FRENAR</span></div><small>GIRA · ACELERA</small></div>
         <div class="touch-actions"><button id="touch-brake" aria-label="Frenar">FRENO</button><button id="touch-boost" aria-label="Impulso">IMPULSO</button><button id="touch-fire" aria-label="Disparar">DISPARO</button></div>
       </section>
       <div id="toast" class="toast hidden"></div>
       <div id="chaos-banner" class="chaos-banner" aria-live="assertive"><b></b><small></small></div>
+      <!-- Presentación de equipos durante la cuenta atrás -->
+      <div id="intro" class="intro hidden" aria-live="polite">
+        <div class="intro-head"><span id="intro-mode"></span><small id="intro-sub"></small></div>
+        <div id="intro-body" class="intro-body"></div>
+        <div id="intro-count" class="intro-count">3</div>
+      </div>
       <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
       <div id="boss-bar" class="boss-bar hidden" aria-live="polite"><b id="boss-name"></b><div id="boss-segs" class="boss-segs"></div><small id="boss-note"></small></div>
       <div id="upgrade-picker" class="upgrade-picker hidden" role="dialog" aria-label="Elige una mejora">

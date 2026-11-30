@@ -1074,3 +1074,231 @@ html.slowmo #app::before {
   .room-options-row { grid-template-columns: 1fr 1fr; }
   .hangar { height: 190px; }
 }
+
+/* ═══════════════════════ Modo local: pantalla TV + celular como mando ═══════════════════════ */
+.couch-join, .tv-intro { display: none; }
+#pad-bar { display: none; }
+.tv-link { display: block; margin-top: 10px; text-align: center; font-size: 12px; color: var(--cyan); text-decoration: none; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; }
+.tv-link:hover { background: rgba(63,242,255,.08); }
+
+/* Celular que llegó por QR: tarjeta compacta para entrar. */
+html.via-qr .couch-join { display: flex; flex-direction: column; gap: 12px; max-width: 520px; margin: 0 auto 14px; }
+html.via-qr .menu-grid, html.via-qr .menu-guide { display: none; }
+html.via-qr.couch-more .menu-grid, html.via-qr.couch-more .menu-guide { display: grid; }
+html.via-qr.couch-more .menu-guide { display: block; }
+.couch-join .big { font-size: 18px; padding: 16px; }
+.couch-join #couch-join-code { color: var(--cyan); letter-spacing: 3px; }
+
+/* Pantalla TV */
+html.tv-mode .tv-intro { display: block; margin-bottom: 14px; }
+html.tv-mode .tv-exit { display: inline-block; margin-top: 6px; color: var(--dim); font-size: 12px; }
+html.tv-mode .pilot-card, html.tv-mode .join-row, html.tv-mode .tv-link, html.tv-mode #team-picker, html.tv-mode #team-note { display: none !important; }
+html.tv-mode .menu-grid { grid-template-columns: 1fr; }
+html.tv-mode #switch-cyan, html.tv-mode #switch-coral { display: none; }
+html.tv-mode #touch-controls, html.tv-mode #cam-btn, html.tv-mode #zoom-select, html.tv-mode #pad-prompt { display: none !important; }
+html.tv-mode:not(.tv-playing) #self-panel, html.tv-mode:not(.tv-playing) #weapon-strip,
+html.tv-mode:not(.tv-playing) .vitals, html.tv-mode:not(.tv-playing) #tac-hint { display: none !important; }
+
+#couch-panel {
+  position: absolute; z-index: 30; display: flex; gap: 14px; align-items: center;
+  left: 18px; bottom: 18px; padding: 12px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: 0 10px 40px rgba(0,0,0,.5);
+  max-width: min(560px, 46vw);
+}
+#couch-panel.hidden { display: none; }
+#couch-qr { width: 190px; height: 190px; border-radius: 8px; background: #fff; image-rendering: pixelated; flex: none; }
+#couch-panel.no-url #couch-qr { display: none; }
+.couch-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.couch-info > b { font-size: 18px; color: var(--cyan); }
+.couch-code { font-size: 14px; }
+.couch-code b { font-size: 26px; letter-spacing: 4px; color: #fff; }
+#couch-url { color: var(--ink); word-break: break-all; }
+#couch-pads { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+#couch-pads li.joined { color: var(--cyan); }
+/* En partida el QR se encoge a una esquina para que entre quien llegue tarde. */
+html.tv-mode.in-game #couch-panel { left: auto; right: 14px; bottom: 14px; padding: 6px; gap: 8px; opacity: .78; }
+html.tv-mode.in-game #couch-qr { width: 92px; height: 92px; }
+html.tv-mode.in-game .couch-info > b, html.tv-mode.in-game #couch-url, html.tv-mode.in-game #couch-note { display: none; }
+html.tv-mode.in-game .couch-code b { font-size: 16px; }
+html.tv-mode.in-game #couch-pads { display: none; }
+
+/* Celular en MODO MANDO: no se dibuja el juego, todo es control. */
+html.pad-mode.in-game #screen, html.pad-mode.in-game #hud, html.pad-mode.in-game #self-panel,
+html.pad-mode.in-game #roster-panel, html.pad-mode.in-game #chat-box, html.pad-mode.in-game #kill-feed,
+html.pad-mode.in-game #weapon-strip, html.pad-mode.in-game #boss-bar { display: none !important; }
+html.pad-mode.in-game body { background: #05070e; }
+html.pad-mode.in-game #touch-controls {
+  inset: 0; height: auto; padding: calc(64px + var(--safe-top)) calc(22px + var(--safe-right)) calc(22px + var(--safe-bottom)) calc(22px + var(--safe-left));
+  align-items: center; background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--pad-color, #3ff2ff) 14%, #05070e) 0%, #05070e 70%);
+  transition: background .15s ease;
+}
+html.pad-mode.in-game #touch-controls.hit { background: color-mix(in srgb, #ff2a2a 45%, #05070e); }
+html.pad-mode.in-game #touch-controls.down { filter: grayscale(.8) brightness(.6); }
+html.pad-mode.in-game #pad-bar {
+  display: flex; align-items: center; gap: 10px; position: absolute; pointer-events: auto;
+  top: calc(10px + var(--safe-top)); left: calc(14px + var(--safe-left)); right: calc(14px + var(--safe-right));
+  font-size: 14px;
+}
+#pad-color { width: 22px; height: 22px; border-radius: 50%; background: var(--pad-color, #3ff2ff); box-shadow: 0 0 14px var(--pad-color, #3ff2ff); flex: none; }
+#pad-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
+.pad-hp { flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; min-width: 40px; }
+.pad-hp i { display: block; height: 100%; width: 100%; background: var(--pad-color, #3ff2ff); transition: width .15s ease; }
+#pad-status { color: var(--dim); font-size: 11px; white-space: nowrap; }
+#pad-view-btn { padding: 8px 12px; font-size: 13px; }
+html.pad-mode.in-game #touch-stick { width: min(46vh, 42vw, 260px); height: min(46vh, 42vw, 260px); opacity: .85; }
+html.pad-mode.in-game #touch-knob { width: 34%; height: 34%; left: 33%; top: 33%; }
+html.pad-mode.in-game .stick-turn { top: calc(50% - 12px); font-size: 20px; letter-spacing: 60px; padding-left: 60px; }
+html.pad-mode.in-game .stick-up, html.pad-mode.in-game .stick-down { font-size: 11px; }
+html.pad-mode.in-game .stick-up { top: 14px; }
+html.pad-mode.in-game .stick-down { bottom: 14px; }
+html.pad-mode.in-game .touch-actions { grid-template-columns: min(17vh, 15vw, 96px) min(30vh, 26vw, 160px); gap: 14px; }
+html.pad-mode.in-game .touch-actions button { height: min(17vh, 15vw, 96px); font-size: 12px; opacity: .85; }
+html.pad-mode.in-game #touch-fire { width: min(30vh, 26vw, 160px); height: min(30vh, 26vw, 160px); font-size: 16px; }
+@media (orientation: portrait) {
+  html.pad-mode.in-game #touch-controls { flex-direction: column; justify-content: space-around; }
+  html.pad-mode.in-game #touch-stick { width: min(40vh, 70vw, 280px); height: min(40vh, 70vw, 280px); }
+  html.pad-mode.in-game .touch-actions { grid-template-columns: min(22vw, 100px) min(38vw, 170px); }
+  html.pad-mode.in-game .touch-actions button { height: min(22vw, 100px); }
+  html.pad-mode.in-game #touch-fire { width: min(38vw, 170px); height: min(38vw, 170px); }
+}
+#pad-view-toggle {
+  position: absolute; z-index: 40; top: calc(50% - 22px); left: calc(8px + var(--safe-left));
+  padding: 10px 12px; font-size: 13px; border-radius: 12px; background: var(--panel);
+}
+#pad-view-toggle.hidden { display: none; }
+/* Sala/resultados en la TV: el QR va en una columna a la derecha, sin tapar nada. */
+html.tv-mode:not(.in-game) #lobby, html.tv-mode:not(.in-game) #endgame { padding-right: 380px; }
+html.tv-mode:not(.in-game) #couch-panel {
+  left: auto; right: 24px; top: 50%; bottom: auto; transform: translateY(-50%);
+  flex-direction: column; text-align: center; width: 330px; max-width: none;
+}
+html.tv-mode:not(.in-game) #couch-qr { width: 280px; height: 280px; }
+html.tv-mode:not(.in-game) .couch-info { align-items: center; }
+html.pad-mode.in-game .stick-turn { display: none; }
+html.tv-mode #chat-input { display: none; }
+#pad-view-toggle { top: auto; left: 50%; transform: translateX(-50%); bottom: calc(10px + var(--safe-bottom)); }
+@keyframes pad-spawn-blink { 0%, 50%, 100% { background: #05070e; } 25%, 75% { background: var(--pad-color, #3ff2ff); } }
+html.pad-mode.in-game #touch-controls.spawn { animation: pad-spawn-blink .9s ease-in-out 2; }
+html.pad-mode.in-game #touch-controls.spawn #pad-status { color: #fff; font-weight: 700; }
+.chaos-mix-row { border: 1px solid rgba(255,159,67,.45); background: rgba(255,159,67,.07); border-radius: 10px; padding: 8px 10px; }
+.chaos-mix-row b { color: #ffb347; }
+.chaos-mix-row { display: flex; align-items: flex-start; gap: 10px; line-height: 1.45; font-size: 12px; }
+.chaos-mix-row.hidden { display: none; }
+.chaos-mix-row input { width: 20px; height: 20px; min-width: 0; flex: none; margin: 1px 0 0; padding: 0; accent-color: #ff9f43; }
+.chaos-mix-row span { flex: 1; }
+
+/* Modo TV: formato de sala y jugar en la misma pantalla */
+.roster-size-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 4px 0 10px; font-size: 12px; }
+.roster-size-row.hidden { display: none; }
+.roster-size-row label { display: flex; align-items: center; gap: 8px; }
+.roster-size-row select { width: auto; padding: 6px 8px; }
+.roster-size-row .bots-toggle input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--cyan); }
+.roster-size-row small { flex-basis: 100%; }
+.tv-play-box { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; width: 100%; }
+.tv-play-box.hidden { display: none; }
+.tv-play-box input { padding: 7px 9px; font-size: 13px; }
+.tv-play-box input.hidden { display: none; }
+.tv-play-box button { font-size: 12px; padding: 9px; }
+html.tv-mode.in-game .tv-play-box { display: none; }
+
+/* ── Modo TV en partida: la arena queda completamente libre ──
+   Todo lo que se muestra vive en una franja superior reservada (y una inferior
+   si la pantalla también juega); el renderer encaja la arena fuera de ellas. */
+html.tv-mode.in-game { --hud-reserve-top: 104px; }
+html.tv-mode.tv-playing.in-game { --hud-reserve-bottom: 70px; }
+html.tv-mode.in-game #couch-panel, html.tv-mode.in-game #roster-panel, html.tv-mode.in-game #chat-box,
+html.tv-mode.in-game .hud-buttons, html.tv-mode.in-game #mobile-status { display: none !important; }
+html.tv-mode.in-game #kill-feed { top: 8px; right: 14px; max-height: 92px; overflow: hidden; font-size: 12px; }
+html.tv-mode:not(.tv-playing).in-game .hud-right { visibility: hidden; }
+html.tv-mode button:focus-visible, html.tv-mode select:focus-visible, html.tv-mode input:focus-visible,
+html.tv-mode button:focus, html.tv-mode select:focus, html.tv-mode input[type="checkbox"]:focus {
+  outline: 3px solid var(--cyan); outline-offset: 3px;
+}
+
+/* ═══════════════════════ MVP y premios ═══════════════════════ */
+.end-awards { display: grid; grid-template-columns: minmax(220px, 1fr) 1.6fr; gap: 14px; margin: 12px 0 16px; }
+.end-awards.hidden { display: none; }
+.mvp-card {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center;
+  padding: 18px 14px; border-radius: 14px; border: 1px solid rgba(255, 209, 102, .45);
+  background: radial-gradient(circle at 50% 30%, rgba(255, 209, 102, .16), rgba(255, 209, 102, .02) 70%);
+  animation: mvp-pop .6s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.mvp-label { font-size: 13px; letter-spacing: 4px; color: #ffd166; font-weight: 700; }
+.mvp-name { font-size: clamp(22px, 3.2vw, 36px); font-weight: 800; line-height: 1.1; word-break: break-word; }
+.mvp-stats { font-size: 12px; color: var(--ink); }
+.mvp-score { font-size: 11px; color: var(--dim); letter-spacing: 1px; }
+.award-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.award-play { padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(63, 242, 255, .35); background: rgba(63, 242, 255, .06); font-size: 13px; }
+.award-play.hidden { display: none; }
+.award-kicker { display: block; font-size: 10px; letter-spacing: 2.5px; text-transform: uppercase; color: var(--cyan); margin-bottom: 3px; }
+.award-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+.award-list li {
+  display: grid; grid-template-columns: 26px 1fr; grid-template-rows: auto auto auto; column-gap: 6px; row-gap: 1px;
+  padding: 7px 9px; border-radius: 9px; background: rgba(255, 255, 255, .04); border: 1px solid var(--line); font-size: 12px;
+  animation: award-in .4s ease both;
+}
+.award-list li:nth-child(2) { animation-delay: .08s; } .award-list li:nth-child(3) { animation-delay: .16s; }
+.award-list li:nth-child(4) { animation-delay: .24s; } .award-list li:nth-child(5) { animation-delay: .32s; }
+.award-list li:nth-child(6) { animation-delay: .4s; } .award-list li:nth-child(7) { animation-delay: .48s; }
+.award-icon { grid-row: 1 / span 3; font-size: 19px; align-self: center; }
+.award-title { font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--dim); }
+.award-list small { font-size: 11px; }
+.you { font-size: 9px; padding: 1px 5px; border-radius: 6px; background: var(--cyan); color: #04060d; font-weight: 800; letter-spacing: 1px; }
+@keyframes mvp-pop { from { transform: scale(.8); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes award-in { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (max-width: 700px) { .end-awards { grid-template-columns: 1fr; } }
+
+/* ═══════════════════════ Presentación de equipos ═══════════════════════ */
+.intro {
+  position: absolute; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  padding: calc(20px + var(--safe-top)) calc(24px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(24px + var(--safe-left));
+  background: radial-gradient(ellipse at center, rgba(6, 10, 22, .82), rgba(2, 4, 10, .95));
+  pointer-events: none; animation: intro-fade .35s ease both;
+}
+.intro.hidden { display: none; }
+.intro.leaving { animation: intro-out .45s ease both; }
+.intro-head { text-align: center; display: flex; flex-direction: column; gap: 4px; }
+.intro-head span { font-size: clamp(20px, 3.4vw, 40px); font-weight: 800; letter-spacing: 6px; color: #fff; text-shadow: 0 0 24px rgba(63, 242, 255, .5); }
+.intro-head small { color: var(--dim); font-size: clamp(11px, 1.3vw, 14px); letter-spacing: 1px; }
+.intro-body.teams { display: grid; grid-template-columns: 1fr auto 1fr; gap: clamp(12px, 3vw, 48px); align-items: center; width: min(1100px, 100%); }
+.intro-body.ffa { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; width: min(1100px, 100%); }
+.intro-team { display: flex; flex-direction: column; gap: 8px; }
+.intro-team h3 { margin: 0 0 4px; font-size: clamp(14px, 2vw, 22px); letter-spacing: 5px; text-transform: uppercase; color: var(--c); text-shadow: 0 0 14px var(--c); }
+.intro-team.right h3 { text-align: right; }
+.intro-vs { font-size: clamp(28px, 5vw, 64px); font-weight: 900; color: #fff; letter-spacing: 2px; text-shadow: 0 0 30px rgba(255, 255, 255, .45); animation: vs-pulse 1s ease-in-out infinite alternate; }
+.intro-card {
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center;
+  padding: 9px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 22%, transparent), rgba(255, 255, 255, .02));
+  animation: intro-in-left .45s cubic-bezier(.2, 1.2, .4, 1) both;
+}
+.intro-card.right { animation-name: intro-in-right; background: linear-gradient(270deg, color-mix(in srgb, var(--c) 22%, transparent), rgba(255, 255, 255, .02)); }
+.intro-card.up { animation-name: intro-in-up; min-width: 160px; }
+.intro-card.me { box-shadow: 0 0 0 2px var(--c), 0 0 22px color-mix(in srgb, var(--c) 60%, transparent); }
+.intro-ship { grid-row: 1 / span 2; width: 34px; height: 34px; filter: drop-shadow(0 0 6px var(--c)); }
+.intro-name { font-weight: 800; font-size: clamp(14px, 1.8vw, 20px); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.intro-meta { font-size: 11px; color: var(--ink); }
+.intro-meta b { color: var(--c); }
+.intro-count { font-size: clamp(36px, 6vw, 72px); font-weight: 900; color: #fff; text-shadow: 0 0 24px rgba(63, 242, 255, .7); }
+@keyframes intro-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes intro-out { to { opacity: 0; transform: scale(1.04); } }
+@keyframes intro-in-left { from { opacity: 0; transform: translateX(-60px); } to { opacity: 1; transform: none; } }
+@keyframes intro-in-right { from { opacity: 0; transform: translateX(60px); } to { opacity: 1; transform: none; } }
+@keyframes intro-in-up { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: none; } }
+@keyframes vs-pulse { from { transform: scale(1); } to { transform: scale(1.12); } }
+@media (max-height: 500px) {
+  .intro { gap: 8px; }
+  .intro-card { padding: 4px 10px; }
+  .intro-ship { width: 22px; height: 22px; }
+  .intro-team { gap: 4px; }
+  .intro-count { font-size: 30px; }
+}
+.award-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mvp-card { align-self: start; min-height: 180px; }
+.help-audio { margin: 10px 0 14px; display: grid; gap: 6px; }
+.help-audio h3 { margin: 0 0 2px; }
+.help-audio label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; font-size: 12px; }
+.help-audio input[type="range"] { width: 100%; accent-color: var(--cyan); }
+.help-audio input[type="range"]:focus { outline: 3px solid var(--cyan); outline-offset: 3px; }
+#help button:focus, #help select:focus, #help summary:focus { outline: 3px solid var(--cyan); outline-offset: 3px; }

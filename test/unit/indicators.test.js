@@ -145,3 +145,28 @@ test('clear() limpia insignias y estado (cambio de pantalla / modo)', () => {
   badges.update([human('p1', 1)], 10);
   assert.ok(badges.active('p1', 10), 'tras clear vuelve a detectar el flanco');
 });
+
+test('Knockout: la gracia tras un impacto (protección estando viva) no enciende el faro', () => {
+  const badges = new SpawnBadges();
+  badges.update([human('p1', 1)], 0, 'playing');
+  badges.update([human('p1', 1, { protected: 0 })], 4000, 'playing');
+  assert.ok(!badges.active('p1', 4000), 'la primera insignia ya expiró');
+  // Recibe un impacto: sigue viva y gana protección de gracia.
+  badges.update([human('p1', 1, { protected: 0.8 })], 4100, 'playing');
+  assert.ok(!badges.active('p1', 4200), 'un impacto no es una reaparición');
+});
+
+test('una nave humana quieta vuelve a mostrar su ubicación', () => {
+  const badges = new SpawnBadges();
+  const at = (x, y, t) => badges.update([human('p1', 1, { protected: 0, x, y })], t, 'playing');
+  at(100, 100, 0);           // aparece: insignia normal (primera vez que se ve)
+  for (let t = 100; t <= 3500; t += 100) at(100 + t * 0.2, 100, t); // se mueve
+  assert.ok(!badges.active('p1', 3500), 'moviéndose no hay faro extra');
+  for (let t = 3600; t <= 5600; t += 100) at(800, 100, t);           // se detiene
+  assert.ok(!badges.active('p1', 5600), 'aún no pasa el tiempo de inactividad');
+  for (let t = 5700; t <= 6000; t += 100) at(800, 100, t);
+  assert.ok(badges.active('p1', 6000), 'quieta ~2 s → faro de ubicación');
+  const bot = new SpawnBadges();
+  for (let t = 0; t <= 9000; t += 100) bot.update([{ id: 'b1', alive: true, protected: 0, slot: null, bot: true, x: 5, y: 5 }], t, 'playing');
+  assert.ok(!bot.active('b1', 9000), 'los bots nunca');
+});

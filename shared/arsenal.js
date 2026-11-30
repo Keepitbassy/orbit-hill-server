@@ -31,7 +31,27 @@ export const ARSENAL = Object.freeze({
 
 export const SMOKE = Object.freeze({ ammo: 2, cooldown: 6, life: 6, radius: 145, range: 190, fuse: .5, maxActive: 8 });
 export const BOUNCE = Object.freeze({ range: 46, cooldown: .38, speed: 620, duration: .13 });
-export const AIM = Object.freeze({ steadySeconds: .35, maxSpeed: 220, turnSpeed: 6.5 });
+// Apuntando, la nave gira más lento para afinar el tiro (rad/s):
+//  · turnSpeed: siguiendo una dirección (ratón, stick «apunta-a»; antes 6.5).
+//  · preciseTurn: girando con stick/teclas (perfil «Giro»): MUY lento.
+export const AIM = Object.freeze({ steadySeconds: .35, maxSpeed: 220, turnSpeed: 2.4, preciseTurn: 1.1 });
+
+/**
+ * Mira del francotirador: al apuntar, una mira sale de la nave y se ALEJA con
+ * el tiempo (de `min` a `max` en `growSeconds`). Al disparar, el tiro es
+ * instantáneo (hitscan) hasta donde llegó la mira: una línea, y one shot, one
+ * kill. Sin apuntar el tiro sale a la distancia máxima (`hip`) con el daño de
+ * cadera (`ARSENAL.sniper.damageHip`): hacen falta dos.
+ */
+export const SNIPER_SIGHT = Object.freeze({ min: 70, max: 1500, growSeconds: 1.6, hip: 1500, width: 3 });
+
+/** Distancia de la mira según el tiempo apuntando (misma cuenta en cliente y servidor). */
+export function sniperSight(aimTime, aiming = true) {
+  if (!aiming) return SNIPER_SIGHT.hip;
+  // Avance a velocidad constante: así se controla la distancia soltando a tiempo.
+  const t = Math.min(1, Math.max(0, Number(aimTime) || 0) / SNIPER_SIGHT.growSeconds);
+  return SNIPER_SIGHT.min + (SNIPER_SIGHT.max - SNIPER_SIGHT.min) * t;
+}
 
 /**
  * Tope de munición por tipo. Se usa el cargador del arma como tope duro: un

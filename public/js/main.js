@@ -8,12 +8,11 @@ import {
   HILL,
   SHIP,
   BULLET,
-  SNIPER_DUEL,
   KNOCKOUT,
   TEAM_COLORS,
+  CHAOS_MIX_MODES,
   TEAM_LABEL,
   SCORE_TO_WIN,
-  NET,
   MODE_LABEL,
   MODE_OBJECTIVE,
   MODE_DEFAULT,
@@ -37,7 +36,7 @@ import { BATTLEFIELDS, coverContact } from '/shared/battlefield.js';
 import { sanitizeName, sanitizeRoomCode, modeInfo, listModes } from '/shared/rules.js';
 import { SpawnBadges } from '/shared/indicators.js';
 import { ARCADE2, BOSSES, UPGRADES, waveInfo } from '/shared/arcade2.js';
-import { MAYHEM, MAYHEM_BUFFS, MAYHEM_EVENTS, mayhemSpeed, shipScale } from '/shared/mayhem.js';
+import { MAYHEM_BUFFS, MAYHEM_EVENTS, mayhemSpeed } from '/shared/mayhem.js';
 import { Net } from './net.js';
 import { Sfx } from './audio.js';
 import { Particles, Shake } from './fx.js';
@@ -45,6 +44,7 @@ import { Renderer } from './render.js';
 import { Controller } from './gamepad.js';
 import { GAMEPAD_PROFILES, loadGamepadProfile, saveGamepadProfile, gamepadProfile, profileControls } from './gamepad-profiles.js';
 import { TouchController } from './touch.js';
+import { couch, drawQr, joinUrl, keepAwake, PadPilots, resolveJoinBase } from './couch.js';
 import {
   ARENAS,
   CAMERA_MODE_HINT,
@@ -55,7 +55,6 @@ import {
   ZOOM_PRESETS,
   arenaDims,
   arenaText,
-  cameraModeLabel,
   createRoomOptions,
   defaultCameraPrefs,
   hillSecondsLabel,
@@ -109,7 +108,6 @@ import {
   intentDigest,
   keyFlankAction,
   modelMeta,
-  modelPreviewSvg,
   resolveFlightIntent,
   sanitizeBattlefieldChoice,
   sanitizeModelChoice,
@@ -125,7 +123,6 @@ import {
 } from './motion.js';
 
 const $ = (id) => document.getElementById(id);
-const TAU = Math.PI * 2;
 const INTERP_DELAY = 95; // ms de colchón de interpolación (~2 snapshots)
 
 const el = {
@@ -290,20 +287,116 @@ let padStatus = '';
 let touchTable = false;
 let touchMode = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
 try { const savedTouch = localStorage.getItem('orbit-hill-touch'); if (savedTouch !== null) touchMode = savedTouch === '1'; } catch { /* private mode */ }
+// Modo local: la pantalla TV nunca usa táctil; el celular que entra por QR, siempre.
+if (couch.tv) touchMode = false;
+else if (couch.joinCode) touchMode = true;
+// Modo mando del celular (pantalla completa de controles en partida).
+let padMode = couch.padDefault;
+try { const savedPad = localStorage.getItem('orbit-hill-padmode'); if (savedPad !== null && !couch.joinCode) padMode = savedPad === '1'; } catch { /* private mode */ }
+const padPilots = new PadPilots({ tactical: () => state.tactical, onChange: (rows) => renderCouchPads(rows) });
 const touch = new TouchController({
   root: $('touch-controls'), stick: $('touch-stick'), knob: $('touch-knob'),
   buttons: { fire: $('touch-fire'), boost: $('touch-boost'), brake: $('touch-brake') },
   onGesture: () => sfx.unlock(),
 });
 $('touch-toggle').checked = touchMode;
+/** Con qué juega este cliente (se muestra en la presentación de equipos). */
+function inputDevice() {
+  if (couch.tv) return 'kb';
+  if (touchMode) return 'touch';
+  return state.padActive ? 'pad' : 'kb';
+}
+
+function padModeActive() {
+  return padMode && touchMode && !couch.tv && state.screen === 'playing' && !state.spectator;
+}
 function updateTouchLayout() {
-  document.documentElement.classList.toggle('touch-mode', touchMode);
-  document.documentElement.classList.toggle('in-game', state.screen === 'playing');
-  show($('touch-controls'), touchMode && state.screen === 'playing');
+  const root = document.documentElement;
+  root.classList.toggle('touch-mode', touchMode);
+  root.classList.toggle('in-game', state.screen === 'playing');
+  root.classList.toggle('tv-mode', couch.tv);
+  root.classList.toggle('pad-mode', padMode && touchMode && !couch.tv);
+  show($('touch-controls'), touchMode && state.screen === 'playing' && !state.spectator);
+  show($('pad-view-toggle'), touchMode && !padMode && !couch.tv && state.screen === 'playing');
+  keepAwake(padModeActive());
+  renderCouchPanel();
   renderer.resize();
 }
+function setPadMode(on) {
+  padMode = !!on;
+  try { localStorage.setItem('orbit-hill-padmode', padMode ? '1' : '0'); } catch { /* private mode */ }
+  touch.clear();
+  updateTouchLayout();
+}
+$('pad-view-btn').addEventListener('click', () => setPadMode(false));
+$('pad-view-toggle').addEventListener('click', () => setPadMode(true));
+
+// ── Modo TV: QR + lista de mandos ──
+let couchQrSig = '';
+function renderCouchPanel() {
+  const panel = $('couch-panel');
+  const on = couch.tv && !!state.code && state.screen !== 'menu';
+  show(panel, on);
+  if (!on) return;
+  $('couch-code').textContent = state.code;
+  const sig = state.code;
+  if (sig === couchQrSig) return;
+  couchQrSig = sig;
+  resolveJoinBase().then(({ base, note }) => {
+    if (couchQrSig !== sig) return;
+    panel.classList.toggle('no-url', !base);
+    $('couch-note').textContent = note || 'Mandos en esta pantalla (perfil Assteroids · Giro): ✕/A para unirte · stick izq. mueve, stick der. gira, LT apunta, RT dispara, LB propulsa · Share/View sale (en la sala).';
+    if (!base) { $('couch-url').textContent = ''; return; }
+    const url = joinUrl(base, state.code);
+    $('couch-url').textContent = url.replace(/^https?:\/\//, '');
+    drawQr($('couch-qr'), url);
+  });
+}
+function renderCouchPads(rows) {
+  const list = $('couch-pads');
+  if (!list) return;
+  list.innerHTML = rows.map((r) => `<li class="${r.joined ? 'joined' : ''}">🎮 ${escapeHtml(r.family)} · ${
+    r.joined ? `${escapeHtml(r.name)} (${escapeHtml(r.status)})` : r.supported ? 'pulsa ✕/A para unirte' : 'sin mapa estándar'}</li>`).join('');
+}
+
+// ── Celular en modo mando: color, vida y aviso de golpe ──
+let padBarAcc = 0;
+let padLastHp = null;
+let padLastAlive = null;
+let padSpawnUntil = 0;
+function updatePadBar(dt, view) {
+  padBarAcc += dt;
+  if (padBarAcc < 0.08) return;
+  padBarAcc = 0;
+  const me = view?.players?.find((p) => p.id === state.selfId);
+  const meta = state.roster.get(state.selfId);
+  const color = meta?.color ?? TEAM_COLORS[state.team] ?? '#3ff2ff';
+  const controls = $('touch-controls');
+  document.documentElement.style.setProperty('--pad-color', color);
+  $('pad-name').textContent = meta?.name ?? state.name;
+  const hp = me ? clamp(me.hp, 0, 100) : 0;
+  $('pad-hp').style.width = `${me?.alive ? hp : 0}%`;
+  $('pad-status').textContent = !me ? '' : me.downed ? 'DERRIBADO' : !me.alive ? 'REAPARECIENDO' : `${me.kills ?? 0} bajas · ${net.ping || '—'} ms`;
+  controls.classList.toggle('down', !!me && (!me.alive || me.downed));
+  if (me && padLastHp !== null && me.hp < padLastHp - 0.5) {
+    controls.classList.add('hit');
+    setTimeout(() => controls.classList.remove('hit'), 140);
+  }
+  padLastHp = me ? me.hp : null;
+  // Al reaparecer el celular parpadea con el color de la nave: busca la flecha.
+  const alive = !!me?.alive && !me?.downed;
+  if (alive && padLastAlive === false) {
+    controls.classList.remove('spawn');
+    void controls.offsetWidth;
+    controls.classList.add('spawn');
+    padSpawnUntil = performance.now() + 2200;
+  }
+  if (performance.now() < padSpawnUntil) $('pad-status').textContent = '¡REAPARECISTE! Busca la flecha ▼';
+  else controls.classList.remove('spawn');
+  padLastAlive = me ? alive : null;
+}
 function flightBlocked() {
-  return state.screen !== 'playing' || document.hidden || !document.hasFocus() || !net.connected ||
+  return state.spectator || state.screen !== 'playing' || document.hidden || !document.hasFocus() || !net.connected ||
     !el.help.classList.contains('hidden') || !el.scoreboard.classList.contains('hidden') ||
     isTypingTarget(document.activeElement);
 }
@@ -334,11 +427,12 @@ function clearFlightInput() {
   padTactical = { dash: 0, interact: false };
 }
 
-function setCameraMode(mode, { announce = true } = {}) {
+function setCameraMode(mode, { announce = true, persist = true } = {}) {
   const next = normalizeCameraMode(mode, cameraPrefs.mode);
   if (next === cameraPrefs.mode) return;
   cameraPrefs.mode = next;
-  saveCameraPrefs(storage, cameraPrefs);
+  // La pantalla TV fuerza la arena completa sin pisar la preferencia guardada.
+  if (persist) saveCameraPrefs(storage, cameraPrefs);
   renderer.setCameraMode(next);
   if (announce) toast(`Cámara: ${CAMERA_MODE_LABEL[next]}${next === 'follow' ? ` · ${zoomLabel(cameraPrefs.zoom)}` : ''}`, 1700);
   syncCameraUi();
@@ -764,6 +858,7 @@ const state = {
   selfTac: null,            // fila táctica propia (armas, munición, rebote, humo)
   tacticalUiOn: null,       // última visibilidad tácita aplicada al DOM
   padActive: false,         // hay un mando estándar en uso (para la pista)
+  spectator: false,         // esta pantalla es la TV del modo local (sin nave)
 };
 
 // ─────────────────────────────────────────────────────────── utilidades UI
@@ -967,7 +1062,8 @@ const modeList = () => {
 };
 
 function modeChipText(mode) {
-  return (MODE_LABEL[mode] ?? mode).toUpperCase();
+  const base = (MODE_LABEL[mode] ?? mode).toUpperCase();
+  return state.chaosMix && CHAOS_MIX_MODES.includes(mode) ? `${base} + CAOS` : base;
 }
 
 /** Botones de modo reutilizados por el menú y el lobby. */
@@ -1064,6 +1160,7 @@ function renderHelpMode() {
 
 // ───────────────────────────────────────────────────────────── menú / sala
 function applyRoster(msg) {
+  state.lastRoster = msg;
   state.roster = new Map(msg.players.map((p) => [p.id, p]));
   state.host = msg.host;
   state.phase = msg.phase;
@@ -1084,6 +1181,40 @@ function applyRoster(msg) {
 
   renderLobbyModeUI(isHost, msg.phase);
   state.arcadeEndless = msg.arcadeEndless === true;
+  state.chaosMix = msg.chaosMix === true;
+  // Formato 1v1…4v4 y bots (no aplica en arcade cooperativo).
+  const sizeRow = $('roster-size-row');
+  if (sizeRow) {
+    const ffa = state.mode === 'ffa' || state.mode === 'stocks';
+    const applies = state.mode !== 'arcade' && Number.isInteger(msg.teamSize);
+    show(sizeRow, applies);
+    if (applies) {
+      const sel = $('team-size-select');
+      for (const opt of sel.options) opt.textContent = ffa ? `${opt.value * 2} pilotos` : `${opt.value} vs ${opt.value}`;
+      sel.value = String(msg.teamSize);
+      sel.disabled = !isHost;
+      $('bots-toggle').checked = msg.botsOn !== false;
+      $('bots-toggle').disabled = !isHost;
+      $('roster-size-note').textContent = msg.botsOn === false
+        ? 'Solo personas: los huecos quedan vacíos.'
+        : ffa ? `Los bots completan hasta ${msg.teamSize * 2} naves.` : `Los bots completan hasta ${msg.teamSize} por equipo.`;
+    }
+  }
+  show($('rematch-force-btn'), isHost);
+  show($('rematch-btn'), !state.spectator);
+  $('rematch-force-btn').classList.toggle('ghost', !state.spectator);
+  $('rematch-force-btn').textContent = state.spectator ? 'Revancha' : 'Revancha ya (anfitrión)';
+  if (couch.tv) {
+    show($('tv-play-box'), state.phase === 'lobby' || state.phase === 'ended');
+    $('tv-play-btn').textContent = state.spectator ? '⌨️ Jugar también en esta pantalla' : '👁 Dejar de jugar (solo mirar)';
+    show($('tv-play-name'), state.spectator);
+  }
+  const mixRow = $('chaos-mix-row');
+  if (mixRow) {
+    show(mixRow, CHAOS_MIX_MODES.includes(state.mode));
+    $('chaos-mix-toggle').checked = state.chaosMix;
+    $('chaos-mix-toggle').disabled = !isHost;
+  }
   const endlessRow = $('endless-row');
   if (endlessRow) {
     show(endlessRow, state.mode === 'arcade');
@@ -1362,7 +1493,7 @@ net.on('open', () => {
   if (state.reconnectCode) {
     const code = state.reconnectCode;
     state.reconnectCode = null;
-    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model });
+    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, spectate: couch.tv || undefined, dev: inputDevice() });
     return;
   }
   if (pendingAction) {
@@ -1382,6 +1513,7 @@ net.on('closed', ({ manual }) => {
 });
 
 net.on('error', (msg) => {
+  if (state.screen === 'menu' && couch.joinCode) showError($('couch-error'), msg.message ?? 'Error');
   if (state.screen === 'menu') showError(el.menuError, msg.message ?? 'Error');
   else if (state.screen === 'lobby') showError(el.lobbyError, msg.message ?? 'Error');
   else toast(msg.message ?? 'Error');
@@ -1393,6 +1525,9 @@ net.on('error', (msg) => {
 
 net.on('welcome', (msg) => {
   state.selfId = msg.id;
+  state.spectator = msg.spectator === true;
+  if (state.spectator) setCameraMode('overview', { announce: false, persist: false });
+  document.documentElement.classList.toggle('tv-playing', couch.tv && !state.spectator);
   state.team = msg.team;
   state.code = msg.code;
   state.host = msg.host;
@@ -1402,7 +1537,7 @@ net.on('welcome', (msg) => {
   clearError(el.menuError);
   sfx.unlock();
   setScreen('lobby');
-  const where = msg.teamBased ? `equipo ${TEAM_LABEL[msg.team] ?? msg.team}` : TEAM_LABEL[msg.team] ?? msg.team;
+  const where = state.spectator ? 'pantalla TV' : msg.teamBased ? `equipo ${TEAM_LABEL[msg.team] ?? msg.team}` : TEAM_LABEL[msg.team] ?? msg.team;
   toast(`Sala ${msg.code} · ${MODE_LABEL[state.mode] ?? state.mode} · ${where} · ${battlefieldMeta(state.battlefield).label}`);
 });
 
@@ -1433,6 +1568,7 @@ net.on('snap', (snap) => {
   // de si estamos en partida o entre partidas.
   const phaseChanged = !!snap.ph && snap.ph !== state.phase;
   if (snap.ph) state.phase = snap.ph;
+  updateIntro(snap, phaseChanged);
   // El mapa de la partida es autoridad del servidor: si cambia, se limpia todo.
   applySnapshotBattlefield(snap.tac?.map);
   // world/settings/hill iguales en todo snapshot: si cambian, se limpia el estado.
@@ -1521,6 +1657,9 @@ function showEndScreen(snap) {
     title.textContent = '¡Victoria de tu equipo!';
     title.style.color = TEAM_COLORS[mine] ?? '#d8ecff';
     sfx.win();
+  } else if (!winner) {
+    title.textContent = 'Fin de la partida';
+    title.style.color = '#d8ecff';
   } else {
     title.textContent = `Ganó el equipo ${TEAM_LABEL[winner] ?? winner}`;
     title.style.color = TEAM_COLORS[winner] ?? '#d8ecff';
@@ -1530,8 +1669,93 @@ function showEndScreen(snap) {
   const target = mode === 'tdm' ? 25 : mode === 'ffa' ? 15 : mode === 'chaos' ? 30 : SCORE_TO_WIN;
   $('end-sub').textContent = endSubtitle(snap, mode, target);
   el.endMode.textContent = `${MODE_LABEL[mode] ?? mode} · ${MODE_OBJECTIVE[mode] ?? ''}`;
+  renderAwards(snap.aw ?? state.latest?.aw ?? null);
   renderScoreboard();
   setScreen('ended');
+}
+
+// ── Presentación de equipos (estilo CoD/Gears) durante la cuenta atrás ──
+const DEVICE_ICON = { pad: '🎮', touch: '📱', kb: '⌨️', bot: '🤖' };
+const DEVICE_LABEL = { pad: 'mando', touch: 'celular', kb: 'teclado', bot: 'bot' };
+const shipGlyph = (color) => `<svg viewBox="0 0 40 40" class="intro-ship" aria-hidden="true"><path d="M20 3 L35 35 L20 27 L5 35 Z" fill="${color}22" stroke="${color}" stroke-width="2.6" stroke-linejoin="round"/></svg>`;
+function introCard(p, i, side) {
+  const color = p.color ?? TEAM_COLORS[p.team] ?? '#9fc4ff';
+  const dev = p.dev ?? (p.bot ? 'bot' : 'kb');
+  const slot = Number.isInteger(p.slot) ? `${p.slot}P` : '';
+  return `<div class="intro-card ${side} ${p.id === state.selfId ? 'me' : ''}" style="--c:${escapeHtml(color)};animation-delay:${0.15 + i * 0.12}s">
+    ${shipGlyph(escapeHtml(color))}
+    <span class="intro-name">${escapeHtml(p.name)}${p.id === state.selfId ? ' <span class="you">TÚ</span>' : ''}</span>
+    <span class="intro-meta">${slot ? `<b>${slot}</b> · ` : ''}${DEVICE_ICON[dev] ?? ''} ${DEVICE_LABEL[dev] ?? ''}</span>
+  </div>`;
+}
+let introRound = null;
+function updateIntro(snap, phaseChanged) {
+  const box = $('intro');
+  if (!box) return;
+  const counting = snap.ph === 'countdown';
+  if (!counting) {
+    if (!box.classList.contains('hidden') && !box.classList.contains('leaving')) {
+      box.classList.add('leaving');
+      window.setTimeout(() => { box.classList.add('hidden'); box.classList.remove('leaving'); }, 450);
+    }
+    return;
+  }
+  $('intro-count').textContent = String(Math.max(1, Math.ceil(snap.cd ?? 1)));
+  const round = `${state.code}:${snap.rn ?? 0}`;
+  if (!phaseChanged && introRound === round) return;
+  introRound = round;
+  const players = [...state.roster.values()].filter((p) => p.team);
+  const mode = snap.gm ?? state.mode;
+  const teamBased = !['ffa', 'chaos', 'stocks', 'arcade'].includes(mode) && players.some((p) => p.team === 'cyan' || p.team === 'coral');
+  $('intro-mode').textContent = `${MODE_LABEL[mode] ?? mode}${state.chaosMix && CHAOS_MIX_MODES.includes(mode) ? ' + CAOS' : ''}`;
+  $('intro-sub').textContent = MODE_OBJECTIVE[mode] ?? '';
+  const order = (a, b) => (a.bot - b.bot) || ((a.slot ?? 99) - (b.slot ?? 99));
+  if (teamBased) {
+    const col = (team, side) => `<div class="intro-team ${side}" style="--c:${TEAM_COLORS[team]}">
+      <h3>${TEAM_LABEL[team] ?? team}</h3>
+      ${players.filter((p) => p.team === team).sort(order).map((p, i) => introCard(p, i, side)).join('')}
+    </div>`;
+    $('intro-body').className = 'intro-body teams';
+    $('intro-body').innerHTML = `${col('cyan', 'left')}<div class="intro-vs">VS</div>${col('coral', 'right')}`;
+  } else {
+    $('intro-body').className = 'intro-body ffa';
+    $('intro-body').innerHTML = players.sort(order).map((p, i) => introCard(p, i, 'up')).join('');
+  }
+  box.classList.remove('hidden', 'leaving');
+}
+
+const AWARD_ICON = { sniper: '🎯', multi: '💥', streak: '🔥', rescue: '🛟', hill: '👑', damage: '⚔️', deaths: '🧲' };
+function awardValue(a) {
+  switch (a.k) {
+    case 'sniper': return `baja a ${a.v} de distancia`;
+    case 'multi': return `${a.v} bajas en segundos`;
+    case 'streak': return `${a.v} bajas sin caer`;
+    case 'rescue': return `${a.v} ${a.v === 1 ? 'rescate' : 'rescates'}`;
+    case 'hill': return `${a.v} s en la colina`;
+    case 'damage': return `${a.v} de daño`;
+    case 'deaths': return `${a.v} muertes (¡gracias por participar!)`;
+    default: return String(a.v ?? '');
+  }
+}
+/** MVP, jugada de la partida y premios en la pantalla final. */
+function renderAwards(aw) {
+  const box = $('end-awards');
+  if (!box) return;
+  const has = !!aw && (aw.mvp || aw.list?.length);
+  show(box, has);
+  if (!has) return;
+  const tag = (a) => `<b style="color:${escapeHtml(a.c ?? '#d8ecff')}">${escapeHtml(a.n ?? '???')}</b>${a.bot ? ' <span class="dim">🤖</span>' : ''}${a.id === state.selfId ? ' <span class="you">TÚ</span>' : ''}`;
+  const m = aw.mvp;
+  $('mvp-card').innerHTML = m ? `
+    <span class="mvp-label">⭐ MVP</span>
+    <span class="mvp-name" style="color:${escapeHtml(m.c ?? '#fff')};text-shadow:0 0 18px ${escapeHtml(m.c ?? '#fff')}">${escapeHtml(m.n)}${m.bot ? ' 🤖' : ''}</span>
+    <span class="mvp-stats">${m.kills} bajas · ${m.deaths} muertes · ${m.damage} daño${m.rescues ? ` · ${m.rescues} rescates` : ''}${m.hill ? ` · ${m.hill} s colina` : ''}</span>
+    <span class="mvp-score">${m.score} pts</span>` : '<span class="dim">Sin MVP esta vez</span>';
+  const play = aw.play;
+  show($('award-play'), !!play);
+  if (play) $('award-play').innerHTML = `<span class="award-kicker">Jugada de la partida</span>${AWARD_ICON[play.k] ?? '✨'} ${escapeHtml(play.label)} · ${tag(play)} <span class="dim">(${escapeHtml(awardValue(play))})</span>`;
+  $('award-list').innerHTML = (aw.list ?? []).map((a) => `
+    <li><span class="award-icon">${AWARD_ICON[a.k] ?? '🏅'}</span><span class="award-title">${escapeHtml(a.label)}</span><span class="award-who">${tag(a)}</span><small class="dim">${escapeHtml(awardValue(a))}</small></li>`).join('');
 }
 
 function endSubtitle(snap, mode, target) {
@@ -1720,7 +1944,7 @@ function handleEvents(snap) {
       }
       case 'rail': {
         const color = state.roster.get(ev.id)?.color ?? '#9ff0ff';
-        fxState.rails.push({ ax: ev.ax, ay: ev.ay, bx: ev.bx, by: ev.by, w: ev.w ?? 16, color, t: 0.4 });
+        fxState.rails.push({ ax: ev.ax, ay: ev.ay, bx: ev.bx, by: ev.by, w: ev.sn ? 5 : ev.w ?? 16, color, t: 0.4 });
         if (nearMe(ev.ax, ev.ay, 500)) shake.add(ev.id === state.selfId ? 3 : 1.5);
         break;
       }
@@ -1776,11 +2000,17 @@ function handleEvents(snap) {
       case 'multi': {
         const label = ev.n >= 4 ? '¡MASACRE!' : ev.n === 3 ? '¡TRIPLE!' : '¡DOBLE!';
         if (ev.id === state.selfId) { sfx.streak(ev.n); chaosBanner(label, `${ev.n} bajas seguidas`, 'multi'); }
+        else if (couch.tv) { sfx.streak(ev.n); chaosBanner(label, `${playerName(ev.id)} · ${ev.n} bajas seguidas`, 'multi'); }
         else addKillFeed(`${playerName(ev.id)} · ${label.replace(/[¡!]/g, '')}`, state.roster.get(ev.id)?.team);
         break;
       }
+      case 'longshot':
+        if (ev.id === state.selfId || couch.tv) chaosBanner('¡TIRO LARGUÍSIMO!', `${playerName(ev.id)} · ${ev.d} de distancia`, 'streak');
+        else addKillFeed(`${playerName(ev.id)} · tiro de ${ev.d}`, state.roster.get(ev.id)?.team);
+        break;
       case 'streak':
         if (ev.id === state.selfId) { sfx.streak(3); chaosBanner('¡EN RACHA!', `${ev.n} bajas sin caer`, 'streak'); }
+        else if (couch.tv) chaosBanner('¡EN RACHA!', `${playerName(ev.id)} · ${ev.n} bajas sin caer`, 'streak');
         else addKillFeed(`${playerName(ev.id)} está en racha (${ev.n})`, state.roster.get(ev.id)?.team);
         break;
       case 'bounty':
@@ -2263,7 +2493,37 @@ function sendInput(now, input) {
   dashActions.commitWire(wire);
 }
 
-function updateController(now) {
+/**
+ * Control más cercano a `from` en la dirección pedida, por posición en
+ * pantalla: se exige avanzar en ese eje y se penaliza el desvío lateral.
+ */
+function spatialNext(from, items, dir) {
+  const r = from.getBoundingClientRect();
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  let best = null;
+  let bestScore = Infinity;
+  for (const el of items) {
+    if (el === from) continue;
+    const q = el.getBoundingClientRect();
+    const qx = q.left + q.width / 2;
+    const qy = q.top + q.height / 2;
+    const dx = qx - cx;
+    const dy = qy - cy;
+    let main;
+    let side;
+    if (dir === 'up') { main = -dy; side = Math.abs(dx); if (q.bottom > r.top + 2) continue; }
+    else if (dir === 'down') { main = dy; side = Math.abs(dx); if (q.top < r.bottom - 2) continue; }
+    else if (dir === 'left') { main = -dx; side = Math.abs(dy); if (q.right > r.left + 2 || Math.abs(dy) > Math.max(r.height, q.height)) continue; }
+    else { main = dx; side = Math.abs(dy); if (q.left < r.right - 2 || Math.abs(dy) > Math.max(r.height, q.height)) continue; }
+    if (main <= 0) continue;
+    const score = main + side * 2.5;
+    if (score < bestScore) { bestScore = score; best = el; }
+  }
+  return best;
+}
+
+function updateController(now, { suppressConfirm = false, menuOnly = false } = {}) {
   const pad = controller.poll(now);
   state.pad = pad;
   state.padActive = !!(pad.connected && pad.supported);
@@ -2293,6 +2553,7 @@ function updateController(now) {
   const helpOpen = !el.help.classList.contains('hidden');
   if (pad.pressed.menu) {
     if (state.screen === 'lobby' && !helpOpen && !$('start-btn').disabled) $('start-btn').click();
+    else if (state.screen === 'ended' && !$('rematch-force-btn').classList.contains('hidden')) $('rematch-force-btn').click();
     else if (state.screen === 'playing' || helpOpen) show(el.help, !helpOpen);
   }
   if (pad.pressed.back && helpOpen) show(el.help, false);
@@ -2303,19 +2564,44 @@ function updateController(now) {
   if (overlay) {
     controller.suppressGameplay();
     // En menús ✕/A confirma y NUNCA dispara ni rebota.
-    const buttons = [...overlay.querySelectorAll('button')].filter(b => !b.disabled && b.getClientRects().length);
-    if (pad.move && buttons.length) {
+    // Se navega por botones, listas (formato, mapa…) y casillas (bots, + Caos).
+    // Lo que está dentro de un <details> cerrado no se puede enfocar: se salta
+    // (su <summary> sí, para abrirlo con ✕/A).
+    const buttons = [...overlay.querySelectorAll('button, select, input[type="checkbox"], input[type="range"], summary')]
+      .filter(b => !b.disabled && b.getClientRects().length && (b.tagName === 'SUMMARY' || !b.closest('details:not([open])')));
+    // ←→ sobre un deslizador (volumen) lo ajustan en vez de moverse.
+    const slider = document.activeElement?.type === 'range' && buttons.includes(document.activeElement) ? document.activeElement : null;
+    if (slider && (pad.nav === 'left' || pad.nav === 'right')) {
+      const step = Math.max(1, Math.round((Number(slider.max) - Number(slider.min)) / 20));
+      slider.value = String(Number(slider.value) + (pad.nav === 'right' ? step : -step));
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if ((pad.nav || pad.move) && buttons.length) {
       const index = buttons.indexOf(document.activeElement);
-      buttons[(index < 0 ? 0 : (index + pad.move + buttons.length) % buttons.length)].focus();
+      // Navegación espacial: ↑↓←→ van al control más cercano en esa dirección
+      // (filas de opciones, columnas…); si no hay nada, avanza en orden.
+      const next = index < 0 ? buttons[0]
+        : pad.nav ? (spatialNext(buttons[index], buttons, pad.nav) || buttons[index])
+        : buttons[(index + pad.move + buttons.length) % buttons.length];
+      next.focus();
+      next.scrollIntoView?.({ block: 'nearest' });
     }
-    if (pad.pressed.confirm) {
+    if (pad.pressed.confirm && !suppressConfirm && document.activeElement?.type !== 'range') {
       sfx.unlock();
       const focused = buttons.includes(document.activeElement) ? document.activeElement :
         overlay.querySelector('button.primary:not(:disabled)');
-      focused?.click();
+      if (focused?.tagName === 'SELECT') {
+        // ✕/A en una lista pasa a la siguiente opción.
+        focused.selectedIndex = (focused.selectedIndex + 1) % focused.options.length;
+        focused.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        focused?.click();
+      }
     }
     return;
   }
+  // Pantalla TV en partida: el mando solo abre/navega menús, nunca vuela aquí.
+  if (menuOnly) return;
   if (typing) controller.suppressGameplay();
   if (!typing && state.screen === 'playing') {
     // Override de la v0.2: en modo táctico LT apunta (no frena) y ✕/A rebota
@@ -2668,13 +2954,16 @@ function buildView(now, input = state.frameInput) {
       reviveProgress: tac.reviveProgress,
       downedHp: tac.downedHp,
       // v0.2 (aditivo): casco cosmético, puntería y munición de pad.
-      model: tac.model,
+      // El roster lleva la nave elegida en TODOS los modos (las filas tácticas
+      // solo viajan en algunos); sin roster, la del snapshot táctico.
+      model: meta?.model ?? tac.model,
       aiming: tac.aiming,
       ammoSniper: tac.ammoSniper,
       ammoBoomer: tac.ammoBoomer,
       smokeAmmo: tac.smokeAmmo,
       bounceCd: tac.bounceCd,
       aimCharge: tac.aimCharge01,
+      aimTime: tac.aimTime ?? 0,
     });
   }
 
@@ -3113,7 +3402,8 @@ function updateChaosHud(snap) {
   const chip = $('chaos-surge');
   if (!chip) return;
   const cx = snap.cx;
-  const on = state.mode === 'chaos' && Array.isArray(cx) && snap.ph === 'playing';
+  // `cx` solo viaja con reglas de Caos activas (modo Caos o «+ Caos»).
+  const on = Array.isArray(cx) && snap.ph === 'playing';
   show(chip, on);
   document.documentElement.classList.toggle('chaos-surging', on && cx[0] > 0);
   if (!on) return;
@@ -3331,14 +3621,22 @@ function frame(now) {
     autoQuality(state.fps);
   }
 
-  updateController(now);
+  if (couch.tv) {
+    // Pantalla TV: cada mando es un piloto; fuera de partida, el primer mando
+    // además navega los menús (crear sala, modo, formato, iniciar, revancha).
+    // En partida, Start abre/cierra los ajustes y mientras están abiertos los
+    // mandos no vuelan (el primero navega el menú).
+    const helpOpen = !el.help.classList.contains('hidden');
+    const consumed = padPilots.poll(now, { code: state.code, live: state.screen === 'playing' && !helpOpen });
+    updateController(now, { suppressConfirm: consumed, menuOnly: state.screen === 'playing' });
+  } else updateController(now);
   updateTouch();
   // MUESTREO ÚNICO por frame: el mismo objeto alimenta la predicción, el
   // apuntado local y el envío (nunca se consume dos veces el mismo flanco).
   const live = state.screen === 'playing' || state.screen === 'ended';
   const input = live ? currentInput() : sanitizeInputIntent({ weapon: state.tactical ? state.weapon : 'auto', model: state.model });
   state.frameInput = input;
-  if (live) sendInput(now, input);
+  if (live && !state.spectator) sendInput(now, input);
 
   const view = buildView(now, input) ?? state.view;
   shake.update(dt);
@@ -3349,7 +3647,11 @@ function frame(now) {
   stepFx(slow ? dt * 0.3 : dt);
   pollUpgradePad();
 
-  if (view) {
+  const padView = padModeActive();
+  if (padView) {
+    // Modo mando: el juego se ve en la pantalla grande; aquí no se dibuja nada.
+    updatePadBar(dt, view);
+  } else if (view) {
     renderer.draw(view, {
       dt,
       particles,
@@ -3382,8 +3684,8 @@ $('create-btn').addEventListener('click', () => {
   const selectedMode = el.modeButtons.querySelector('button.selected')?.dataset.mode ?? state.createMode;
   state.createMode = selectedMode;
   whenConnected(() => net.send({
-    t: 'create', name, team: state.preferredTeam, mode: selectedMode,
-    battlefield, model: state.model, ...room,
+    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(),
+    battlefield, model: state.model, ...room, ...(couch.tv ? { spectate: true } : {}),
   }));
 });
 
@@ -3398,7 +3700,7 @@ $('join-btn').addEventListener('click', () => {
   saveName(name);
   sfx.unlock();
   clearError(el.menuError);
-  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model }));
+  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, dev: inputDevice() }));
 });
 
 for (const btn of document.querySelectorAll('#team-picker .team-btn')) {
@@ -3424,6 +3726,34 @@ $('start-btn').addEventListener('click', () => {
   sfx.ui();
 });
 
+$('rematch-force-btn').addEventListener('click', () => {
+  net.send({ t: 'rematch', force: true });
+  sfx.ui();
+});
+$('team-size-select').addEventListener('change', (event) => {
+  net.send({ t: 'roster_size', teamSize: Number(event.target.value) });
+  sfx.ui();
+});
+$('bots-toggle').addEventListener('change', (event) => {
+  net.send({ t: 'roster_size', bots: event.target.checked });
+  sfx.ui();
+});
+// Modo TV: la pantalla también puede jugar (teclado y ratón) sin dejar de ser anfitriona.
+$('tv-play-name').value = state.name === 'Piloto' ? '' : state.name;
+$('tv-play-btn').addEventListener('click', () => {
+  const name = $('tv-play-name').value.trim();
+  if (name) { state.name = name; try { localStorage.setItem('orbit-hill-name', name); } catch { /* private mode */ } }
+  net.send({ t: 'tv_play', on: state.spectator, name: state.name, model: state.model });
+  sfx.ui();
+});
+net.on('tv_role', (msg) => {
+  state.spectator = msg.spectator === true;
+  state.team = msg.team ?? null;
+  document.documentElement.classList.toggle('tv-playing', !state.spectator);
+  toast(state.spectator ? 'Esta pantalla solo mira' : `Juegas en esta pantalla: teclado y ratón · ${TEAM_LABEL[msg.team] ?? msg.team}`);
+  if (state.lastRoster) applyRoster(state.lastRoster);
+  updateTouchLayout();
+});
 $('rematch-btn').addEventListener('click', () => {
   net.send({ t: 'rematch' });
   sfx.ui();
@@ -3431,6 +3761,9 @@ $('rematch-btn').addEventListener('click', () => {
 });
 
 function leaveRoom() {
+  padPilots.closeAll();
+  state.spectator = false;
+  document.documentElement.classList.remove('tv-playing');
   net.close();
   state.code = null;
   state.team = null;
@@ -3451,6 +3784,10 @@ el.fxVolume.addEventListener('input', () => sfx.setEffectsVolume(Number(el.fxVol
 el.musicVolume.addEventListener('input', () => sfx.setMusicVolume(Number(el.musicVolume.value) / 100));
 el.engineVolume?.addEventListener('input', () => sfx.setEngineLevel(Number(el.engineVolume.value) / 100));
 el.soundPackBtn.addEventListener('click', openSoundPack);
+$('chaos-mix-toggle')?.addEventListener('change', (event) => {
+  net.send({ t: 'chaos_mix', on: event.target.checked });
+  sfx.ui();
+});
 $('endless-toggle')?.addEventListener('change', (event) => {
   net.send({ t: 'arcade_endless', on: event.target.checked });
 });
@@ -3515,6 +3852,35 @@ buildWeaponUi();
 particles.setWorld(state.world);
 renderer.setWorld(state.world, state.hill);
 applyServerConfig({}, {});
+// Deslizadores de sonido del menú de ajustes: espejo de los del HUD.
+for (const mirror of document.querySelectorAll('input[data-mirror]')) {
+  const target = $(mirror.dataset.mirror);
+  if (!target) continue;
+  mirror.value = target.value;
+  mirror.addEventListener('input', () => {
+    target.value = mirror.value;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  target.addEventListener('input', () => { if (document.activeElement !== mirror) mirror.value = target.value; });
+}
+if (couch.tv) {
+  $('create-btn').textContent = 'Crear sala en esta pantalla';
+  setCameraMode('overview', { announce: false, persist: false });
+}
+if (couch.joinCode) {
+  document.documentElement.classList.add('via-qr');
+  $('couch-join-code').textContent = couch.joinCode;
+  el.codeInput.value = couch.joinCode;
+  $('couch-name').value = state.name;
+  $('couch-join-btn').addEventListener('click', () => {
+    el.nameInput.value = $('couch-name').value;
+    clearError($('couch-error'));
+    $('join-btn').click();
+  });
+  $('couch-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('couch-join-btn').click(); });
+  $('couch-more').addEventListener('click', () => document.documentElement.classList.toggle('couch-more'));
+}
 setScreen('menu');
 renderMenuModeUI();
 net.connect();

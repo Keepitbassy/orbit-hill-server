@@ -92,9 +92,10 @@ test('el mando v0.2 lee LT (apuntar), RT (acelerar), R1 (disparar) y A (rebote)'
   assert.equal(pad.v2.fire, true, 'R1/RB dispara');
   assert.equal(pad.buttons.bounce, true, 'A/✕ es el flanco de rebote');
   assert.equal(pad.buttons.smoke, true, 'R3 es el flanco de humo');
-  // El contrato histórico no crece: `input` (5 claves) y `tactical` (3 claves).
+  // El contrato histórico no crece: `input` (5 claves); `tactical` suma la
+  // dirección libre de la esquiva (dashX/dashY) a sus tres claves.
   assert.deepEqual(Object.keys(pad.input), ['rot', 'thrust', 'brake', 'fire', 'boost']);
-  assert.deepEqual(Object.keys(pad.tactical), ['weaponToggle', 'interact', 'dash']);
+  assert.deepEqual(Object.keys(pad.tactical), ['weaponToggle', 'interact', 'dash', 'dashX', 'dashY']);
   assert.equal(pad.input.brake, true);
   assert.equal(pad.input.fire, true, 'el disparo legacy del mando sigue ahí (A/R1)');
 });

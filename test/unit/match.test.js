@@ -54,7 +54,7 @@ test('la partida arranca en lobby y pasa por cuenta atrás hasta playing', () =>
   assert.equal(m.phase, 'countdown');
   assert.equal(m.timeLeft, MATCH_SECONDS);
   assert.equal(m.asteroids.length > 0, true, 'debe haber asteroides');
-  advance(m, 3.05);
+  advance(m, 6.05); // cuenta atrás de 6 s
   assert.equal(m.phase, 'playing');
 });
 

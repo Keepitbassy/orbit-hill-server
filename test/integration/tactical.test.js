@@ -34,7 +34,7 @@ test('LAB: ocho clientes comparten plasma, cobertura, derribo, rescate y baja fi
     const all = async predicate => Promise.all(clients.map(c => c.waitFor(msg => msg.t === 'snap' && predicate(msg))));
     const player = i => m.getPlayer(welcomes[i].id);
     const place = (p, x, y) => Object.assign(p, { x, y, vx: 0, vy: 0, angle: 0, protectUntil: 0 });
-    await pump(185);
+    await pump(365); // cuenta atrás de 6 s
     assert.equal(m.phase, 'playing');
     m.asteroids = [];
     m.respawnTimer = -1000;

@@ -727,7 +727,8 @@ test('la insignia de reaparición no borra la retícula de apuntado', () => {
   const { renderer, ctx } = newRenderer();
   // Con insignia activa (1P) el chip de arma se calla, pero apuntar se sigue viendo.
   drawFrame(renderer, citadelView({
-    players: CITADEL_VIEW.players.map((p) => (p.id === 'self' ? { ...p, aiming: true, aimCharge: 0 } : p)),
+    // (con el rifle la retícula genérica cede su sitio a la mira del francotirador)
+    players: CITADEL_VIEW.players.map((p) => (p.id === 'self' ? { ...p, aiming: true, aimCharge: 0, weapon: 'auto' } : p)),
   }));
   const texts = textsOf(ctx);
   assert.ok(texts.some((t) => t.includes('1P')), 'insignia de reaparición visible');

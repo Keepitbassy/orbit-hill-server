@@ -210,7 +210,18 @@ test('el mando conserva las cinco intenciones clásicas y añade el bloque táct
   const result = readPad(pad('Xbox Wireless Controller', [7, 5, 4], [-0.8, 0, 0]));
   assert.deepEqual(result.input, { rot: -1, thrust: true, brake: false, fire: true, boost: true },
     'input no debe ganar claves nuevas');
-  assert.deepEqual(result.tactical, { weaponToggle: false, interact: false, dash: 0 });
+  assert.deepEqual(result.tactical, { weaponToggle: false, interact: false, dash: 0, dashX: 0, dashY: 0 });
+});
+
+test('la esquiva del mando sigue la dirección del stick derecho (360°)', () => {
+  const up = readPad(pad('', [], [0, 0, 0, -0.9]));
+  assert.equal(up.tactical.dash, 1, 'stick derecho arriba también esquiva');
+  assert.ok(Math.abs(up.tactical.dashX) < 1e-9 && Math.abs(up.tactical.dashY + 1) < 1e-9, 'dirección normalizada hacia arriba');
+  const diag = readPad(pad('', [], [0, 0, -0.7, 0.7]));
+  assert.equal(diag.tactical.dash, -1);
+  assert.ok(Math.abs(Math.hypot(diag.tactical.dashX, diag.tactical.dashY) - 1) < 1e-9);
+  const idle = readPad(pad('', [], [0, 0, DASH_DEADZONE * 0.5, 0]));
+  assert.deepEqual([idle.tactical.dash, idle.tactical.dashX, idle.tactical.dashY], [0, 0, 0], 'zona muerta');
 });
 
 test('□/X cambia de arma, stick derecho esquiva y △/Y rescata (mute ya no vive ahí)', () => {

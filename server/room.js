@@ -22,6 +22,7 @@ import {
 } from '../shared/constants.js';
 import {
   sanitizeInput,
+  sanitizeName,
   sanitizeChat,
   sanitizeMode,
   sanitizeArenaSettings,
@@ -42,12 +43,15 @@ export function listBattlefields() {
 }
 
 let roomSeq = 0;
+const SPECTATOR_BLOCKED = new Set(['input', 'team', 'upgrade', 'chaos_armory']);
 
 export class Room {
   constructor(code, { rng = Math.random, mode = MODE_DEFAULT, settings = null } = {}) {
     this.code = code;
     this.id = `room-${++roomSeq}`;
     this.clients = new Map();   // id de jugador humano -> cliente
+    // Pantallas espectadoras (modo TV): reciben todo pero no ocupan nave.
+    this.spectators = new Map(); // id de espectador -> cliente
     // `settings` es opcional: sin él la sala conserva el comportamiento
     // histórico (arena clásica 1800×1200 y colina cada 45 s).
     // En este PROTOTIPO la sala activa el perfil táctico por defecto: el
@@ -125,7 +129,23 @@ export class Room {
   }
 
   isEmpty() {
-    return this.clients.size === 0;
+    return this.clients.size === 0 && this.spectators.size === 0;
+  }
+
+  /**
+   * Modo TV: una pantalla se une como espectadora. Ve la partida completa y
+   * puede ser anfitriona (elige modo/mapa e inicia), pero no tiene nave.
+   */
+  addSpectator(client) {
+    if (this.spectators.has(client.playerId) || this.clients.has(client.playerId)) return { ok: false, reason: 'ya_en_sala' };
+    if (this.spectators.size >= 4) return { ok: false, reason: 'sala_llena' };
+    client.spectator = true;
+    client.roomCode = this.code;
+    client.team = null;
+    client.slot = null;
+    this.spectators.set(client.playerId, client);
+    if (!this.hostId) this.hostId = client.playerId;
+    return { ok: true, team: null };
   }
 
   /**
@@ -145,7 +165,7 @@ export class Room {
     } else if (mode === 'ffa' || mode === 'stocks') {
       // Cada piloto ocupa su propia faccion; si la sala esta llena de bots,
       // el recien llegado toma el puesto de uno de ellos.
-      if (this.match.list().length >= MAX_HUMANS_PER_ROOM) this.match.removeAnyBot();
+      if (this.match.list().length >= this.match.teamSize * 2) this.match.removeAnyBot();
       chosen = this.match.freeFfaTeam();
     } else {
       const players = this.match.list();
@@ -157,10 +177,11 @@ export class Room {
         chosen = suggestedTeam(players, null);
       }
       if (!chosen) return { ok: false, reason: 'equipo_lleno' };
-      if (this.match.listTeam(chosen).length >= TEAM_SIZE) this.match.removeBotFrom(chosen);
+      if (this.match.listTeam(chosen).length >= this.match.teamSize) this.match.removeBotFrom(chosen);
     }
 
-    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot });
+    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model });
+    if (player) player.device = client.device ?? 'kb';
     client.roomCode = this.code;
     client.team = chosen;
     client.slot = slot;
@@ -194,6 +215,16 @@ export class Room {
   }
 
   removeClient(playerId) {
+    const spectator = this.spectators.get(playerId);
+    if (spectator) {
+      this.spectators.delete(playerId);
+      spectator.roomCode = null;
+      if (this.hostId === playerId) {
+        this.hostId = this.clients.keys().next().value ?? this.spectators.keys().next().value ?? null;
+      }
+      this.broadcastRoster();
+      return true;
+    }
     const client = this.clients.get(playerId);
     if (!client) return false;
     this.clients.delete(playerId);
@@ -202,7 +233,8 @@ export class Room {
     client.slot = null;
 
     if (this.hostId === playerId) {
-      this.hostId = this.clients.keys().next().value ?? null;
+      // Con pantalla TV en la sala, la pantalla hereda el mando de la sala.
+      this.hostId = this.spectators.keys().next().value ?? this.clients.keys().next().value ?? null;
     }
     this.refillBots();
     this.broadcastRoster();
@@ -222,7 +254,7 @@ export class Room {
     const check = canChooseTeam(others, team);
     if (!check.ok) return check;
 
-    if (this.match.listTeam(team).length >= TEAM_SIZE) this.match.removeBotFrom(team);
+    if (this.match.listTeam(team).length >= this.match.teamSize) this.match.removeBotFrom(team);
     this.match.setTeam(client.playerId, team);
     client.team = team;
     this.refillBots();
@@ -351,6 +383,62 @@ export class Room {
     return true;
   }
 
+  /**
+   * Formato de la sala (anfitrión, en lobby o pausa final): naves por equipo
+   * 1-4 (1v1…4v4; en todos contra todos el doble en total) y si se rellenan
+   * los huecos con bots. Los humanos nunca se expulsan: si hay más humanos que
+   * el formato, simplemente no entran bots.
+   */
+  setRosterSize(client, msg) {
+    if (client.playerId !== this.hostId) return { ok: false, reason: 'no_eres_host' };
+    const phase = this.match.phase;
+    if (phase !== 'lobby' && phase !== 'ended') return { ok: false, reason: 'en_partida' };
+    const size = Number(msg.teamSize);
+    if (msg.teamSize !== undefined && (!Number.isInteger(size) || size < 1 || size > TEAM_SIZE)) return { ok: false, reason: 'formato_invalido' };
+    if (msg.teamSize !== undefined) this.match.teamSize = size;
+    if (typeof msg.bots === 'boolean') this.match.botsOn = msg.bots;
+    this.rebalanceTeams();
+    this.refillBots();
+    this.broadcastRoster();
+    return { ok: true };
+  }
+
+  /**
+   * Modo TV: la pantalla entra a jugar (teclado/ratón) o vuelve a solo mirar,
+   * sin perder el rol de anfitrión. Solo fuera de partida.
+   */
+  setTvPlaying(client, on, { name, model } = {}) {
+    const phase = this.match.phase;
+    if (phase !== 'lobby' && phase !== 'ended') return { ok: false, reason: 'en_partida' };
+    if (on && client.spectator) {
+      if (this.clients.size >= MAX_HUMANS_PER_ROOM) return { ok: false, reason: 'sala_llena' };
+      this.spectators.delete(client.playerId);
+      client.spectator = false;
+      if (name) client.name = name;
+      if (typeof model === 'string') client.model = model;
+      const res = this.addClient(client, { name: client.name, team: null, model });
+      if (!res.ok) {
+        client.spectator = true;
+        this.spectators.set(client.playerId, client);
+        return res;
+      }
+      this.broadcastRoster();
+      return { ok: true, spectator: false, team: res.team };
+    }
+    if (!on && !client.spectator && this.clients.has(client.playerId)) {
+      this.clients.delete(client.playerId);
+      this.match.removePlayer(client.playerId);
+      client.slot = null;
+      client.team = null;
+      client.spectator = true;
+      this.spectators.set(client.playerId, client);
+      this.refillBots();
+      this.broadcastRoster();
+      return { ok: true, spectator: true, team: null };
+    }
+    return { ok: false, reason: 'sin_cambio' };
+  }
+
   /** Voto de revancha: cuando votan todos los humanos (o el host fuerza), arranca. */
   voteRematch(client, force = false) {
     if (this.match.phase !== 'ended' && this.match.phase !== 'lobby') return false;
@@ -370,9 +458,15 @@ export class Room {
     client.send(obj);
   }
 
-  broadcast(obj, exceptId = null) {
+  broadcast(obj, exceptId = null, { snapshot = false } = {}) {
     const payload = typeof obj === 'string' ? obj : JSON.stringify(obj);
     for (const client of this.clients.values()) {
+      if (exceptId && client.playerId === exceptId) continue;
+      // Mandos ligeros (gamepads de la pantalla TV) no necesitan snapshots.
+      if (snapshot && client.lite) continue;
+      client.sendRaw(payload);
+    }
+    for (const client of this.spectators.values()) {
       if (exceptId && client.playerId === exceptId) continue;
       client.sendRaw(payload);
     }
@@ -402,14 +496,21 @@ export class Room {
         kills: p.kills,
         deaths: p.deaths,
         color: TEAM_COLORS[p.team] ?? '#9fc4ff',
+        dev: p.bot ? 'bot' : p.device ?? 'kb',
+        model: p.model,
       })),
       teams: teamCounts(players),
       maxPerTeam: info.teamBased ? TEAM_SIZE : 0,
       maxHumans: MAX_HUMANS_PER_ROOM,
+      spectators: this.spectators.size,
       target: info.target,
       timeLimit: info.timeLimit,
       arcadeLives: ARCADE.sharedLives,
       arcadeEndless: this.match.arcadeEndless === true,
+      chaosMix: this.match.chaosMix === true,
+      teamSize: this.match.teamSize,
+      botsOn: this.match.botsOn,
+      chaosOn: this.match.chaosOn,
       arcadeWaves: ARCADE.wavesToWin,
       // Indicador de perfil táctico (aditivo): la verdad del combate táctico
       // viaja igualmente en cada `snap.tac.on`.
@@ -433,6 +534,8 @@ export class Room {
   }
 
   handleMessage(client, msg) {
+    // La pantalla TV solo puede administrar la sala (modo, mapa, inicio).
+    if (client.spectator && SPECTATOR_BLOCKED.has(msg.t)) return;
     switch (msg.t) {
       case 'input': {
         const input = sanitizeInput(msg);
@@ -466,6 +569,10 @@ export class Room {
           client.send({ t: 'error', code: 'no_eres_host', message: 'Solo el anfitrión puede iniciar.' });
           return;
         }
+        if (this.clients.size === 0) {
+          client.send({ t: 'error', code: 'sin_pilotos', message: 'Aún no hay pilotos: escanea el QR o conecta un mando.' });
+          return;
+        }
         if (!this.canStart()) {
           client.send({ t: 'error', code: 'no_se_puede', message: 'La partida ya está en curso.' });
           return;
@@ -488,6 +595,30 @@ export class Room {
         this.broadcast(this.rosterPayload());
         return;
       }
+      case 'roster_size': {
+        const res = this.setRosterSize(client, msg);
+        if (!res.ok) client.send({ t: 'error', code: res.reason, message: 'Solo el anfitrión cambia el formato, fuera de partida.' });
+        return;
+      }
+      case 'tv_play': {
+        if (!client.spectator && !client.tvPlayer) return;
+        const res = this.setTvPlaying(client, msg.on === true, { name: sanitizeName(msg.name), model: msg.model });
+        if (res.ok) {
+          client.tvPlayer = !res.spectator;
+          client.send({ t: 'tv_role', spectator: res.spectator, team: res.team });
+        } else {
+          client.send({ t: 'error', code: res.reason, message: res.reason === 'en_partida' ? 'Espera a que termine la partida.' : 'No se pudo cambiar.' });
+        }
+        return;
+      }
+      case 'chaos_mix': {
+        // «+ Caos»: solo el anfitrión, solo entre partidas.
+        if (client.playerId !== this.hostId) return;
+        if (this.match.phase === 'playing' || this.match.phase === 'countdown') return;
+        this.match.chaosMix = msg.on === true;
+        this.broadcastRoster();
+        return;
+      }
       case 'chaos_armory': {
         const player = this.match.getPlayer(client.playerId);
         if (this.match.mode === 'chaos' && this.match.phase === 'playing' && player) {
@@ -506,7 +637,7 @@ export class Room {
         const player = this.match.getPlayer(client.playerId);
         const entry = {
           t: 'chat',
-          from: player?.name ?? '???',
+          from: player?.name ?? (client.spectator ? `📺 ${client.name}` : '???'),
           team: client.team,
           text,
         };
@@ -522,7 +653,11 @@ export class Room {
 
   // ------------------------------------------------------------------- loop
   tick(dt) {
+    const before = this.match.phase;
     this.match.tick(dt);
+    if (this.match.rosterDirty) { this.match.rosterDirty = false; this.broadcastRoster(); }
+    // Los mandos ligeros (sin snapshots) se enteran del fin por el roster.
+    if (before !== 'ended' && this.match.phase === 'ended') this.broadcastRoster();
     this.tickAcc += 1;
     // En lobby no hace falta estado a 20 Hz: bajamos a ~2 Hz para no inundar.
     const period = this.match.phase === 'lobby' ? TICKS_PER_SNAPSHOT * 10 : TICKS_PER_SNAPSHOT;
@@ -531,7 +666,7 @@ export class Room {
       const snap = this.match.snapshot();
       const events = this.match.drainEvents();
       const payload = { ...snap, ev: events };
-      this.broadcast(payload);
+      this.broadcast(payload, null, { snapshot: true });
       if (this.match.phase === 'ended' && this.match.endedTimer <= 0) {
         // Fin de la pausa final: la sala se queda en lobby esperando revancha.
         this.match.phase = 'lobby';

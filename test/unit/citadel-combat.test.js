@@ -17,7 +17,7 @@ import { mulberry32, torusDistance } from '../../shared/physics.js';
 import { sanitizeInput, hillMinDistance, hillBounds } from '../../shared/rules.js';
 import { sanitizeShipModel, SHIP_DEFAULT, SHIP_MODELS } from '../../shared/ships.js';
 import { coverContact, sanitizeBattlefield } from '../../shared/battlefield.js';
-import { ARSENAL, AMMO_MAX, PAD, SMOKE, BOUNCE, AIM } from '../../shared/arsenal.js';
+import { ARSENAL, AMMO_MAX, PAD, SMOKE, BOUNCE, AIM, SNIPER_SIGHT, sniperSight } from '../../shared/arsenal.js';
 import { DT, SHIP, HILL, NET } from '../../shared/constants.js';
 import { isKnownMessage, parseClientFrame } from '../../server/validate.js';
 
@@ -234,36 +234,47 @@ for (const mode of ['ffa', 'arcade']) {
 
 // ────────────────────────────────────────────────────── rifle de francotirador
 
-test('francotirador: 60 a la cadera, 110 con apuntado estable, y velocidad del contrato', () => {
+test('francotirador: tiro instantáneo hasta la mira (que se aleja al apuntar), one shot one kill', () => {
   const m = fresh('tdm');
   clearGeometry(m);
   const a = m.addPlayer('p1', { name: 'A', team: 'cyan' });
   const foe = m.addPlayer('p2', { name: 'B', team: 'coral' });
   begin(m);
 
-  const shot = (aimed) => {
+  const shot = (aimSeconds) => {
     place(a, 300, 600, 0);
     place(foe, 800, 600, Math.PI);
-    foe.hp = 300;
+    foe.hp = 100; foe.alive = true; foe.downed = false; foe.protectUntil = 0;
     m.bullets = [];
+    m.drainEvents();
     a.weapon = 'sniper';
     a.ammoSniper = AMMO_MAX.sniper;
     a.fireCd = 0;
-    m.setAiming(a, aimed, aimed ? AIM.steadySeconds + 0.01 : 0);
+    m.setAiming(a, false, 0);
+    if (aimSeconds > 0) m.setAiming(a, true, aimSeconds);
     assert.equal(m.firePlayer(a), 1);
-    const b = m.bullets[0];
-    assert.equal(b.kind, 'sniper');
-    assert.ok(
-      Math.abs(Math.hypot(b.vx, b.vy) - ARSENAL.sniper.speed) < 1e-6,
-      `velocidad ${Math.hypot(b.vx, b.vy)}`,
-    );
-    for (let i = 0; i < 40 && m.bullets.length > 0; i++) m.stepBullets(DT);
-    return 300 - foe.hp;
+    assert.equal(m.bullets.length, 0, 'sin bala: es instantáneo');
+    const rail = m.drainEvents().find((e) => e.k === 'rail' && e.sn);
+    assert.ok(rail, 'el tiro se dibuja como una línea');
+    return { rail, hit: foe.downed || !foe.alive };
   };
 
-  assert.equal(shot(false), ARSENAL.sniper.damageHip, 'disparo a la cadera');
-  assert.equal(shot(true), ARSENAL.sniper.damageAimed, 'disparo con apuntado estable');
-  assert.ok(ARSENAL.sniper.damageAimed > ARSENAL.sniper.damageHip);
+  // La mira empieza cerca y se aleja con el tiempo apuntando.
+  assert.ok(sniperSight(0) < sniperSight(0.5) && sniperSight(0.5) < sniperSight(SNIPER_SIGHT.growSeconds));
+  assert.equal(sniperSight(99), SNIPER_SIGHT.max);
+  // Sin apuntar el tiro sale a la distancia máxima; apuntando, llega hasta la mira.
+  assert.equal(SNIPER_SIGHT.hip, SNIPER_SIGHT.max);
+  // A la cadera llega igual de lejos pero hace el daño de cadera: no derriba de uno.
+  const hip = shot(0);
+  assert.equal(hip.hit, false, 'a la cadera no es one shot');
+  assert.equal(foe.hp, 100 - ARSENAL.sniper.damageHip, 'pero sí alcanza a la distancia máxima');
+  const short = shot(0.05);
+  assert.equal(short.hit, false, 'la mira todavía no llegaba');
+  assert.ok(Math.hypot(short.rail.bx - short.rail.ax, short.rail.by - short.rail.ay) < 200);
+  // Con la mira más allá del rival: cae de UN tiro.
+  const long = shot(SNIPER_SIGHT.growSeconds);
+  assert.equal(long.hit, true, 'one shot, one kill');
+  assert.ok(Math.abs(long.rail.bx - 800) < 30, 'la línea termina en el blanco');
 });
 
 test('francotirador: cadencia 1.35, 6 balas de pad y vuelta al arma base al agotarse', () => {
@@ -838,7 +849,7 @@ test('snapshot v2: tac.map, tac.wp y tac.sm con la Ciudadela más cargada', () =
   }
   assert.equal(snap.tac.ps.length, 8);
   for (const row of snap.tac.ps) {
-    assert.equal(row.length, 13);
+    assert.equal(row.length, 14);
     assert.ok(['auto', 'plasma', 'sniper', 'boomer'].includes(row[1]));
     assert.ok(SHIP_MODELS.some((s) => s.id === row[6]), `modelo ${row[6]}`);
     assert.equal(row[7], false);

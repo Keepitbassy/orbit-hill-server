@@ -494,7 +494,7 @@ test('la protección de spawn no se consume en la cuenta atrás y arranca al jug
   m.addPlayer('p1', { name: 'A', team: 'cyan' });
   m.startMatch();
   assert.equal(m.phase, 'countdown');
-  advance(m, 2.9); // casi toda la cuenta atrás de 3 s
+  advance(m, 5.9); // casi toda la cuenta atrás de 6 s
   assert.equal(m.phase, 'countdown');
   const p = m.getPlayer('p1');
   assert.ok(p.protectUntil > m.time, 'seguimos protegidos durante la cuenta atrás');

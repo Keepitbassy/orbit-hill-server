@@ -84,7 +84,8 @@ export function stepShip(ship, input, dt, world = WORLD) {
     const limit = (input.aim ? AIM.turnSpeed : SHIP.turnSpeed) * dt;
     ship.angle += clamp(angleDelta(ship.angle, input.aimAngle), -limit, limit);
   } else {
-    ship.angle += rot * SHIP.turnSpeed * dt;
+    // Apuntando (LT/R3), el giro con stick o teclas es lento y preciso.
+    ship.angle += rot * (input?.aim === true ? AIM.preciseTurn : SHIP.turnSpeed) * dt;
   }
   if (ship.angle > Math.PI) ship.angle -= Math.PI * 2;
   if (ship.angle < -Math.PI) ship.angle += Math.PI * 2;
