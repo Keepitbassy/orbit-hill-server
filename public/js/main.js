@@ -289,7 +289,7 @@ let touchMode = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').
 try { const savedTouch = localStorage.getItem('orbit-hill-touch'); if (savedTouch !== null) touchMode = savedTouch === '1'; } catch { /* private mode */ }
 // Modo local: la pantalla TV nunca usa táctil; el celular que entra por QR, siempre.
 if (couch.tv) touchMode = false;
-else if (couch.joinCode) touchMode = true;
+else if (couch.joinCode && couch.padDefault) touchMode = true;
 // Modo mando del celular (pantalla completa de controles en partida).
 let padMode = couch.padDefault;
 try { const savedPad = localStorage.getItem('orbit-hill-padmode'); if (savedPad !== null && !couch.joinCode) padMode = savedPad === '1'; } catch { /* private mode */ }
@@ -329,6 +329,8 @@ function setPadMode(on) {
   updateTouchLayout();
 }
 $('pad-view-btn').addEventListener('click', () => setPadMode(false));
+// En el celular el botón 🎮 vive en la fila de botones del HUD (no tapa la arena).
+document.querySelector('.hud-buttons')?.insertBefore($('pad-view-toggle'), $('touch-table'));
 $('pad-view-toggle').addEventListener('click', () => setPadMode(true));
 
 // ── Modo TV: QR + lista de mandos ──
@@ -3880,7 +3882,45 @@ if (couch.joinCode) {
   });
   $('couch-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('couch-join-btn').click(); });
   $('couch-more').addEventListener('click', () => document.documentElement.classList.toggle('couch-more'));
+  if (couch.invite) {
+    $('couch-join-desc').textContent = 'Te invitaron a esta sala: juegas con tu propia pantalla.';
+    $('couch-join-btn').textContent = 'Entrar a la sala';
+  }
+  // Con un nombre ya guardado se entra directo, sin tocar nada más.
+  let savedName = null;
+  try { savedName = localStorage.getItem('orbit-hill-name'); } catch { /* modo privado */ }
+  if (savedName) $('couch-join-btn').click();
 }
+
+// ── Compartir la sala: un enlace que entra directo (hoja de compartir del
+// celular, o se copia en la computadora). ──
+$('share-btn').addEventListener('click', async () => {
+  if (!state.code) return;
+  sfx.ui();
+  const { base, note } = await resolveJoinBase();
+  if (!base) { $('share-note').textContent = note; return; }
+  const url = joinUrl(base, state.code, { invite: true });
+  const input = $('share-url');
+  input.value = url;
+  show(input, true);
+  $('share-note').textContent = '';
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'Orbit Hill', text: `¡Únete a mi sala ${state.code} de Orbit Hill!`, url });
+      return;
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return; // el usuario cerró la hoja de compartir
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    $('share-note').textContent = 'Enlace copiado ✓';
+  } catch {
+    input.focus();
+    input.select();
+    $('share-note').textContent = 'Cópialo y mándalo';
+  }
+});
 setScreen('menu');
 renderMenuModeUI();
 net.connect();

@@ -24,6 +24,8 @@ export const couch = {
 };
 // Por QR se entra directo en modo mando (el jugador mira la pantalla grande).
 couch.padDefault = !!couch.joinCode && params.get('mando') !== '0';
+// Enlace de invitación (`&mando=0`): entra a jugar normal, con su propia pantalla.
+couch.invite = !!couch.joinCode && !couch.padDefault;
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -45,8 +47,8 @@ export async function resolveJoinBase() {
   }
 }
 
-export function joinUrl(base, code) {
-  return `${base}/?sala=${encodeURIComponent(code)}`;
+export function joinUrl(base, code, { invite = false } = {}) {
+  return `${base}/?sala=${encodeURIComponent(code)}${invite ? '&mando=0' : ''}`;
 }
 
 /** Pinta un QR nítido (módulos enteros) en un canvas. */
