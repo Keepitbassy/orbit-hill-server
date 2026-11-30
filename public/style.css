@@ -745,8 +745,11 @@ html.cam-follow:not(.touch-mode) #chat-box { display: none; }
    por defecto en touch-mode; aquí se mantienen compactos y translúcidos). */
 .touch-mode .weapon-seg button {
   min-height: 0; height: auto; padding: 1px 4px; font-size: 8px;
-  letter-spacing: .3px; background: rgba(4,10,22,.2);
+  letter-spacing: .3px;
 }
+/* Solo las armas NO elegidas van translúcidas: antes también la elegida, y su
+   texto oscuro quedaba invisible (una casilla vacía en el celular). */
+.touch-mode .weapon-seg button:not(.selected) { background: rgba(4,10,22,.2); }
 .touch-mode .tac-status { font-size: 9px; padding: 2px 8px; letter-spacing: .8px; }
 .touch-mode .hud-buttons { gap: 2px; }
 .touch-mode .hud-buttons button {
@@ -1302,3 +1305,82 @@ html.tv-mode button:focus, html.tv-mode select:focus, html.tv-mode input[type="c
 .help-audio input[type="range"] { width: 100%; accent-color: var(--cyan); }
 .help-audio input[type="range"]:focus { outline: 3px solid var(--cyan); outline-offset: 3px; }
 #help button:focus, #help select:focus, #help summary:focus { outline: 3px solid var(--cyan); outline-offset: 3px; }
+
+/* ═══════════════════════ v0.10.1 · HUD de celular limpio ═══════════════════════
+   En partida con controles táctiles (iPhone/Android) el HUD es UNA fila arriba:
+   marcador · reloj · vida/boost · 3 botones (🎮 mando, ≡ tabla, ? ajustes).
+   Cámara, zoom y volúmenes viven en el menú de ajustes (?), que ya los tiene.
+   Las armas van abajo al centro, entre el stick y los botones. */
+html.touch-mode.in-game #hud {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 4px calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left)); top: var(--safe-top);
+  pointer-events: none;
+}
+html.touch-mode.in-game #hud > * { pointer-events: auto; }
+html.touch-mode.in-game .hud-left { flex: none; gap: 4px; }
+html.touch-mode.in-game .score-chip { min-width: 40px; max-width: 64px; padding: 2px 5px; }
+html.touch-mode.in-game .score-chip .score-value { font-size: 16px; line-height: 1.05; }
+html.touch-mode.in-game .score-chip .team-name { font-size: 7px; }
+html.touch-mode.in-game .hud-center {
+  position: static; transform: none; flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+}
+html.touch-mode.in-game .timer { font-size: 18px; line-height: 1; }
+html.touch-mode.in-game .mode-chip, html.touch-mode.in-game .hill-state, html.touch-mode.in-game .wave-info,
+html.touch-mode.in-game .tac-status, html.touch-mode.in-game .chaos-surge {
+  font-size: 8px; line-height: 1.2; padding: 1px 6px; letter-spacing: .4px;
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  border-radius: 8px; box-shadow: none; position: static; transform: none; width: auto; height: auto;
+}
+html.touch-mode.in-game .mode-chip { display: none; }
+html.touch-mode.in-game .hud-right { flex: none; display: flex; align-items: flex-start; gap: 6px; }
+html.touch-mode.in-game .vitals { flex-direction: column; gap: 3px; padding-top: 2px; }
+html.touch-mode.in-game .vitals .tac-only { display: none !important; }
+html.touch-mode.in-game .vital-bar { width: 52px; }
+html.touch-mode.in-game .hud-buttons { gap: 4px; flex-wrap: nowrap; }
+html.touch-mode.in-game .hud-buttons > :not(#touch-table):not(#help-btn):not(#pad-view-toggle) { display: none !important; }
+html.touch-mode.in-game .hud-buttons button { width: 34px; height: 34px; min-height: 34px; padding: 0; font-size: 15px; border-radius: 9px; }
+html.touch-mode.in-game #help-btn::after { content: ''; }
+/* Botón mando ↔ juego: junto a los botones de arriba, sin tapar la arena. */
+html.touch-mode.in-game #pad-view-toggle {
+  top: calc(4px + var(--safe-top)); right: calc(86px + var(--safe-right)); left: auto; bottom: auto; transform: none;
+  height: 34px; min-height: 34px; padding: 0 9px; font-size: 12px; border-radius: 9px; z-index: 31;
+}
+/* Armas: abajo al centro, compactas. Los powerups, justo encima. */
+html.touch-mode.in-game #weapon-strip {
+  top: auto; bottom: calc(6px + var(--safe-bottom)); left: 50%; right: auto; transform: translateX(-50%);
+  padding: 0; background: none; border: 0; box-shadow: none; max-width: 46vw;
+}
+html.touch-mode.in-game #weapon-strip .vital-label, html.touch-mode.in-game #chaos-armory-btn { display: none; }
+html.touch-mode.in-game .weapon-seg { gap: 3px; flex-wrap: nowrap; }
+html.touch-mode.in-game .weapon-seg button { min-height: 28px; padding: 2px 6px; font-size: 9px; border-radius: 8px; }
+html.touch-mode.in-game .weapon-seg button:disabled { display: none; }
+html.touch-mode.in-game #self-panel { bottom: calc(40px + var(--safe-bottom)); }
+html.touch-mode.in-game .toast { top: calc(48px + var(--safe-top)); }
+/* En retrato el HUD sigue siendo una fila (más compacta). */
+@media (orientation: portrait) {
+  html.touch-mode.in-game #hud { display: flex; }
+  html.touch-mode.in-game .vital-bar { width: 40px; }
+  html.touch-mode.in-game .vital-num { display: none; }
+}
+
+/* Vida y boost apilados (el HUD táctico los pone en rejilla de 2 columnas). */
+html.touch-mode.in-game .vitals, html.touch-mode.in-game.tac-mode .vitals { display: flex !important; flex-direction: column; gap: 3px; }
+/* Botón mando ↔ juego dentro de la fila de botones (lo mueve main.js). */
+html.touch-mode.in-game .hud-buttons > #pad-view-toggle { display: inline-flex !important; align-items: center; justify-content: center; position: static; width: 34px; padding: 0; font-size: 15px; }
+html.touch-mode.in-game .hud-buttons > #pad-view-toggle.hidden { display: none !important; }
+/* Fuera de partida (sala, menú, resultados) no se muestran las armas ni el
+   panel propio: antes flotaban encima del texto de la sala. */
+html:not(.in-game) #weapon-strip, html.touch-mode:not(.in-game) #self-panel { display: none !important; }
+@media (orientation: portrait) {
+  /* En vertical no caben entre el stick y los botones: van encima de ellos. */
+  html.touch-mode.in-game #weapon-strip { bottom: calc(176px + var(--safe-bottom)); max-width: 90vw; }
+  html.touch-mode.in-game #self-panel { bottom: calc(212px + var(--safe-bottom)); }
+}
+/* Compartir la sala */
+.share-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 12px; }
+.share-row #share-btn { padding: 8px 14px; font-size: 13px; }
+.share-row #share-url { flex: 1 1 260px; min-width: 0; font-size: 12px; padding: 7px 9px; }
+.share-row #share-url.hidden { display: none; }
+.share-row small { font-size: 12px; color: var(--cyan); }
+html.tv-mode .share-row { display: none; }

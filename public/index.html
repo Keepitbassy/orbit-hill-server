@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#04060d" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Orbit Hill · Caos Orbital v0.9.0</title>
+    <title>Orbit Hill · Caos Orbital v0.10.0</title>
     <link rel="stylesheet" href="/style.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='none' stroke='%233ff2ff' stroke-width='2'/></svg>" />
   </head>
@@ -147,13 +147,13 @@
               <h1>ORBIT<span>HILL</span></h1>
               <p class="tagline">Combate arcade de asteroides · 8 modos · hasta 8 pilotos</p>
             </div>
-            <p class="lab-badge" id="lab-badge">Caos Orbital · v0.9.0</p>
+            <p class="lab-badge" id="lab-badge">Caos Orbital · v0.10.0</p>
           </header>
 
           <!-- Modo local: entrar desde el QR de la pantalla TV -->
           <section class="menu-card couch-join" id="couch-join" aria-label="Entrar a la sala de la pantalla">
             <h2 class="card-title"><span>📱</span>Sala <b id="couch-join-code">----</b></h2>
-            <p class="dim">Tu celular será el mando; mira la nave en la pantalla grande.</p>
+            <p class="dim" id="couch-join-desc">Tu celular será el mando; mira la nave en la pantalla grande.</p>
             <label class="field"><span>Tu nombre</span><input id="couch-name" maxlength="14" autocomplete="off" /></label>
             <button id="couch-join-btn" class="primary big">Entrar como mando</button>
             <button id="couch-more" class="ghost">Más opciones (nave, unirse con otro código)</button>
@@ -295,6 +295,11 @@
       <div id="lobby" class="overlay hidden">
         <div class="panel wide">
           <h2>Sala <span id="lobby-code" class="code">----</span></h2>
+          <div class="share-row">
+            <button id="share-btn" class="ghost">🔗 Compartir enlace</button>
+            <input id="share-url" class="hidden" readonly aria-label="Enlace de la sala" />
+            <small id="share-note" class="dim"></small>
+          </div>
 
           <div class="mode-row">
             <div class="mode-current">
@@ -465,7 +470,7 @@
           </div>
         </div>
       </aside>
-      <button id="pad-view-toggle" class="hidden" aria-label="Volver al mando">🎮 Mando</button>
+      <button id="pad-view-toggle" class="hidden" aria-label="Volver al mando" title="Volver al mando">🎮</button>
 
       <section id="touch-controls" class="hidden" aria-label="Controles de vuelo táctiles">
         <div id="pad-bar">
