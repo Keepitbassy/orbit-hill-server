@@ -1,0 +1,97 @@
+/* Controles táctiles v0.10.2: palanca de giro, EMPUJE, FRENO, IMPULSO, DISPARO y AUTO.
+   Se carga después de style.css y reemplaza el joystick redondo anterior. */
+.touch-stick-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: #c0e5ec; font-size: 10px; }
+/* Palanca horizontal: solo giro. */
+#touch-stick {
+  position: relative; width: 150px; height: 64px; border-radius: 32px;
+  border: 1px solid rgba(63,242,255,.7); background: rgba(63,242,255,.08);
+  opacity: .55; transition: opacity .12s ease;
+  pointer-events: auto; touch-action: none;
+}
+#touch-knob {
+  position: absolute; left: calc(50% - 25px); top: calc(50% - 25px);
+  width: 50px; height: 50px; border: 2px solid var(--cyan);
+  background: rgba(63,242,255,.14); border-radius: 50%; pointer-events: none;
+}
+.stick-turn { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 12px; font-size: 18px; pointer-events: none; }
+.stick-turn b { font-weight: 400; }
+/* Interruptor AUTO (disparo automático). */
+#touch-auto {
+  pointer-events: auto; touch-action: none; min-height: 0; min-width: 0;
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 14px;
+  font-size: 10px; letter-spacing: 1px; opacity: .6; background: rgba(4,10,22,.35);
+  border: 1px solid rgba(255,107,94,.6); color: #ffb3ab; box-shadow: none;
+}
+#touch-auto i { width: 22px; height: 12px; border-radius: 6px; background: rgba(255,255,255,.18); position: relative; transition: background .12s ease; }
+#touch-auto i::after { content: ""; position: absolute; left: 1px; top: 1px; width: 10px; height: 10px; border-radius: 50%; background: #c0e5ec; transition: transform .12s ease; }
+#touch-auto.is-on { opacity: .95; background: rgba(255,107,94,.22); color: #fff; }
+#touch-auto.is-on i { background: var(--coral); }
+#touch-auto.is-on i::after { transform: translateX(10px); background: #fff; }
+/* Derecha: IMPULSO/FRENO pequeños, EMPUJE y DISPARO grandes uno junto al otro. */
+.touch-actions { display: grid; grid-template-columns: 56px 76px 86px; grid-template-rows: 56px 56px; gap: 8px; align-items: center; }
+.touch-actions button {
+  touch-action: none; pointer-events: auto; border-radius: 50%; padding: 0;
+  font-size: 9px; letter-spacing: .3px; height: 56px; min-width: 0; min-height: 0;
+  background: rgba(160,190,230,.08); opacity: .55; box-shadow: none;
+  transition: opacity .12s ease, background .12s ease;
+}
+#touch-boost { grid-column: 1; grid-row: 1; border-color: var(--cyan); color: var(--cyan); background: rgba(63,242,255,.08); }
+#touch-brake { grid-column: 1; grid-row: 2; }
+#touch-thrust { grid-column: 2; grid-row: 1 / 3; width: 76px; height: 76px; justify-self: center; border-color: #7dff8a; color: #b9ffc0; background: rgba(125,255,138,.08); }
+#touch-fire { grid-column: 3; grid-row: 1 / 3; width: 86px; height: 86px; justify-self: center; border-color: var(--coral); color: #ffb3ab; background: rgba(255,107,94,.10); }
+#touch-fire.is-auto { opacity: .8; box-shadow: 0 0 0 3px rgba(255,107,94,.35); }
+#touch-stick.is-active, .touch-actions button.is-active, .touch-actions button:active { opacity: .9; background: rgba(63,242,255,.16); box-shadow: none; }
+/* Anula restos del joystick redondo de style.css. */
+.touch-stick-wrap { text-align: left; }
+.stick-turn { top: 0; left: 0; right: 0; letter-spacing: 0; }
+.stick-up, .stick-down { display: none; }
+@media (max-height: 390px) and (orientation: landscape) {
+  #touch-stick { width: 136px; height: 58px; }
+  #touch-knob { width: 46px; height: 46px; left: calc(50% - 23px); top: calc(50% - 23px); }
+  .stick-turn { top: 0; }
+  .touch-actions { grid-template-columns: 50px 70px 78px; grid-template-rows: 50px 50px; gap: 6px; }
+  .touch-actions button { height: 50px; }
+  #touch-thrust { width: 70px; height: 70px; }
+  #touch-fire { width: 78px; height: 78px; }
+}
+/* Celular como mando (TV): mismos controles, más grandes. */
+html.pad-mode.in-game #touch-controls { --pb: min(16vh, 13vw, 92px); --pt: min(28vh, 21vw, 140px); --pf: min(30vh, 23vw, 150px); }
+html.pad-mode.in-game .touch-stick-wrap { gap: 14px; }
+html.pad-mode.in-game #touch-stick { width: min(52vh, 38vw, 300px); height: min(22vh, 15vw, 110px); border-radius: 60px; opacity: .85; }
+html.pad-mode.in-game #touch-knob { width: min(18vh, 12vw, 90px); height: min(18vh, 12vw, 90px); left: calc(50% - min(9vh, 6vw, 45px)); top: calc(50% - min(9vh, 6vw, 45px)); }
+html.pad-mode.in-game .stick-turn { font-size: 26px; padding: 0 20px; }
+html.pad-mode.in-game #touch-auto { font-size: 13px; padding: 8px 14px; }
+html.pad-mode.in-game .touch-actions { grid-template-columns: var(--pb) var(--pt) var(--pf); grid-template-rows: var(--pb) var(--pb); gap: 14px; }
+html.pad-mode.in-game .touch-actions button { height: var(--pb); font-size: 12px; opacity: .85; }
+html.pad-mode.in-game #touch-thrust { width: var(--pt); height: var(--pt); font-size: 14px; }
+html.pad-mode.in-game #touch-fire { width: var(--pf); height: var(--pf); font-size: 16px; }
+@media (orientation: portrait) {
+  html.pad-mode.in-game #touch-controls { flex-direction: column; justify-content: space-around; align-items: center; --pb: min(20vw, 86px); --pt: min(28vw, 120px); --pf: min(32vw, 140px); }
+  html.pad-mode.in-game .touch-stick-wrap { align-items: center; }
+  html.pad-mode.in-game #touch-stick { width: min(80vw, 320px); height: min(24vw, 100px); }
+  html.pad-mode.in-game #touch-knob { width: min(20vw, 84px); height: min(20vw, 84px); left: calc(50% - min(10vw, 42px)); top: calc(50% - min(10vw, 42px)); }
+}
+html.pad-mode.in-game .stick-turn { display: flex; top: 0; letter-spacing: 0; }
+/* Celular en vertical: palanca y botones más compactos para que quepan lado a lado. */
+@media (orientation: portrait) {
+  html:not(.pad-mode) #touch-stick { width: 122px; height: 56px; }
+  html:not(.pad-mode) #touch-knob { width: 44px; height: 44px; left: calc(50% - 22px); top: calc(50% - 22px); }
+  html:not(.pad-mode) .touch-actions { grid-template-columns: 48px 64px 74px; grid-template-rows: 48px 48px; gap: 6px; }
+  html:not(.pad-mode) .touch-actions button { height: 48px; }
+  html:not(.pad-mode) #touch-thrust { width: 64px; height: 64px; }
+  html:not(.pad-mode) #touch-fire { width: 74px; height: 74px; }
+}
+/* Zona de la palanca flotante: la mitad izquierda, bajo el HUD. Los botones
+   (AUTO, la propia palanca) quedan por encima. */
+#touch-zone {
+  position: fixed; z-index: 0; left: 0; bottom: 0; width: 46vw;
+  top: calc(70px + var(--safe-top)); pointer-events: auto; touch-action: none;
+  -webkit-user-select: none; user-select: none;
+}
+.touch-stick-wrap, .touch-actions { position: relative; z-index: 1; }
+#touch-stick { transition: opacity .12s ease; will-change: transform; }
+#touch-stick.is-floating { opacity: .9; }
+html.pad-mode.in-game #touch-zone { top: calc(64px + var(--safe-top)); width: 50vw; }
+@media (orientation: portrait) {
+  html.pad-mode.in-game #touch-zone { width: 100vw; bottom: 45vh; }
+}

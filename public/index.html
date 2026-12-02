@@ -6,8 +6,9 @@
     <meta name="theme-color" content="#04060d" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Orbit Hill · Caos Orbital v0.10.0</title>
+    <title>Orbit Hill · Caos Orbital v0.10.2</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/touch-controls.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='none' stroke='%233ff2ff' stroke-width='2'/></svg>" />
   </head>
   <body>
@@ -147,7 +148,7 @@
               <h1>ORBIT<span>HILL</span></h1>
               <p class="tagline">Combate arcade de asteroides · 8 modos · hasta 8 pilotos</p>
             </div>
-            <p class="lab-badge" id="lab-badge">Caos Orbital · v0.10.0</p>
+            <p class="lab-badge" id="lab-badge">Caos Orbital · v0.10.2</p>
           </header>
 
           <!-- Modo local: entrar desde el QR de la pantalla TV -->
@@ -260,7 +261,7 @@
           <details class="instructions">
               <summary>Instrucciones de vuelo</summary>
               <ul>
-                <li class="touch-guide">Táctil: joystick para girar/acelerar/frenar; DISPARO e IMPULSO a la derecha. Los controles transparentes flotan sobre el campo; la cámara sigue tu nave y el minimapa te orienta.</li>
+                <li class="touch-guide">Táctil: toca en cualquier parte del lado izquierdo y la palanca aparece bajo tu dedo para girar; EMPUJE, FRENO, IMPULSO y DISPARO a la derecha; AUTO deja el disparo encendido. Los controles transparentes flotan sobre el campo; la cámara sigue tu nave y el minimapa te orienta.</li>
                 <li><b>W / ↑</b> propulsión · <b>S / ↓</b> frenar (retro)</li>
                 <li><b>A / D</b> o <b>← →</b> rotar la nave</li>
                 <li><b>Espacio</b> disparar (cadencia y balas limitadas)</li>
@@ -395,7 +396,7 @@
           </div>
           <p class="controller-status" role="status">Mando: conecta por USB/Bluetooth y pulsa un botón.</p>
           <p class="controller-guide">PS5 / Xbox / mandos estándar. Share/View muestra la tabla; Options/Menu abre ayuda o inicia desde la sala. En menús: stick/cruceta y ✕/A para elegir. El código de sala se escribe con teclado. Esquiva, humo, armas especiales y rescate están disponibles en los modos tácticos. X/□ cambia de arma: este juego no tiene recarga manual ni disparo de sniper al soltar RB.</p>
-          <p class="touch-guide">Táctil: mueve el joystick a los lados para girar, arriba para acelerar y abajo para frenar. Mantén DISPARO; pulsa IMPULSO para escapar. Puedes usar varios dedos a la vez. La cámara cercana sigue tu nave; consulta el minimapa para localizar la colina y otros pilotos. La partida sigue mientras consultas la ayuda o la tabla.</p>
+          <p class="touch-guide">Táctil: toca en cualquier parte del lado izquierdo y la palanca aparece bajo tu dedo; deslízalo a los lados para girar. Mantén EMPUJE para acelerar y FRENO para frenar; pulsa IMPULSO para escapar. Mantén DISPARO o toca AUTO para disparar solo y tener el pulgar libre para el EMPUJE. Puedes usar varios dedos a la vez. La cámara cercana sigue tu nave; consulta el minimapa para localizar la colina y otros pilotos. La partida sigue mientras consultas la ayuda o la tabla.</p>
           <p class="touch-guide">Pantalla completa en iPhone: Safari → Compartir → Añadir a pantalla de inicio → «Abrir como app» si aparece. Abre después el icono de Orbit Hill.</p>
           <ul class="keys">
             <li><kbd>W</kbd><kbd>↑</kbd> propulsión</li>
@@ -480,8 +481,17 @@
           <span id="pad-status"></span>
           <button id="pad-view-btn" aria-label="Ver el juego en el celular">👁 Ver juego</button>
         </div>
-        <div class="touch-stick-wrap"><div id="touch-stick" role="group" aria-label="Joystick: lados girar, arriba acelerar, abajo frenar"><span class="stick-up">ACELERAR</span><span class="stick-turn">↶ &nbsp; ↷</span><span id="touch-knob"></span><span class="stick-down">FRENAR</span></div><small>GIRA · ACELERA</small></div>
-        <div class="touch-actions"><button id="touch-brake" aria-label="Frenar">FRENO</button><button id="touch-boost" aria-label="Impulso">IMPULSO</button><button id="touch-fire" aria-label="Disparar">DISPARO</button></div>
+        <div id="touch-zone" aria-hidden="true"></div>
+        <div class="touch-stick-wrap">
+          <button id="touch-auto" type="button" aria-pressed="false" aria-label="Disparo automático">AUTO <i></i></button>
+          <div id="touch-stick" role="group" aria-label="Palanca: desliza a los lados para girar"><span class="stick-turn"><b>↶</b><b>↷</b></span><span id="touch-knob"></span></div>
+        </div>
+        <div class="touch-actions">
+          <button id="touch-boost" aria-label="Impulso">IMPULSO</button>
+          <button id="touch-brake" aria-label="Frenar">FRENO</button>
+          <button id="touch-thrust" aria-label="Empuje">EMPUJE</button>
+          <button id="touch-fire" aria-label="Disparar">DISPARO</button>
+        </div>
       </section>
       <div id="toast" class="toast hidden"></div>
       <div id="chaos-banner" class="chaos-banner" aria-live="assertive"><b></b><small></small></div>
