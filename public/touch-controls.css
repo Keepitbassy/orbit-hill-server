@@ -95,3 +95,12 @@ html.pad-mode.in-game #touch-zone { top: calc(64px + var(--safe-top)); width: 50
 @media (orientation: portrait) {
   html.pad-mode.in-game #touch-zone { width: 100vw; bottom: 45vh; }
 }
+/* Sin selección de texto, lupa ni menú "Consultar" mientras se juega; sin zoom
+   por doble toque en los controles. Los campos de texto siguen editables. */
+html.in-game, html.in-game body, #touch-controls, #touch-controls * {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.in-game input, html.in-game textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+html.touch-mode, html.touch-mode body { touch-action: manipulation; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+html.touch-mode.in-game canvas { touch-action: none; }
