@@ -254,10 +254,12 @@ test('la base táctil no gana claves en read() (contrato histórico intacto)', (
   const state = new TouchState();
   assert.deepEqual(Object.keys(state.read()).sort(), ['boost', 'brake', 'fire', 'rot', 'thrust']);
   state.beginStick(1, -0.8, -0.8);
+  state.press('thrust', 3);
   state.press('fire', 2);
   assert.deepEqual(state.read(), { rot: -1, thrust: true, brake: false, fire: true, boost: false });
   assert.equal(state.press('dash', 3), false, 'sin acciones tácticas nuevas');
   state.release(1);
   state.release(2);
+  state.release(3);
   assert.deepEqual(state.read(), { rot: 0, thrust: false, brake: false, fire: false, boost: false });
 });
