@@ -3659,6 +3659,8 @@ function frame(now) {
       particles,
       shake: shake.offset(),
       selfId: state.selfId,
+      // Mira guía: la nave propia y las de los gamepads de esta pantalla (TV).
+      isLocal: (id) => id === state.selfId || padPilots.has(id),
       camera: { mode: cameraPrefs.mode, zoom: cameraPrefs.zoom },
       chrome: { touch: touchMode },
     });

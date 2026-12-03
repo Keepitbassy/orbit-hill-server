@@ -441,6 +441,7 @@ export class Renderer {
       this.drawTrails(ctx, view);
       this.drawDecoys(ctx, view);
       this.drawSniperSights(ctx, view, opts.selfId);
+      this.drawGuideSights(ctx, view, opts);
       this.drawShips(ctx, view, opts);
       this.drawLightning(ctx, view);
       opts.particles?.draw(ctx, this.cull, this.quality);
@@ -1872,6 +1873,58 @@ export class Renderer {
    * hacia dónde apunta cada rival). La primera roca en la línea la corta,
    * igual que corta la bala.
    */
+  /**
+   * Mira guía (como el punto de un FPS): un círculo tenue con punto, siempre
+   * delante de las naves que se juegan en esta pantalla, para saber hacia
+   * dónde apunta la nariz sin mirar el casco. Al apuntar desaparece y manda la
+   * mira de verdad (retícula o francotirador). Tamaño y distancia constantes
+   * en pantalla, con cualquier zoom.
+   */
+  drawGuideSights(ctx, view, opts = {}) {
+    if (opts.guideSight === false) return;
+    const isLocal = typeof opts.isLocal === 'function' ? opts.isLocal : (id) => id === opts.selfId;
+    const k = 1 / Math.max(0.08, this.scale);
+    const W = this.world.w;
+    const H = this.world.h;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const p of view.players ?? []) {
+      if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id)) continue;
+      const angle = Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle;
+      if (!Number.isFinite(angle)) continue;
+      const ux = Math.cos(angle);
+      const uy = Math.sin(angle);
+      // Con zoom: ~118 px por delante. En mapa completo (TV) se queda pegada a
+      // la nave (tope en el mundo) para no barrer media pantalla al girar.
+      const dist = Math.max(SHIP.radius * 4, Math.min(118 * k, SHIP.radius * 9));
+      const wide = this.scale < 0.55;
+      const cx = p.x + ux * dist;
+      const cy = p.y + uy * dist;
+      const color = p.color ?? TEAM_COLORS[p.team] ?? '#ffffff';
+      // Tres puntitos desde la nariz hasta la mira: marcan la dirección
+      // (en mapa completo no caben: solo queda el circulito).
+      ctx.fillStyle = hexA(color, 0.28);
+      for (const f of wide ? [] : [0.38, 0.55, 0.72]) {
+        const d = SHIP.radius + (dist - SHIP.radius) * f;
+        ctx.beginPath();
+        ctx.arc(((p.x + ux * d) % W + W) % W, ((p.y + uy * d) % H + H) % H, 1.6 * k, 0, TAU);
+        ctx.fill();
+      }
+      const x = (cx % W + W) % W;
+      const y = (cy % H + H) % H;
+      ctx.strokeStyle = hexA(color, wide ? 0.34 : 0.42);
+      ctx.lineWidth = 1.5 * k;
+      ctx.beginPath();
+      ctx.arc(x, y, (wide ? 5 : 7) * k, 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = hexA('#ffffff', 0.55);
+      ctx.beginPath();
+      ctx.arc(x, y, 1.7 * k, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   drawSniperSights(ctx, view, selfId) {
     const rocks = view.asteroids ?? [];
     const covers = view.covers ?? [];
