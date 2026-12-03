@@ -3148,6 +3148,32 @@ function canPredictShot(weapon, shot) {
   return true;
 }
 
+/**
+ * Giro sin "regreso": el ángulo del servidor llega con retraso (ping + snapshot
+ * + colchón de interpolación) y a tirones en redes móviles. Si se le persigue
+ * mientras se gira, la nave gira, retrocede un poco y vuelve a girar. El giro
+ * es determinista (misma física compartida), así que mientras se gira y un
+ * momento después se confía en la predicción; con la nave quieta se alinea
+ * suavemente. Un error enorme (reaparición) se corrige al momento.
+ */
+function correctPredictedAngle(pred, serverMe, dt, input) {
+  const t = performance.now();
+  if ((Number(input?.rot) || 0) !== 0) state.lastTurnAt = t;
+  // ¿Sigue girando el servidor? (su ángulo llega tarde y a tirones)
+  if (state.lastServerAngle === undefined || Math.abs(angleDelta(state.lastServerAngle, serverMe.angle)) > 0.003) {
+    state.serverTurnAt = t;
+  }
+  state.lastServerAngle = serverMe.angle;
+  const localIdle = t - (state.lastTurnAt ?? -Infinity);
+  const serverIdle = t - (state.serverTurnAt ?? -Infinity);
+  // Solo se alinea con la nave quieta en ambos lados (o tras 1.5 s sin girar,
+  // por si el servidor gira la nave por su cuenta).
+  if (!((localIdle > 150 && serverIdle > 120) || localIdle > 1500)) return;
+  const err = angleDelta(pred.angle, serverMe.angle);
+  if (Math.abs(err) > 2.6) { pred.angle = serverMe.angle; return; }
+  pred.angle += err * (1 - Math.exp(-4 * dt));
+}
+
 function predictSelf(serverMe, now, input = state.frameInput) {
   const dt = state.lastDt ?? 1 / 60;
   // Intención PLANA ya muestreada este frame (rot/thrust/brake/boost/aim/
@@ -3210,7 +3236,7 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   const kv = 1 - Math.exp(-4 * dt);
   pred.vx += (serverMe.vx - pred.vx) * kv;
   pred.vy += (serverMe.vy - pred.vy) * kv;
-  pred.angle += angleDelta(pred.angle, serverMe.angle) * (1 - Math.exp(-9 * dt));
+  correctPredictedAngle(pred, serverMe, dt, input);
 
   // Disparo local (solo efecto; el servidor decide el daño). Cada arma usa SU
   // cadencia del contrato: nunca se predice el sniper como automático continuo.
