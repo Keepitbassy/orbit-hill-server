@@ -120,10 +120,14 @@ import {
   lerpPos,
   muzzlePoint,
   torusDistance,
+  SnapshotBuffer,
 } from './motion.js';
 
 const $ = (id) => document.getElementById(id);
 const INTERP_DELAY = 95; // ms de colchón de interpolación (~2 snapshots)
+// Snapshots ordenados por el reloj del servidor (tick): sin saltos hacia atrás
+// aunque lleguen a tirones. El colchón crece solo si la red es irregular.
+const snapBuf = new SnapshotBuffer({ tickRate: 60, baseDelay: INTERP_DELAY });
 
 const el = {
   screen: $('screen'),
@@ -1017,6 +1021,7 @@ function applyServerConfig(msg, { announce = false } = {}) {
 function resetMatchState() {
   state.snapA = null;
   state.snapB = null;
+  snapBuf.clear();
   state.pred = null;
   state.predThrusting = false;
   state.predBoostTimer = 0;
@@ -1564,6 +1569,7 @@ net.on('votes', (msg) => {
 net.on('snap', (snap) => {
   state.snapA = state.snapB;
   state.snapB = { data: snap, at: performance.now() };
+  snapBuf.push(snap, state.snapB.at);
   state.latest = snap;
   if (snap.gm) state.mode = snap.gm;
   // La fase se adopta antes de tocar mundo/ajustes: la UI de ajustes depende
@@ -2422,7 +2428,10 @@ function currentInput() {
   }
   const fingers = touch.read();
   const downed = state.tactical && state.selfDowned;
-  const pad = state.pad;
+  // Pantalla TV: cada mando YA es su propio piloto (couch.js). Si además se
+  // leyera aquí, el primer mando movería también la nave de la TV (cuando la
+  // TV juega con teclado): una palanca para dos naves.
+  const pad = couch.tv ? null : state.pad;
   if (pad?.assteroids?.flight === 'omni-aim' && !Number.isFinite(pad.assteroids.aimAngle) && !mouse.aiming) {
     const heading = state.pred?.angle ?? state.view?.players?.find(p => p.id === state.selfId)?.angle;
     if (Number.isFinite(heading)) state.aimAngle = heading;
@@ -2886,10 +2895,12 @@ function renderTacticalHint() {
 // teletransportaba la nave al cruzar los bordes de arenas grandes.
 
 function buildView(now, input = state.frameInput) {
-  const b = state.snapB;
+  const buffered = snapBuf.sample(now);
+  // Sin `tk` (servidor viejo) se usa el método anterior por hora de llegada.
+  const b = buffered?.b ?? state.snapB;
   if (!b) return null;
-  const a = state.snapA ?? b;
-  const t = interpolationFactor(a.at, b.at, now, INTERP_DELAY, 1.35);
+  const a = buffered?.a ?? state.snapA ?? b;
+  const t = buffered ? buffered.t : interpolationFactor(a.at, b.at, now, INTERP_DELAY, 1.35);
 
   const dataA = a.data;
   const dataB = b.data;

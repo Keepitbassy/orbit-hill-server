@@ -103,3 +103,87 @@ export function muzzlePoint(ship, world, offset = 0) {
     wrap((ship?.y ?? 0) + sin * offset, h),
   ];
 }
+
+/**
+ * Búfer de snapshots con el RELOJ DEL SERVIDOR (tick `tk`), no con la hora de
+ * llegada. Antes se interpolaba entre los dos últimos snapshots según cuándo
+ * LLEGARON: si uno llegaba tarde la nave se extrapolaba hacia delante y, al
+ * llegar el siguiente, la referencia se reiniciaba y la nave saltaba hacia
+ * atrás (giraba, retrocedía un poco y seguía). Las naves sin predicción
+ * (rivales, bots y los mandos del modo TV) lo sufrían en cada partida.
+ *
+ * Aquí el tiempo de dibujo avanza de forma continua: hora local − desfase del
+ * reloj (el mejor caso reciente) − colchón. El colchón crece solo si la red
+ * llega a tirones, y se vuelve a encoger despacio.
+ */
+export class SnapshotBuffer {
+  constructor({ tickRate = 60, baseDelay = 95, maxDelay = 260, keep = 32, window = 90 } = {}) {
+    this.msPerTick = 1000 / tickRate;
+    this.baseDelay = baseDelay;
+    this.maxDelay = maxDelay;
+    this.keep = keep;
+    this.window = window;
+    this.clear();
+  }
+
+  clear() {
+    this.snaps = [];       // { st (ms de servidor), at (llegada local), data }
+    this.offsets = [];     // llegada − hora de servidor (los más recientes)
+    this.offset = null;
+    this.jitter = 0;
+    this.delay = this.baseDelay;
+    this.lastRender = -Infinity;
+  }
+
+  push(data, at) {
+    const tk = Number(data?.tk);
+    if (!Number.isFinite(tk)) return false;
+    const st = tk * this.msPerTick;
+    const last = this.snaps[this.snaps.length - 1];
+    // Partida nueva (el tick vuelve a empezar): se descarta lo viejo.
+    if (last && st < last.st - 1000) this.clear();
+    else if (last && st <= last.st) return false; // duplicado o desordenado
+    this.snaps.push({ st, at, data });
+    if (this.snaps.length > this.keep) this.snaps.shift();
+    // Desfase = el MÍNIMO reciente de (llegada − servidor): el snapshot que
+    // llegó más rápido marca el reloj; los tardíos solo suman "jitter".
+    const off = at - st;
+    this.offsets.push(off);
+    if (this.offsets.length > this.window) this.offsets.shift();
+    let min = Infinity;
+    for (const o of this.offsets) if (o < min) min = o;
+    this.offset = min;
+    const late = off - min;
+    this.jitter = late > this.jitter ? this.jitter * 0.7 + late * 0.3 : this.jitter * 0.98 + late * 0.02;
+    const want = Math.min(this.maxDelay, Math.max(this.baseDelay, 40 + this.jitter * 1.6));
+    // Crece rápido (evitar quedarse sin datos), encoge despacio (sin tirones).
+    this.delay = want > this.delay ? this.delay + (want - this.delay) * 0.5 : this.delay + (want - this.delay) * 0.02;
+    return true;
+  }
+
+  get latest() { return this.snaps[this.snaps.length - 1] ?? null; }
+
+  /** Par de snapshots y factor t para la hora local `now`. */
+  sample(now) {
+    const n = this.snaps.length;
+    if (!n) return null;
+    if (n === 1) return { a: this.snaps[0], b: this.snaps[0], t: 0 };
+    let render = now - this.offset - this.delay;
+    // Nunca hacia atrás (si el desfase se corrige, el dibujo solo se frena).
+    if (render < this.lastRender) render = this.lastRender;
+    this.lastRender = render;
+    const first = this.snaps[0];
+    if (render <= first.st) return { a: first, b: this.snaps[1], t: 0 };
+    for (let i = n - 1; i > 0; i--) {
+      const a = this.snaps[i - 1];
+      if (render >= a.st) {
+        const b = this.snaps[i];
+        const span = Math.max(1, b.st - a.st);
+        // Más allá del último: extrapolación corta y acotada.
+        const t = Math.min((render - a.st) / span, 1.35);
+        return { a, b, t: Math.max(0, t) };
+      }
+    }
+    return { a: this.snaps[n - 2], b: this.snaps[n - 1], t: 1 };
+  }
+}
