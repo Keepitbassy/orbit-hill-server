@@ -19,6 +19,7 @@ import {
   HILL_SECONDS_DEFAULT,
   HILL_SECONDS_OPTIONS,
   BATTLEFIELD_DEFAULT,
+  sanitizeBotSkill,
 } from '../shared/constants.js';
 import {
   sanitizeInput,
@@ -181,7 +182,10 @@ export class Room {
     }
 
     const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model });
-    if (player) player.device = client.device ?? 'kb';
+    if (player) {
+      player.device = client.device ?? 'kb';
+      player.assist = client.assist !== false;
+    }
     client.roomCode = this.code;
     client.team = chosen;
     client.slot = slot;
@@ -508,6 +512,7 @@ export class Room {
       arcadeLives: ARCADE.sharedLives,
       arcadeEndless: this.match.arcadeEndless === true,
       chaosMix: this.match.chaosMix === true,
+      botSkill: this.match.botSkill,
       teamSize: this.match.teamSize,
       botsOn: this.match.botsOn,
       chaosOn: this.match.chaosOn,
@@ -617,6 +622,23 @@ export class Room {
         if (this.match.phase === 'playing' || this.match.phase === 'countdown') return;
         this.match.chaosMix = msg.on === true;
         this.broadcastRoster();
+        return;
+      }
+      case 'bot_skill': {
+        // Dificultad de los bots: solo el anfitrión, solo entre partidas.
+        if (client.playerId !== this.hostId) return;
+        if (this.match.phase === 'playing' || this.match.phase === 'countdown') return;
+        this.match.botSkill = sanitizeBotSkill(msg.level);
+        this.broadcastRoster();
+        return;
+      }
+      case 'prefs': {
+        // Preferencias del jugador que afectan a la autoridad (por ahora solo
+        // la asistencia de puntería). Se guardan en el cliente para sobrevivir
+        // a revanchas y cambios de equipo.
+        client.assist = msg.assist !== false;
+        const player = this.match.getPlayer(client.playerId);
+        if (player) player.assist = client.assist;
         return;
       }
       case 'chaos_armory': {

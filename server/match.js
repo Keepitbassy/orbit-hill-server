@@ -29,6 +29,9 @@ import {
   ENDED_SECONDS,
   FLAG,
   BOT_NAMES,
+  BOT_SKILLS,
+  sanitizeBotSkill,
+  AIM_ASSIST,
   POWERUP,
   POWERUP_TYPES,
   autoShotProfile,
@@ -176,6 +179,7 @@ export class Match {
     this.chaosMix = false;     // «+ Caos»: armas, cápsulas y eventos de Caos en otro modo
     this.teamSize = TEAM_SIZE; // formato 1v1…4v4: naves por equipo (FFA: el doble en total)
     this.botsOn = true;        // rellenar huecos con bots
+    this.botSkill = sanitizeBotSkill(); // dificultad de los bots (Fácil por defecto)
     this.stats = new Map();    // id -> estadísticas de la partida (MVP/premios)
     this.awards = null;        // resumen final (viaja en el snapshot como `aw`)
     this.hillStatus = 'idle';
@@ -1657,13 +1661,61 @@ export class Match {
   firePlayer(p) {
     // Duelos de precisión: los bots fallan algo (si no, una bala casi
     // instantánea siempre acierta y las partidas duran segundos).
-    if (p.bot && (this.mode === 'asteroids' || this.mode === 'asteroids3')) {
-      const jitter = this.mode === 'asteroids' ? ((p.aimCharge01 ?? 0) >= 1 ? 0.06 : 0.11) : 0.16;
-      const angle = p.angle;
-      p.angle = angle + (this.rng() * 2 - 1) * jitter;
-      try { return this.firePlayerAimed(p); } finally { p.angle = angle; }
+    if (p.bot) {
+      const skill = BOT_SKILLS[this.botSkill] ?? BOT_SKILLS.normal;
+      const duel = this.mode === 'asteroids' || this.mode === 'asteroids3';
+      const jitter = duel
+        ? (this.mode === 'asteroids' ? ((p.aimCharge01 ?? 0) >= 1 ? 0.06 : 0.11) : 0.16) * skill.duel
+        : skill.spread;
+      if (jitter > 0) {
+        const angle = p.angle;
+        p.angle = angle + (this.rng() * 2 - 1) * jitter;
+        try { return this.firePlayerAimed(p); } finally { p.angle = angle; }
+      }
+      return this.firePlayerAimed(p);
+    }
+    // Asistencia de puntería (humanos que la tengan activada).
+    if (p.assist !== false) {
+      const assisted = this.assistedAngle(p);
+      if (assisted !== null) {
+        const angle = p.angle;
+        p.angle = assisted;
+        try { return this.firePlayerAimed(p); } finally { p.angle = angle; }
+      }
     }
     return this.firePlayerAimed(p);
+  }
+
+  /**
+   * Ángulo de disparo asistido, o null si no hay a quién ayudar a apuntar.
+   * Busca el enemigo más alineado con el morro dentro de un cono pequeño,
+   * anticipa su movimiento y corrige parte del error. Respeta el humo y la
+   * protección de reaparición (no ayuda a dispararle a quien no se puede dañar).
+   */
+  assistedAngle(p) {
+    const sniper = this.mode === 'asteroids' || (this.tacticalActive && p.weapon === 'sniper');
+    const cone = sniper ? AIM_ASSIST.sniperCone : AIM_ASSIST.cone;
+    const range = sniper ? AIM_ASSIST.sniperRange : AIM_ASSIST.range;
+    const speed = sniper ? Infinity : BULLET.speed;
+    const world = this.world;
+    let best = null;
+    let bestScore = Infinity;
+    for (const e of this.players.values()) {
+      if (e.id === p.id || !e.alive || e.downed || !areEnemies(this.mode, p, e)) continue;
+      if (this.time < (e.protectUntil ?? 0)) continue;
+      const d0 = torusDelta(p.x, p.y, e.x, e.y, world);
+      const dist = Math.hypot(d0.dx, d0.dy);
+      if (dist > range || dist < 1) continue;
+      const lead = Number.isFinite(speed) ? clamp(dist / speed, 0, 0.6) : 0;
+      const dx = d0.dx + (e.vx ?? 0) * lead - (Number.isFinite(speed) ? (p.vx ?? 0) * lead : 0);
+      const dy = d0.dy + (e.vy ?? 0) * lead - (Number.isFinite(speed) ? (p.vy ?? 0) * lead : 0);
+      const err = angleDelta(p.angle, Math.atan2(dy, dx));
+      if (Math.abs(err) > cone) continue;
+      if (this.smokeBlocked(p.x, p.y, e.x, e.y)) continue;
+      const score = Math.abs(err) / cone + dist / range * 0.35;
+      if (score < bestScore) { bestScore = score; best = err; }
+    }
+    return best === null ? null : p.angle + best * AIM_ASSIST.strength;
   }
 
   firePlayerAimed(p) {
@@ -3527,7 +3579,8 @@ export class Match {
       p.input = { seq: p.input.seq, ...ai };
       return;
     }
-    ai.timer = rand(this.rng, 0.07, 0.16);
+    const skill = BOT_SKILLS[this.botSkill] ?? BOT_SKILLS.normal;
+    ai.timer = rand(this.rng, skill.react[0], skill.react[1]);
 
     // Objetivos segun modo: enemigos reales (equipo o todos), nunca aliados, y
     // NUNCA a través del humo: lo que una nube tapa, la IA no lo ve ni lo
@@ -3575,7 +3628,7 @@ export class Match {
       aimX = pad.pad.x;
       aimY = pad.pad.y;
     } else if (target && best < 760) {
-      const lead = clamp(best / BULLET.speed, 0, 0.7);
+      const lead = clamp(best / BULLET.speed, 0, 0.7) * skill.lead;
       const deltas = torusDelta(p.x, p.y, target.x + target.vx * lead, target.y + target.vy * lead, world);
       aimX = p.x + deltas.dx;
       aimY = p.y + deltas.dy;
@@ -3668,8 +3721,9 @@ export class Match {
       !wantsDrop &&
       !wantsPad &&
       !!target &&
-      best < 620 &&
-      aimErr < 0.28 &&
+      best < skill.range &&
+      aimErr < skill.aimErr &&
+      this.rng() < skill.fire &&
       this.time >= target.protectUntil + 0.05 &&
       !this.smokeBlocked(p.x, p.y, target.x, target.y);
     const dHill = this.rules.usesHill ? torusDistance(p.x, p.y, hill.x, hill.y, world) : 999;
@@ -3689,7 +3743,8 @@ export class Match {
         ai.moveY = (to.dx / d) * side * 0.8;
         ai.boost = false;
         // Como un piloto: espera a que la mira (que se aleja) llegue al blanco.
-        ai.fire = sniperSight(p.aimTime, true) >= d - 12 && aimErr < 0.05 && this.time >= target.protectUntil + 0.05;
+        ai.fire = sniperSight(Math.max(0, (p.aimTime ?? 0) - skill.settle), true) >= d - 12 && aimErr < 0.05 && this.time >= target.protectUntil + 0.05
+          && this.rng() < skill.fire;
       } else {
         ai.fire = ai.fire && d <= 260;
       }

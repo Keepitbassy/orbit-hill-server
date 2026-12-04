@@ -321,6 +321,11 @@
               </select>
             </label>
             <label class="bots-toggle"><input type="checkbox" id="bots-toggle" /><span>Rellenar con bots</span></label>
+            <label id="bot-skill-row">Bots
+              <select id="bot-skill-select">
+                <option value="easy">Fácil</option><option value="normal">Normal</option><option value="hard">Difícil</option>
+              </select>
+            </label>
             <small id="roster-size-note" class="dim"></small>
           </div>
           <label id="chaos-mix-row" class="endless-row chaos-mix-row hidden"><input type="checkbox" id="chaos-mix-toggle" /><span>🔥 <b>+ Caos</b>: armas desmedidas, cápsulas, Picos de Energía y eventos de Caos Orbital. El objetivo y el marcador siguen siendo los de este modo (lo decide el anfitrión).</span></label>
@@ -442,6 +447,10 @@
             <label>Música <input id="help-music" type="range" min="0" max="100" data-mirror="music-volume" /></label>
             <label>Motor <input id="help-engine" type="range" min="0" max="150" data-mirror="engine-volume" /></label>
             <p class="dim">Con el mando: ↑↓ para elegir, ←→ para ajustar.</p>
+          </div>
+          <div class="help-assist">
+            <h3>Puntería</h3>
+            <label class="assist-toggle"><input type="checkbox" id="assist-toggle" /><span><b>Asistencia de puntería</b>: si un enemigo está casi en la línea de tu nave, el disparo se corrige un poco hacia él.</span></label>
           </div>
           <button id="help-close" class="primary">Volver</button>
         </div>

@@ -1202,6 +1202,9 @@ function applyRoster(msg) {
       sel.disabled = !isHost;
       $('bots-toggle').checked = msg.botsOn !== false;
       $('bots-toggle').disabled = !isHost;
+      show($('bot-skill-row'), msg.botsOn !== false && !!msg.botSkill);
+      if (msg.botSkill) $('bot-skill-select').value = msg.botSkill;
+      $('bot-skill-select').disabled = !isHost;
       $('roster-size-note').textContent = msg.botsOn === false
         ? 'Solo personas: los huecos quedan vacíos.'
         : ffa ? `Los bots completan hasta ${msg.teamSize * 2} naves.` : `Los bots completan hasta ${msg.teamSize} por equipo.`;
@@ -1532,6 +1535,8 @@ net.on('error', (msg) => {
 
 net.on('welcome', (msg) => {
   state.selfId = msg.id;
+  // El servidor la da por activada; solo hace falta avisar si se apagó.
+  if (!assistPref.get()) net.send({ t: 'prefs', assist: false });
   state.spectator = msg.spectator === true;
   if (state.spectator) setCameraMode('overview', { announce: false, persist: false });
   document.documentElement.classList.toggle('tv-playing', couch.tv && !state.spectator);
@@ -3778,6 +3783,21 @@ $('team-size-select').addEventListener('change', (event) => {
 $('bots-toggle').addEventListener('change', (event) => {
   net.send({ t: 'roster_size', bots: event.target.checked });
   sfx.ui();
+});
+$('bot-skill-select').addEventListener('change', (event) => {
+  net.send({ t: 'bot_skill', level: event.target.value });
+  sfx.ui();
+});
+// Asistencia de puntería: preferencia de cada jugador (activada por defecto).
+const assistPref = {
+  get() { try { return localStorage.getItem('orbit-hill-assist') !== '0'; } catch { return true; } },
+  set(on) { try { localStorage.setItem('orbit-hill-assist', on ? '1' : '0'); } catch { /* modo privado */ } },
+};
+$('assist-toggle').checked = assistPref.get();
+$('assist-toggle').addEventListener('change', (event) => {
+  assistPref.set(event.target.checked);
+  net.send({ t: 'prefs', assist: event.target.checked });
+  toast(event.target.checked ? 'Asistencia de puntería: ON' : 'Asistencia de puntería: OFF');
 });
 // Modo TV: la pantalla también puede jugar (teclado y ratón) sin dejar de ser anfitriona.
 $('tv-play-name').value = state.name === 'Piloto' ? '' : state.name;

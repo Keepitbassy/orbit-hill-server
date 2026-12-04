@@ -446,6 +446,42 @@ export const NET = {
   inputSendHz: 30,
 };
 
+/**
+ * Dificultad de los bots (la elige el anfitrión). «Fácil» es la de entrada:
+ * reaccionan más lento, adelantan peor el tiro, disparan menos y con más
+ * dispersión. «Normal» es el comportamiento de siempre.
+ *   react  — segundos entre decisiones [min, max]
+ *   lead   — cuánto anticipan el movimiento del blanco (1 = perfecto)
+ *   aimErr — error máximo de apuntado con el que se animan a disparar
+ *   range  — distancia máxima a la que abren fuego
+ *   fire   — probabilidad de disparar en cada decisión que podrían
+ *   spread — dispersión extra de cada disparo (radianes, ±)
+ *   duel   — multiplicador de la dispersión en los duelos de precisión
+ *   settle — segundos extra con la mira fija antes del tiro de francotirador
+ */
+export const BOT_SKILLS = Object.freeze({
+  easy: Object.freeze({ label: 'Fácil', react: [0.14, 0.26], lead: 0.5, aimErr: 0.22, range: 560, fire: 0.75, spread: 0.08, duel: 2.2, settle: 0.5 }),
+  normal: Object.freeze({ label: 'Normal', react: [0.07, 0.16], lead: 1, aimErr: 0.28, range: 620, fire: 1, spread: 0, duel: 1, settle: 0 }),
+  hard: Object.freeze({ label: 'Difícil', react: [0.05, 0.1], lead: 1, aimErr: 0.3, range: 680, fire: 1, spread: 0, duel: 0.7, settle: 0 }),
+});
+export const BOT_SKILL_DEFAULT = 'easy';
+export function sanitizeBotSkill(value) {
+  return Object.hasOwn(BOT_SKILLS, value) ? value : BOT_SKILL_DEFAULT;
+}
+
+/**
+ * Asistencia de puntería (cada jugador la activa o no; viene activada). Al
+ * disparar, si hay un enemigo cerca de la línea del morro, el tiro se desvía
+ * un poco hacia donde ESTARÁ. No apunta por ti: fuera del cono no hace nada.
+ */
+export const AIM_ASSIST = Object.freeze({
+  cone: 0.15,        // ±8.6° alrededor del morro
+  sniperCone: 0.05,  // ±2.9° con el francotirador (un tiro mata)
+  range: 720,
+  sniperRange: 1500,
+  strength: 0.8,     // fracción del error que corrige
+});
+
 export const BOT_NAMES = [
   'Vega', 'Nyx', 'Kepler', 'Rhea', 'Orion', 'Titán', 'Lyra', 'Wren',
   'Halley', 'Sirio', 'Lyra', 'Atlas', 'Mira', 'Caronte', 'Zeta', 'Ío',

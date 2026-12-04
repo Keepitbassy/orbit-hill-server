@@ -1303,6 +1303,10 @@ html.tv-mode button:focus, html.tv-mode select:focus, html.tv-mode input[type="c
 .help-audio h3 { margin: 0 0 2px; }
 .help-audio label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; font-size: 12px; }
 .help-audio input[type="range"] { width: 100%; accent-color: var(--cyan); }
+.help-assist { margin: 0 0 14px; }
+.help-assist h3 { margin: 0 0 6px; }
+.assist-toggle { display: flex; align-items: flex-start; gap: 10px; font-size: 12px; line-height: 1.4; cursor: pointer; }
+.assist-toggle input { width: 18px; height: 18px; margin: 1px 0 0; padding: 0; flex: none; accent-color: var(--cyan); }
 .help-audio input[type="range"]:focus { outline: 3px solid var(--cyan); outline-offset: 3px; }
 #help button:focus, #help select:focus, #help summary:focus { outline: 3px solid var(--cyan); outline-offset: 3px; }
 

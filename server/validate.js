@@ -63,6 +63,8 @@ export const CLIENT_MESSAGE_TYPES = new Set([
   'upgrade',
   'arcade_endless',
   'chaos_mix',
+  'bot_skill',
+  'prefs',
   'roster_size',
   'tv_play',
   'start',
