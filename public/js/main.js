@@ -636,7 +636,7 @@ function renderWorldSettings(force = false) {
   const editable = canEditSettings();
   const live = state.phase === 'playing' || state.phase === 'countdown';
   // Se llama en cada snapshot: solo se toca el DOM cuando algo cambió.
-  const sig = `${state.settings.arena}|${state.settings.hillSeconds}|${state.settings.stocks}|${state.battlefield}|${state.phase}|${editable}`;
+  const sig = `${state.settings.arena}|${state.settings.hillSeconds}|${state.settings.stocks}|${state.battlefield}|${state.phase}|${editable}|${state.mode}`;
   if (!force && sig === settingsSig) return;
   settingsSig = sig;
   for (const box of [el.lobbySettings, el.endSettings, el.helpSettings]) {
@@ -1098,7 +1098,9 @@ function renderModeButtons(container, current, onPick, disabled = false) {
       btn.className = `mode-btn${m.mode === current ? ' selected' : ''}`;
       btn.dataset.mode = m.mode;
       btn.disabled = disabled;
-      btn.innerHTML = `<b>${escapeHtml(m.label)}</b><small>${escapeHtml(m.objective)}</small>`;
+      // Recomendación para quien llega por primera vez: reglas simples.
+      const tag = m.mode === 'ffa' ? '<em class="mode-tag">★ Para empezar</em>' : '';
+      btn.innerHTML = `<b>${escapeHtml(m.label)}${tag}</b><small>${escapeHtml(m.objective)}</small>`;
       btn.addEventListener('click', () => onPick(m.mode));
       grid.appendChild(btn);
     }
@@ -1115,6 +1117,9 @@ function renderMenuModeUI() {
     renderMenuModeUI();
   });
   const info = modeInfo(state.createMode);
+  // Opciones del inicio: solo las que usa el modo elegido.
+  $('hill-seconds-create')?.closest('.field')?.classList.toggle('hidden', state.createMode !== 'koth');
+  $('stocks-create')?.closest('.field')?.classList.toggle('hidden', state.createMode !== 'stocks');
   el.modeNote.textContent = info.teamBased
     ? 'Modo por equipos: elige bando abajo (máx. 4 humanos por equipo).'
     : info.mode === 'arcade'
@@ -1125,26 +1130,37 @@ function renderMenuModeUI() {
 }
 
 /** En el lobby solo el anfitrión puede cambiar el modo (el servidor lo valida). */
+/**
+ * Reglas del modo en la sala, en lenguaje de jugador y sin teclas: cada
+ * dispositivo tiene su propia guía (ayuda, pista en partida, botones táctiles).
+ */
+function lobbyRulesText(mode, settings = {}) {
+  const stocks = settings.stocks ?? STOCKS_DEFAULT;
+  switch (mode) {
+    case 'arcade':
+      return 'Cooperativo: 3 sectores de 5 oleadas, un jefe al final de cada sector y una mejora a elegir cada pocas oleadas. Comparten 12 reapariciones (+2 por jefe vencido). De 1 a 8 pilotos.';
+    case 'asteroids':
+      return 'Solo rifle de francotirador. Mantén apuntar: la nave frena y la mira avanza; dispara cuando llegue al rival. Con la mira en el blanco, un tiro elimina; sin apuntar el tiro hace poco daño. Las rocas paran las balas. 3 vidas; también puedes esquivar con un giro (barrel roll).';
+    case 'asteroids3':
+      return 'Cada impacto te quita un punto y te lanza volando, más lejos con cada punto perdido. Al perder 3 puntos pierdes una vida; sin vidas quedas fuera. Puedes esquivar con un giro (barrel roll).';
+    case 'stocks':
+      return `Cada quien por su cuenta con ${stocks} vidas. Al perderlas todas no reapareces; gana el último en pie. Puedes esquivar con un giro (barrel roll) que desvía balas.`;
+    case 'chaos':
+      return 'Para divertirse, sin balance: armas especiales y cápsulas por toda la arena, un Pico de Energía cada minuto y premios por rachas. Gana quien llegue a 30 bajas.';
+    case 'ffa':
+      return 'Sin equipos: 15 bajas o 6 minutos. Los lugares libres (hasta 8) se llenan con bots.';
+    case 'tdm':
+      return 'Por equipos: 25 bajas o 6 minutos. Esquiva, humo, rescate de compañeros derribados y armas que se recogen en el mapa. Los lugares libres se llenan con bots.';
+    default:
+      return 'Por equipos: suma puntos quedándote en la colina sin rivales dentro; gana el primero en llegar a 100 (o el que más tenga a los 6 minutos). Esquiva, humo, rescate y armas del mapa.';
+  }
+}
+
 function renderLobbyModeUI(host, phase) {
   const info = modeInfo(state.mode);
   el.lobbyMode.textContent = MODE_LABEL[state.mode] ?? state.mode;
   el.lobbyObjective.textContent = MODE_OBJECTIVE[state.mode] ?? '';
-  el.lobbyRules.textContent =
-    state.mode === 'arcade'
-      ? 'Arcade 2.0 cooperativo: 3 sectores de 5 oleadas con enemigos, un jefe al final de cada sector y una mejora a elegir cada pocas oleadas. 12 reapariciones comunes (+2 por jefe). Hasta 8 personas.'
-      : state.mode === 'asteroids'
-        ? 'Francotiradores por equipos con el rifle de KOTH: mantén clic derecho / LT para apuntar (vas lento y cargas el tiro). A la cadera hace 60, con la mira fija 110 y derriba de un tiro. Mientras apuntas todos ven tu láser; las rocas paran las balas. 3 vidas; sin vidas, fuera. Q/E: barrel roll (2,4 s).'
-      : state.mode === 'asteroids3'
-        ? 'Knockout por equipos: 3 vidas de 3 puntos. Cada impacto quita un punto y te LANZA volando, más lejos con cada punto perdido (1 s de respiro tras el golpe). Pruébalo en la Arena que se encoge: salir de la zona también cuesta puntos. Sin vidas, fuera. Barrel roll de 2,4 s.'
-      : state.mode === 'stocks'
-        ? `Stocks individual: ${state.settings.stocks ?? STOCKS_DEFAULT} vidas por piloto y combate normal. Al agotarlas no reapareces; gana el último en pie. Q/E o stick derecho: barrel roll que repele balas (2,4 s).`
-      : state.mode === 'chaos'
-        ? 'Caos orbital: armas especiales y powerups por toda la arena, cápsulas doradas, Pico de Energía cada minuto y recompensa por rachas. Consigue 30 bajas; Q/E esquiva.'
-      : state.mode === 'ffa'
-        ? 'Todos contra todos (sin equipos aliados): 15 bajas o 6 minutos. Los huecos hasta 8 se cubren con bots.'
-        : state.mode === 'tdm'
-          ? 'Combate por equipos 4v4: 25 bajas o 6 minutos. Los huecos se cubren con bots reemplazables.'
-          : 'Rey de la colina: 100 puntos o 6 minutos. 4 humanos por equipo, huecos con bots.';
+  el.lobbyRules.textContent = lobbyRulesText(state.mode, state.settings);
   const editable = host && (phase === 'lobby' || phase === 'ended');
   renderModeButtons(el.lobbyModes, state.mode, (mode) => {
     if (!editable) return;
@@ -2417,6 +2433,11 @@ window.addEventListener('wheel', (event) => {
 });
 
 /** Vector de desplazamiento lateral (apuntando) desde WASD/cursores o stick. */
+/** Modos con barrel roll (esquiva) aunque no sean tácticos. */
+function rollMode(mode = state.mode) {
+  return mode === 'asteroids' || mode === 'asteroids3' || mode === 'stocks';
+}
+
 function keyDash() {
   return (keys.has('KeyE') ? 1 : 0) + (keys.has('KeyQ') ? -1 : 0);
 }
@@ -2432,6 +2453,7 @@ function currentInput() {
     return sanitizeInputIntent({ weapon: state.tactical ? state.weapon : 'auto', model: state.model });
   }
   const fingers = touch.read();
+  const tacFingers = touch.readTactical();
   const downed = state.tactical && state.selfDowned;
   // Pantalla TV: cada mando YA es su propio piloto (couch.js). Si además se
   // leyera aquí, el primer mando movería también la nave de la TV (cuando la
@@ -2448,7 +2470,7 @@ function currentInput() {
     const nextAngle = mouseAngleNow();
     if (Number.isFinite(nextAngle)) state.aimAngle = nextAngle;
   }
-  const smokeSrc = !downed && (pad?.v2?.smoke === true || state.requestSmoke === true);
+  const smokeSrc = !downed && (pad?.v2?.smoke === true || state.requestSmoke === true || (state.tactical && tacFingers.smoke === true));
   const bounceSrc = !downed && (pad?.v2?.bounce === true || state.requestBounce === true);
   state.requestSmoke = false;
   state.requestBounce = false;
@@ -2458,7 +2480,7 @@ function currentInput() {
     keys,
     pad,
     mouse: { inside: mouse.inside, aiming: mouse.aiming && !downed, fire: mouse.fire, angle: state.aimAngle },
-    touch: { ...fingers, interact: false },
+    touch: { ...fingers, interact: state.tactical && tacFingers.interact === true },
     tacticalProfile: state.tactical,
     // Francotiradores: apuntado de KOTH (clic derecho / LT) sin el resto del perfil.
     aimProfile: state.tactical || state.mode === 'asteroids',
@@ -2469,7 +2491,8 @@ function currentInput() {
     weapon: state.weapon,
     smoke,
     bounce,
-    dashKeys: downed ? 0 : keyDash(),
+    dashKeys: downed ? 0 : (keyDash() || (state.tactical || rollMode() ? tacFingers.dash : 0)),
+    dashProfile: state.tactical || rollMode(),
     downed,
   });
   state.aiming = resolved.aiming;
@@ -2811,6 +2834,12 @@ function renderTacticalUi() {
   document.documentElement.classList.toggle('tac-mode', on);
   show(el.weaponStrip, on);
   show(el.weaponVital, on);
+  // Táctil: en Francotiradores, Knockout y Stocks solo existe la esquiva
+  // (barrel roll); humo y rescate son de los modos tácticos.
+  const rollOnly = rollMode() && state.phase !== 'lobby';
+  show($('touch-tac'), on || rollOnly);
+  show($('touch-smoke'), on);
+  show($('touch-rescue'), on);
   show(el.chaosArmoryBtn, on && state.mode === 'chaos' && state.phase === 'playing');
   show(el.chaosArmoryTop, on && state.mode === 'chaos' && state.phase === 'playing');
   show(el.dashVital, on);
@@ -2888,11 +2917,17 @@ function renderTacticalHint() {
   const text = state.screen === 'playing'
     ? flightHint({ padActive: state.padActive, tactical: state.tactical, downed: state.selfDowned, profile: controllerProfileChoice })
     : '';
-  if (text === tacHintSig) return;
-  tacHintSig = text;
-  el.tacHint.textContent = text;
-  show(el.tacHint, !!text);
+  // Se ve al empezar (o al cambiar de mando a teclado) y se desvanece a los
+  // 20 s: es un recordatorio, no un letrero fijo encima del combate.
+  if (text !== tacHintSig) {
+    tacHintSig = text;
+    tacHintAt = performance.now();
+    el.tacHint.textContent = text;
+    show(el.tacHint, !!text);
+  }
+  el.tacHint.classList.toggle('faded', !!text && performance.now() - tacHintAt > 20000);
 }
+let tacHintAt = 0;
 
 // ─────────────────────────────────────────────────────── vista interpolada
 // La interpolación y la predicción toroidal viven en motion.js y SIEMPRE usan
@@ -2937,7 +2972,10 @@ function buildView(now, input = state.frameInput) {
   const players = [];
   const mapA = new Map(dataA.ps.map((p) => [p[0], p]));
   for (const pB of dataB.ps) {
-    const pA = mapA.get(pB[0]) ?? pB;
+    let pA = mapA.get(pB[0]) ?? pB;
+    // Reaparición (o muerte) entre los dos snapshots: no se mezcla el lugar y
+    // el ángulo donde murió con los de la reaparición; se usa el más nuevo.
+    if (((pA[8] ^ pB[8]) & FLAG.ALIVE) !== 0) pA = pB;
     const [x, y] = lerpPos(pA[2], pA[3], pB[2], pB[3], t, world);
     const meta = state.roster.get(pB[0]);
     const tac = tacticalOf(tactical, pB[0]);
@@ -3182,6 +3220,10 @@ function correctPredictedAngle(pred, serverMe, dt, input) {
   state.lastServerAngle = serverMe.angle;
   const localIdle = t - (state.lastTurnAt ?? -Infinity);
   const serverIdle = t - (state.serverTurnAt ?? -Infinity);
+  // Desalineación imposible por simple latencia (> ~75°): se corrige ya,
+  // aunque se esté girando.
+  const bigErr = angleDelta(pred.angle, serverMe.angle);
+  if (Math.abs(bigErr) > 1.3) { pred.angle = serverMe.angle; return; }
   // Solo se alinea con la nave quieta en ambos lados (o tras 1.5 s sin girar,
   // por si el servidor gira la nave por su cuenta).
   if (!((localIdle > 150 && serverIdle > 120) || localIdle > 1500)) return;
@@ -3203,7 +3245,13 @@ function predictSelf(serverMe, now, input = state.frameInput) {
     return;
   }
   if (!state.pred) {
-    state.pred = { x: serverMe.x, y: serverMe.y, vx: serverMe.vx, vy: serverMe.vy, angle: serverMe.angle, boostTimer: 0 };
+    // Al (re)aparecer se parte del estado MÁS RECIENTE del servidor: el
+    // interpolado va ~100 ms atrás y, justo en la reaparición, podía mezclar
+    // el ángulo de la muerte con el de salida (mira desalineada ~60° mientras
+    // se siguiera girando, porque girando no se corrige el ángulo).
+    const raw = state.latest?.ps?.find((row) => row[0] === state.selfId && (row[8] & FLAG.ALIVE) !== 0);
+    const src = raw ? { x: raw[2], y: raw[3], vx: raw[4], vy: raw[5], angle: raw[6] } : serverMe;
+    state.pred = { x: src.x, y: src.y, vx: src.vx, vy: src.vy, angle: src.angle, boostTimer: 0 };
     state.predBoostTimer = 0;
     state.predBoostCd = serverMe.boostCd ?? 0;
     state.predFireCd = 0;
@@ -3324,8 +3372,9 @@ function updateHud(dt, view) {
   hudAcc += dt;
   const snap = state.latest;
   if (!snap) return;
-  if (state.tacticalUiOn !== state.tactical) {
-    state.tacticalUiOn = state.tactical;
+  const tacUiKey = `${state.tactical}|${state.mode}`;
+  if (state.tacticalUiOn !== tacUiKey) {
+    state.tacticalUiOn = tacUiKey;
     renderTacticalUi();
   }
 

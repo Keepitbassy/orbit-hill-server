@@ -1388,3 +1388,31 @@ html:not(.in-game) #weapon-strip, html.touch-mode:not(.in-game) #self-panel { di
 .share-row #share-url.hidden { display: none; }
 .share-row small { font-size: 12px; color: var(--cyan); }
 html.tv-mode .share-row { display: none; }
+
+/* Etiqueta de recomendación en la tarjeta de modo. */
+.mode-btn .mode-tag { display: inline-block; margin-left: 8px; padding: 1px 6px; border-radius: 8px; font-style: normal; font-size: 9px; letter-spacing: .4px; color: #08131c; background: var(--cyan); vertical-align: 2px; }
+/* El foco (teclado/mando) no debe parecer "seleccionado": solo un contorno. */
+.mode-btn:focus-visible:not(.selected) { background: inherit; outline: 2px dashed rgba(63,242,255,.7); outline-offset: 2px; }
+/* HUD de partida más limpio: los volúmenes ya están en Ajustes (?), con el
+   mismo valor sincronizado; en la barra superior solo estorbaban y empujaban
+   los botones encima de los vitales. */
+.hud-buttons .audio-level { display: none; }
+/* Pista de controles: abajo al centro, sobre la barra de armas, sin tapar el
+   marcador ni los botones; se desvanece sola tras 20 s. */
+.tac-hint {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(64px + var(--safe-bottom));
+  margin: 0; max-width: min(90vw, 760px); z-index: 6; pointer-events: none;
+  padding: 3px 10px; border-radius: 10px; background: rgba(4, 10, 22, .55);
+  transition: opacity .8s ease;
+}
+.tac-hint.faded { opacity: 0; }
+@media (max-width: 1100px) { html:not(.touch-mode).tac-mode #tac-hint { display: block; } html:not(.touch-mode).tac-mode #tac-hint.hidden { display: none; } }
+
+/* Inicio: mapa y opciones plegados (se eligen también en la sala). */
+.menu-advanced { margin: 6px 0 12px; border: 1px dashed var(--line); border-radius: 10px; padding: 0 12px; }
+.menu-advanced[open] { padding-bottom: 10px; }
+.menu-advanced > summary { cursor: pointer; padding: 10px 0; font-size: 12px; letter-spacing: 1px; color: var(--cyan); list-style: none; }
+.menu-advanced > summary::-webkit-details-marker { display: none; }
+.menu-advanced > summary small { color: var(--dim); letter-spacing: .3px; }
+.menu-advanced[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.room-options .field.hidden { display: none; }

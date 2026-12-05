@@ -10,7 +10,6 @@
 import { SHIP_DEFAULT, SHIP_HULLS, SHIP_MODELS, sanitizeShipModel } from '../../shared/ships.js';
 import { BATTLEFIELDS, sanitizeBattlefield } from '../../shared/battlefield.js';
 import { angleDelta, wrapDelta } from '../../shared/physics.js';
-import { AIM } from '../../shared/arsenal.js';
 import { NET } from '../../shared/constants.js';
 import { DEFAULT_WEAPON, INPUT_INTENT_KEYS, normalizeWeapon } from './tactical-client.js';
 
@@ -18,7 +17,6 @@ import { DEFAULT_WEAPON, INPUT_INTENT_KEYS, normalizeWeapon } from './tactical-c
 export const MAP_DEFAULT = 'citadel';
 export const MODEL_DEFAULT = SHIP_DEFAULT;
 export const MODEL_NOTE = 'Mismo rendimiento en todos: solo cambia el aspecto.';
-export const AIM_TURN_SPEED = Number(AIM?.turnSpeed) || 6.5;
 
 /** Elección de modelo saneada (nunca lanza; respaldo = modelo por defecto). */
 export function sanitizeModelChoice(raw, fallback = MODEL_DEFAULT) {
@@ -120,11 +118,6 @@ export function aimAngleFromPoint(self, point, world) {
   return Math.atan2(dy, dx);
 }
 
-/** Diferencia angular mínima entre dos ángulos (para saber si ya apunta). */
-export function aimError(from, to) {
-  return angleDelta(Number(from) || 0, Number(to) || 0);
-}
-
 /**
  * Detector de FLANCOS. El contrato pide que humo y rebote se disparen al pulsar,
  * nunca por mantener: el cliente manda `true` solo en la transición y el
@@ -190,6 +183,15 @@ export function strafeVector(keys, stick) {
  *   · derribado: nada de arma, humo, rebote ni apuntado (sigue siendo lento y
  *     rescatable).
  */
+/** Arma elegida con 1-4 (fila superior o teclado numérico), o null. */
+function keyWeapon(keys) {
+  if (hold(keys, 'Digit1') || hold(keys, 'Numpad1')) return 'auto';
+  if (hold(keys, 'Digit2') || hold(keys, 'Numpad2')) return 'plasma';
+  if (hold(keys, 'Digit3') || hold(keys, 'Numpad3')) return 'sniper';
+  if (hold(keys, 'Digit4') || hold(keys, 'Numpad4')) return 'boomer';
+  return null;
+}
+
 export function resolveFlightIntent({
   keys = new Set(),
   pad = null,
@@ -205,6 +207,9 @@ export function resolveFlightIntent({
   smoke = false,
   bounce = false,
   dashKeys = 0,
+  // Esquiva disponible aunque el modo no sea táctico: barrel roll de
+  // Francotiradores, Knockout y Stocks (el servidor la acepta ahí).
+  dashProfile = tacticalProfile,
   downed = false,
 } = {}) {
   const v2 = pad?.v2 ?? null;
@@ -214,6 +219,7 @@ export function resolveFlightIntent({
   // humo, ni rebote, ni esquiva, ni rescate: el servidor los ignora y aquí ni
   // siquiera se piden (un mando no cambia las reglas de esos modos).
   const tactical = tacticalProfile === true;
+  const canDash = tactical || dashProfile === true;
   // Apuntado: perfil táctico o modos que lo usan solo (Francotiradores).
   const canAim = tactical || aimProfile === true;
   const pointerAim = canAim && mouse?.inside === true && mouse?.aiming === true;
@@ -235,7 +241,8 @@ export function resolveFlightIntent({
     const a = pad.assteroids;
     const pointer = mouse?.inside === true && mouse?.aiming === true;
     const aim = pointer || a.aim === true;
-    const rotKeys = (hold(keys, 'KeyD', 'ArrowRight') ? 1 : 0) - (hold(keys, 'KeyA', 'ArrowLeft') ? 1 : 0);
+    const rotKeys = (hold(keys, 'KeyD', 'ArrowRight') ? 1 : 0) - (hold(keys, 'KeyA', 'ArrowLeft') ? 1 : 0)
+      || touch?.rot || 0;
     const direction = pointer ? mouse.angle : Number.isFinite(a.aimAngle) ? a.aimAngle : lastAimAngle;
     const movement = pointer ? strafeVector(keys, { x: a.moveX, y: a.moveY }) : { x: a.moveX, y: a.moveY };
     Object.assign(intent, {
@@ -244,13 +251,16 @@ export function resolveFlightIntent({
       aim, aimAngle: Number.isFinite(direction) ? direction : lastAimAngle,
       moveX: movement.x, moveY: movement.y,
       thrust: a.thrust || (!pointer && hold(keys, 'KeyW', 'ArrowUp')) || touch?.thrust === true,
-      brake: !pointer && hold(keys, 'KeyS', 'ArrowDown'),
-      fire: a.fire || (a.sniper && weapon === 'sniper' && tactical) || mouse?.fire === true || hold(keys, 'Space'),
+      brake: !pointer && (hold(keys, 'KeyS', 'ArrowDown') || touch?.brake === true),
+      fire: a.fire || (a.sniper && weapon === 'sniper' && tactical) || mouse?.fire === true || hold(keys, 'Space')
+        || touch?.fire === true,
       boost: !aim && (hold(keys, 'ShiftLeft', 'ShiftRight') || touch?.boost === true),
-      dash: tactical && (a.dashReleased || dashKeys) ? (dashKeys || 1) : 0,
+      dash: canDash && (a.dashReleased || dashKeys) ? (dashKeys || 1) : 0,
       smoke: tactical && smoke === true, bounce: tactical && bounce === true,
-      interact: tactical && (hold(keys, 'KeyF') || pad.tactical?.interact === true),
+      interact: tactical && (hold(keys, 'KeyF') || pad.tactical?.interact === true || touch?.interact === true),
     });
+    // Las teclas 1-4 cambian de arma también con un mando conectado.
+    if (tactical) intent.weapon = keyWeapon(keys) ?? intent.weapon;
     return { intent, aiming: aim, aimAngle: intent.aimAngle, aimSource: pointer ? 'mouse' : 'pad' };
   }
 
@@ -274,10 +284,7 @@ export function resolveFlightIntent({
 
   // Arma: cambio absoluto por teclas SOLO en el perfil táctico.
   if (tactical) {
-    if (hold(keys, 'Digit1') || hold(keys, 'Numpad1')) intent.weapon = 'auto';
-    else if (hold(keys, 'Digit2') || hold(keys, 'Numpad2')) intent.weapon = 'plasma';
-    else if (hold(keys, 'Digit3') || hold(keys, 'Numpad3')) intent.weapon = 'sniper';
-    else if (hold(keys, 'Digit4') || hold(keys, 'Numpad4')) intent.weapon = 'boomer';
+    intent.weapon = keyWeapon(keys) ?? intent.weapon;
     intent.interact = hold(keys, 'KeyF') || pad?.tactical?.interact === true || touch?.interact === true;
     // Humo y rebote NO se bloquean al apuntar: son flancos de acción y se piden
     // exactamente igual con LT/RMB pulsados (solo el derribo los corta).
@@ -317,7 +324,7 @@ export function resolveFlightIntent({
   const padFire = tactical ? v2?.fire === true : padInput?.fire === true;
   intent.fire = hold(keys, 'Space') || touch?.fire === true || padFire || mouse?.fire === true;
   intent.boost = hold(keys, 'ShiftLeft', 'ShiftRight') || touch?.boost === true || padInput?.boost === true;
-  if (tactical) {
+  if (canDash) {
     intent.dash = dashKeys === 1 ? 1 : dashKeys === -1 ? -1
       : pad?.tactical?.dash === 1 ? 1 : pad?.tactical?.dash === -1 ? -1 : 0;
     // Mando: la esquiva sale en la dirección del stick derecho (no solo lateral).
@@ -327,19 +334,6 @@ export function resolveFlightIntent({
     }
   }
   return { intent, aiming: false, aimAngle: lastAimAngle, aimSource: 'none' };
-}
-
-/** Atajos nuevos de teclado de la v0.2 (los clásicos ya los lee el vuelo). */
-export function keyAction(code) {
-  switch (code) {
-    case 'Digit3': case 'Numpad3': return 'weapon:sniper';
-    case 'Digit4': case 'Numpad4': return 'weapon:boomer';
-    case 'KeyQ': return 'dash:-1';
-    case 'KeyE': return 'dash:1';
-    case 'KeyG': return 'smoke';
-    case 'AltLeft': case 'AltRight': return 'bounce';
-    default: return null;
-  }
 }
 
 /** Teclas de FLANCO: se piden una vez por pulsación (auto-repeat no repite). */
@@ -412,9 +406,9 @@ export function createActionLatch(names = FLANK_ACTIONS) {
 
 /** Pista compacta de controles en partida (mando o teclado+ratón). */
 export function flightHint({ padActive = false, tactical = false, downed = false, profile = 'citadel' } = {}) {
-  if (downed) return 'DERRIBADO · un compañero debe mantener △/Y o F a tu lado';
+  if (downed) return 'DERRIBADO · un compañero debe mantener RESCATE (△/Y o F) a tu lado';
   if (padActive && profile !== 'citadel') return 'LS mueve · RS ' + (profile === 'assteroids-aim' ? 'orienta' : 'gira') + ' · RT dispara · LT apunta · LB propulsa / soltar esquiva · A humo · B rebote';
-  if (!tactical) return padActive ? 'Mando · stick izq. vuela · R2 acelera · R1 dispara' : 'Teclado · WASD/cursores · Espacio dispara';
+  if (!tactical) return padActive ? 'Mando · stick izq. gira · R2 acelera · R1 dispara' : 'Teclado · A/D giran · W acelera · Espacio dispara';
   return padActive
     ? 'LT apunta · stick dcho. apunta · RT dispara · A/✕ rebote en cobertura · R3 humo · □ arma · △ rescate'
     : 'RMB apunta · LMB dispara · Q/E esquiva · G humo · Alt rebote · 1-4 armas · F rescate';

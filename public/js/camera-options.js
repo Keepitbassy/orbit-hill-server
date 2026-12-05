@@ -31,7 +31,6 @@ export const ARENAS = [
   { id: 'huge', label: 'Enorme', w: 3600, h: 2400 },
 ];
 export const DEFAULT_ARENA = 'wide';
-export const ARENA_IDS = ARENAS.map((a) => a.id);
 
 /** Ajuste de colina: 0 = fija en el centro; el resto, segundos hasta moverse. */
 export const HILL_SECONDS_OPTIONS = [0, 30, 45, 60, 90];

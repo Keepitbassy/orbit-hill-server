@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#04060d" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Orbit Hill · Caos Orbital v0.10.2</title>
+    <title>Orbit Hill · Caos Orbital v0.11.0</title>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/touch-controls.css" />
     <script src="/js/no-gestures.js"></script>
@@ -149,7 +149,7 @@
               <h1>ORBIT<span>HILL</span></h1>
               <p class="tagline">Combate arcade de asteroides · 8 modos · hasta 8 pilotos</p>
             </div>
-            <p class="lab-badge" id="lab-badge">Caos Orbital · v0.10.2</p>
+            <p class="lab-badge" id="lab-badge">Caos Orbital · v0.11.0</p>
           </header>
 
           <!-- Modo local: entrar desde el QR de la pantalla TV -->
@@ -201,6 +201,10 @@
                 <p class="mode-note" id="mode-note"></p>
               </div>
 
+              <!-- Mapa y opciones: plegados para que "Crear sala" quede a la vista;
+                   el anfitrión los puede cambiar igual dentro de la sala. -->
+              <details class="menu-advanced" id="menu-advanced">
+              <summary>⚙ Mapa y opciones <small>· también se cambian dentro de la sala</small></summary>
               <h2 class="card-title"><span>03</span>Mapa</h2>
               <div class="map-cards" id="map-cards" role="group" aria-label="Elegir mapa"></div>
               <p class="mode-note" id="battlefield-note"></p>
@@ -221,6 +225,7 @@
                   </label>
                 </div>
               </div>
+              </details>
 
               <div class="team-picker" id="team-picker">
                 <button class="team-btn cyan" data-team="cyan">
@@ -401,7 +406,7 @@
             <p class="gamepad-profile-note dim"></p>
           </div>
           <p class="controller-status" role="status">Mando: conecta por USB/Bluetooth y pulsa un botón.</p>
-          <p class="controller-guide">PS5 / Xbox / mandos estándar. Share/View muestra la tabla; Options/Menu abre ayuda o inicia desde la sala. En menús: stick/cruceta y ✕/A para elegir. El código de sala se escribe con teclado. Esquiva, humo, armas especiales y rescate están disponibles en los modos tácticos. X/□ cambia de arma: este juego no tiene recarga manual ni disparo de sniper al soltar RB.</p>
+          <p class="controller-guide">PS5, Xbox y mandos estándar. En menús: stick o cruceta para moverte y ✕/A para elegir; Options/Menu abre esta ayuda (o inicia la partida en la sala) y Share/View muestra la tabla. Esquiva, humo, rescate y armas del mapa solo existen en los modos tácticos (Rey de la colina, Por equipos y Caos).</p>
           <p class="touch-guide">Táctil: toca en cualquier parte del lado izquierdo y la palanca aparece bajo tu dedo; deslízalo a los lados para girar. Mantén EMPUJE para acelerar y FRENO para frenar; pulsa IMPULSO para escapar. Mantén DISPARO o toca AUTO para disparar solo y tener el pulgar libre para el EMPUJE. Puedes usar varios dedos a la vez. La cámara cercana sigue tu nave; consulta el minimapa para localizar la colina y otros pilotos. La partida sigue mientras consultas la ayuda o la tabla.</p>
           <p class="touch-guide">Pantalla completa en iPhone: Safari → Compartir → Añadir a pantalla de inicio → «Abrir como app» si aparece. Abre después el icono de Orbit Hill.</p>
           <ul class="keys">
@@ -495,6 +500,11 @@
         <div class="touch-stick-wrap">
           <button id="touch-auto" type="button" aria-pressed="false" aria-label="Disparo automático">AUTO <i></i></button>
           <div id="touch-stick" role="group" aria-label="Palanca: desliza a los lados para girar"><span class="stick-turn"><b>↶</b><b>↷</b></span><span id="touch-knob"></span></div>
+        </div>
+        <div class="touch-tac tac-only hidden" id="touch-tac" role="group" aria-label="Acciones tácticas">
+          <button id="touch-dash" type="button" aria-label="Esquiva hacia donde inclinas la palanca">ESQUIVA</button>
+          <button id="touch-smoke" type="button" aria-label="Lanzar humo">HUMO</button>
+          <button id="touch-rescue" type="button" aria-label="Mantén para rescatar a un aliado derribado">RESCATE</button>
         </div>
         <div class="touch-actions">
           <button id="touch-boost" aria-label="Impulso">IMPULSO</button>

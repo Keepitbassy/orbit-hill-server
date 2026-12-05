@@ -1,3 +1,36 @@
+# Orbit Hill v0.11.0 — Revisión completa: claridad, controles y ayudas para empezar
+
+Combate de naves estilo Asteroids en el navegador: 8 modos, hasta 8 pilotos,
+bots, modo TV (pantalla grande + celulares o mandos) y servidor autoritativo
+(Node + WebSocket). Se juega con teclado y ratón, mando (PS/Xbox) o pantalla táctil.
+
+## Para empezar
+1. Escribe tu nombre y elige nave (todas rinden igual).
+2. Elige un modo: **Todos contra todos** es el más sencillo para la primera vez.
+3. **Crear sala** y comparte el enlace (🔗) o el código. Los lugares libres se llenan con bots
+   (dificultad **Fácil** por defecto; el anfitrión puede subirla).
+
+## Novedades v0.11.0
+- **Asistencia de puntería** (Ajustes → Puntería, activada por defecto): si un enemigo está
+  casi en la línea del morro, el disparo se corrige un poco hacia él.
+- **Dificultad de bots** Fácil / Normal / Difícil (Fácil por defecto).
+- **Celular en modos tácticos**: botones ESQUIVA (hacia donde inclinas la palanca), HUMO y
+  RESCATE. Antes, desde el celular no se podía rescatar a un compañero derribado.
+- **Barrel roll arreglado**: en Francotiradores, Knockout y Stocks la esquiva (Q/E, mando o
+  botón ESQUIVA) no llegaba al servidor desde ningún dispositivo.
+- Con un mando conectado, el teclado conserva 1-4 para cambiar de arma y el táctil sigue
+  disparando y girando.
+- Palanca táctil flotante, interruptor AUTO (disparo automático), sin zoom ni selección de
+  texto al jugar, mira guía tenue delante de la nave.
+- Red: giro sin "retroceso" y naves sin predicción dibujadas con el reloj del servidor.
+- Textos de modos y reglas reescritos (sin teclas ni datos viejos), etiqueta "Para empezar",
+  perfiles de mando con nombres claros (Clásico / Doble stick · girar / Doble stick · apuntar),
+  mapa y opciones plegados en el inicio, HUD de escritorio sin solapes (los volúmenes viven en
+  Ajustes) y pista de controles que se desvanece a los 20 s.
+- Limpieza: código sin uso y `public/config.js` eliminados.
+
+## Historial
+
 # Orbit Hill v0.10.0 — Modo local, sniper nuevo y premios
 
 - **Modo TV** (`/?tv`): una pantalla grande muestra la arena completa; los celulares entran por **QR** y se vuelven mando a pantalla completa (👁 cambia a ver el juego). Los gamepads de esa computadora se unen con ✕/A (perfil Assteroids · Giro) y la pantalla también puede jugar con teclado y ratón sin dejar de ser anfitriona.
@@ -259,7 +292,7 @@ Mantener botón derecho para apuntar y mover la mira; botón izquierdo o Espacio
 
 ## Pruebas
 
-**522/522 pruebas aprobadas** (v0.10). La prueba específica de red usa ocho clientes WebSocket y verifica cooldown 0, evasiones encadenadas y revancha. `npm test` ejecuta reglas, geometría, controles, renderer y multijugador, incluida una sala con ocho clientes WebSocket. El servidor decide movimiento, munición, explosiones, colisiones, recogidas y rescates. La suite de cascos valida Prisma Alada en catálogo, saneado de entrada, geometría, dibujo con contexto 2D y vista previa SVG sin recursos externos.
+**535/535 pruebas aprobadas** (v0.11). La prueba específica de red usa ocho clientes WebSocket y verifica cooldown 0, evasiones encadenadas y revancha. `npm test` ejecuta reglas, geometría, controles, renderer y multijugador, incluida una sala con ocho clientes WebSocket. El servidor decide movimiento, munición, explosiones, colisiones, recogidas y rescates. La suite de cascos valida Prisma Alada en catálogo, saneado de entrada, geometría, dibujo con contexto 2D y vista previa SVG sin recursos externos.
 
 El humo oculta entidades en la presentación y en la visión de los bots; el protocolo sigue compartiendo el estado de la sala. La prueba visual confirmó entrada a sala, combate, humo, modelos, cámara y minimapa. Los botones físicos del mando requieren tu prueba de juego; su asignación se comprobó automáticamente. El equilibrio y la comodidad del mando se afinan mediante partidas reales. La adaptación de estas nuevas mecánicas a iPhone queda para más adelante.
 

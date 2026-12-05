@@ -257,7 +257,12 @@ test('la base táctil no gana claves en read() (contrato histórico intacto)', (
   state.press('thrust', 3);
   state.press('fire', 2);
   assert.deepEqual(state.read(), { rot: -1, thrust: true, brake: false, fire: true, boost: false });
-  assert.equal(state.press('dash', 3), false, 'sin acciones tácticas nuevas');
+  // v0.11: el táctil SÍ tiene esquiva/humo/rescate, pero por `readTactical()`;
+  // `read()` sigue siendo el contrato clásico de 5 claves.
+  assert.equal(state.press('dash', 4), true);
+  assert.deepEqual(Object.keys(state.read()).sort(), ['boost', 'brake', 'fire', 'rot', 'thrust']);
+  assert.equal(state.readTactical().dash, -1, 'esquiva hacia donde se inclina la palanca');
+  state.release(4);
   state.release(1);
   state.release(2);
   state.release(3);

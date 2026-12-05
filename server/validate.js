@@ -29,8 +29,6 @@ export class RateLimiter {
   }
 }
 
-export const MAX_RAW_BYTES = NET.maxMessageBytes;
-
 /**
  * Convierte un frame crudo del WebSocket en objeto JSON, o null si es basura.
  * Acepta solo texto, tamano acotado y tipos de mensaje conocidos.

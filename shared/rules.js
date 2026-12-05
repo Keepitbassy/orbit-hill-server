@@ -252,11 +252,6 @@ export function ffaTeamForIndex(index) {
   return FFA_TEAMS[Math.max(0, index) % FFA_TEAMS.length];
 }
 
-/** Cupo de jugadores de una sala segun el modo (arcade tambien admite 8). */
-export function playerCapacity(_mode) {
-  return MAX_HUMANS_PER_ROOM;
-}
-
 /**
  * Plaza humana libre 1-8 para numerar naves (1P, 2P, ...). Los bots no ocupan
  * plaza. Estable mientras el jugador siga conectado; al salir se libera.
@@ -499,12 +494,6 @@ export function pickHillPosition(
     if (!best || score(c) > score(best)) best = c;
   }
   return { x: best.x, y: best.y };
-}
-
-/** PPM (puntos por minuto) seguro para la UI. */
-export function ratePerMinute(score, elapsedSeconds) {
-  if (elapsedSeconds <= 0) return 0;
-  return (score / elapsedSeconds) * 60;
 }
 
 // ─────────────────────────────────────── colina en mapas con arquitectura

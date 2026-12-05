@@ -77,8 +77,3 @@ export const PAD = Object.freeze({
 });
 
 export const PAD_TYPES = Object.freeze(Object.keys(PAD));
-
-/** ¿Es un pad conocido? (respaldo seguro para geometría o red corrupta) */
-export function padInfo(type) {
-  return PAD[type] ?? null;
-}

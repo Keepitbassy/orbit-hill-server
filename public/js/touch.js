@@ -1,8 +1,11 @@
 // Inputs remain intentions: movement and combat are validated by the server.
 // Palanca horizontal = solo giro. Empuje, freno, impulso y disparo son botones
 // independientes; AUTO deja el disparo encendido para liberar el pulgar derecho.
-const ACTIONS = ['fire', 'boost', 'brake', 'thrust'];
+// En modos tácticos se suman ESQUIVA, HUMO y RESCATE (mismas acciones que
+// Q/E, G y F del teclado o los botones del mando).
+const ACTIONS = ['fire', 'boost', 'brake', 'thrust', 'dash', 'smoke', 'interact'];
 const neutral = () => ({ rot: 0, thrust: false, brake: false, fire: false, boost: false });
+const neutralTactical = () => ({ dash: 0, smoke: false, interact: false });
 
 export class TouchState {
   constructor(deadzone = 0.25) {
@@ -59,6 +62,16 @@ export class TouchState {
       boost: this.buttons.boost.size > 0,
     };
   }
+
+  /** Acciones tácticas (aparte: `read()` conserva el contrato clásico de 5 claves). */
+  readTactical() {
+    return {
+      // Esquiva hacia donde se inclina la palanca (derecha si está al centro).
+      dash: this.buttons.dash.size > 0 ? (this.axes.x < -this.deadzone ? -1 : 1) : 0,
+      smoke: this.buttons.smoke.size > 0,
+      interact: this.buttons.interact.size > 0,
+    };
+  }
 }
 
 export class TouchController {
@@ -68,7 +81,13 @@ export class TouchController {
     this.window = this.document?.defaultView ?? globalThis.window;
     // EMPUJE y AUTO se buscan solos en la página si no se pasan.
     const byId = id => this.document?.getElementById?.(id) ?? null;
-    buttons = { ...buttons, thrust: buttons.thrust ?? byId('touch-thrust') };
+    buttons = {
+      ...buttons,
+      thrust: buttons.thrust ?? byId('touch-thrust'),
+      dash: buttons.dash ?? byId('touch-dash'),
+      smoke: buttons.smoke ?? byId('touch-smoke'),
+      interact: buttons.interact ?? byId('touch-rescue'),
+    };
     this.autofireButton = autofire === undefined ? byId('touch-auto') : autofire;
     // Zona flotante: tocar en cualquier parte del lado izquierdo trae la
     // palanca bajo el dedo; al soltar vuelve a su sitio.
@@ -256,6 +275,8 @@ export class TouchController {
   }
 
   read() { return this.enabled ? this.state.read() : neutral(); }
+
+  readTactical() { return this.enabled ? this.state.readTactical() : neutralTactical(); }
 
   destroy() {
     this.enabled = false;

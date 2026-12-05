@@ -64,7 +64,7 @@ export const MODES = ['koth', 'tdm', 'ffa', 'arcade', 'asteroids', 'asteroids3',
 export const MODE_GROUPS = Object.freeze([
   Object.freeze({ id: 'chaos', label: 'Caos', blurb: 'Armas desmedidas, cápsulas y eventos', modes: Object.freeze(['chaos']) }),
   Object.freeze({ id: 'social', label: 'Social', blurb: 'Con amigos, sin presión', modes: Object.freeze(['arcade', 'ffa', 'asteroids3', 'stocks']) }),
-  Object.freeze({ id: 'rank', label: 'Rank', blurb: 'Competitivo por equipos', modes: Object.freeze(['koth', 'tdm', 'asteroids']) }),
+  Object.freeze({ id: 'rank', label: 'Rank', blurb: 'Competitivo por equipos, con táctica', modes: Object.freeze(['koth', 'tdm', 'asteroids']) }),
 ]);
 export const MODE_DEFAULT = 'koth';
 
@@ -82,14 +82,14 @@ export const MODE_LABEL = {
 };
 
 export const MODE_OBJECTIVE = {
-  koth: 'Domina la colina sin rivales dentro y llega a 100 puntos.',
-  tdm: '4 contra 4: suma 25 bajas de equipo antes que el rival.',
-  ffa: 'Cada piloto por su cuenta: 15 bajas antes que nadie.',
-  arcade: 'Arcade 2.0 cooperativo 1-8: oleadas de enemigos, un jefe por sector y mejoras entre oleadas. Las rocas son solo cobertura.',
-  asteroids: 'Duelo de equipos con el rifle de KOTH: apunta (clic derecho / LT) para el tiro de 110. 3 vidas.',
-  asteroids3: 'Duelo de equipos: 3 vidas de 3 puntos; cada impacto te lanza volando (y más lejos cada vez).',
-  stocks: 'Cada piloto por su cuenta: al agotar tus vidas no reapareces. Gana el último en pie.',
-  chaos: 'Combate casual: armas, powerups y explosiones por toda la arena. Gana quien consiga 30 bajas.',
+  koth: 'Por equipos: quédate en la colina sin rivales dentro y llega a 100 puntos.',
+  tdm: 'Por equipos, de 1 contra 1 a 4 contra 4: el primero en sumar 25 bajas gana.',
+  ffa: 'Cada quien por su cuenta: el primero en conseguir 15 bajas gana.',
+  arcade: 'Cooperativo de 1 a 8: sobrevivan oleadas de enemigos, venzan al jefe y elijan mejoras.',
+  asteroids: 'Por equipos, solo con rifle: apunta, deja que la mira llegue al rival y elimina de un tiro. 3 vidas.',
+  asteroids3: 'Por equipos: cada impacto te lanza más lejos; 3 impactos te quitan una vida. 3 vidas.',
+  stocks: 'Cada quien por su cuenta con vidas limitadas: gana el último en pie.',
+  chaos: 'Para divertirse: armas locas, cápsulas y explosiones. El primero en llegar a 30 bajas gana.',
 };
 
 // `bots:false` en arcade: nunca se añaden bots en cooperativo.
@@ -106,10 +106,9 @@ export const MODE_RULES = {
 };
 
 /**
- * Francotiradores (modo `asteroids`): el rifle de Rey de la Colina como única
- * arma, sin munición. Apuntar (clic derecho / LT) frena la nave y carga el
- * disparo: a la cadera hace 60, con la mira fija (`AIM.steadySeconds`) 110 y
- * derriba de un tiro. Cadencia, velocidad y alcance: `ARSENAL.sniper`.
+ * Francotiradores (modo `asteroids`): el rifle como única arma, sin munición.
+ * Apuntar frena la nave y la mira avanza (`SNIPER_SIGHT`); el tiro con la mira
+ * fija es instantáneo y elimina, a la cadera hace `ARSENAL.sniper.damageHip`.
  */
 export const SNIPER_DUEL = Object.freeze({
   lives: 3,

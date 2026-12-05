@@ -1,8 +1,9 @@
-// Movement profiles translated from Assteroids' live Unity input code.
+// Perfiles de mando. Los ids internos (`assteroids-*`) se conservan por
+// compatibilidad con lo guardado en cada navegador; los nombres son los visibles.
 export const GAMEPAD_PROFILES = Object.freeze([
-  { id: 'citadel', label: 'Ciudadela', hint: 'Vuelo original: RT acelera; LT + stick derecho apunta. R1 dispara, A/✕ rebota y R3 lanza humo.' },
-  { id: 'assteroids-turn', label: 'Assteroids · Giro', hint: 'Stick izquierdo mueve en cualquier dirección; stick derecho gira. LT/R3 apunta, RT dispara. LB propulsa; al soltar LB con dirección haces una esquiva sin espera.' },
-  { id: 'assteroids-aim', label: 'Assteroids · Apuntar', hint: 'Stick izquierdo mueve en cualquier dirección; stick derecho orienta la nave. LT/R3 apunta, RT dispara. LB propulsa; al soltar LB con dirección haces una esquiva sin espera.' },
+  { id: 'citadel', label: 'Clásico', hint: 'Como una nave de Asteroids: stick izquierdo gira, RT acelera, R1 dispara. LT apunta con el stick derecho; sin LT, el stick derecho esquiva. A/✕ rebote · R3 humo · X/□ arma · Y/△ rescate.' },
+  { id: 'assteroids-turn', label: 'Doble stick · girar', hint: 'Stick izquierdo te mueve en cualquier dirección; stick derecho gira la nave. RT dispara, LT apunta. LB impulsa; al soltar LB con dirección, esquivas.' },
+  { id: 'assteroids-aim', label: 'Doble stick · apuntar', hint: 'Stick izquierdo te mueve en cualquier dirección; la nave mira hacia donde inclinas el stick derecho. RT dispara, LT apunta. LB impulsa; al soltar LB con dirección, esquivas.' },
 ]);
 export const PROFILE_STORAGE_KEY = 'orbit-hill-gamepad-profile';
 export function normalizeGamepadProfile(value) {
@@ -22,5 +23,5 @@ export function saveGamepadProfile(storage, value) {
 }
 export function profileControls(value) {
   const p = gamepadProfile(value);
-  return p.hint + (p.id === 'citadel' ? '' : ' A/✕ humo · B/○ rebote · X/□ cambia arma · Y/△ rescata · RB/R1 dispara sniper si tienes munición. Cruceta: ← automático, → siguiente, ↓ sniper, ↑ lanzador.');
+  return p.hint + (p.id === 'citadel' ? '' : ' A/✕ humo · B/○ rebote · X/□ cambia arma · Y/△ rescate · R1 dispara el sniper si tienes munición. Cruceta: ← automático, → siguiente, ↓ sniper, ↑ lanzador.');
 }

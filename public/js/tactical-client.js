@@ -157,8 +157,6 @@ export const WEAPON_INFO = Object.freeze({
   }),
 });
 
-export const DASH_LABEL = Object.freeze({ '-1': 'izquierda', 0: 'neutro', 1: 'derecha' });
-
 /** Fila neutra para un jugador sin datos tácticos (nunca compartida). */
 export function neutralTactical() {
   return {
@@ -252,12 +250,6 @@ export function cycleAvailableWeapon(current, player) {
 
 export function weaponInfo(raw) {
   return WEAPON_INFO[normalizeWeapon(raw, 'auto')] ?? WEAPON_INFO.auto;
-}
-
-/** Rótulo legible de un modelo cosmético (nunca lanza con basura). */
-export function modelLabel(raw) {
-  const id = sanitizeShipModel(raw) ?? SHIP_DEFAULT;
-  return MODELS.find((m) => m.id === id)?.label ?? id;
 }
 
 /** ¿Este modo usa las reglas tácticas (rey de la colina / combate por equipos)? */
@@ -431,17 +423,6 @@ export function parseTacticalCover(row) {
 /** ¿La cobertura es un rectángulo (w y h positivos)? */
 export function coverIsRect(cover) {
   return Number(cover?.w) > 0 && Number(cover?.h) > 0;
-}
-
-/** Caja del rectángulo axis-aligned de una cobertura, o null si es circular. */
-export function coverBox(cover) {
-  if (!coverIsRect(cover)) return null;
-  return {
-    x0: finite(cover.x, 0) - cover.w / 2,
-    y0: finite(cover.y, 0) - cover.h / 2,
-    x1: finite(cover.x, 0) + cover.w / 2,
-    y1: finite(cover.y, 0) + cover.h / 2,
-  };
 }
 
 /** Pad de arma del mapa: {id,x,y,type,remaining} o null si la fila es basura. */
