@@ -149,8 +149,8 @@ export const SHIP = {
 
 export const BULLET = {
   radius: 3.5,
-  speed: 760,
-  life: 1.15,
+  speed: 1000,         // v0.11: más rápidas al desplazarse (antes 760)…
+  life: 0.875,         // …con el mismo alcance (~875 px): solo cambia la velocidad
   damage: 25,
   cooldown: 0.26,      // cadencia maxima por nave
   maxLive: 6,          // limite de balas vivas por jugador

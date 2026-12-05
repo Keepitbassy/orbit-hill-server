@@ -1697,10 +1697,26 @@ export class Match {
    * protección de reaparición (no ayuda a dispararle a quien no se puede dañar).
    */
   assistedAngle(p) {
-    const sniper = this.mode === 'asteroids' || (this.tacticalActive && p.weapon === 'sniper');
+    // Apuntando con mira (LT / clic derecho en modos tácticos) el piloto ya
+    // eligió el punto exacto: corregir ahí desalinearía la mira del tiro.
+    if (p.aiming) return null;
+    const duel = this.mode === 'asteroids';
+    const weapon = this.tacticalActive ? p.weapon : WEAPON_DEFAULT;
+    const sniper = duel || (this.tacticalActive && weapon === 'sniper' && (p.ammoSniper ?? 0) > 0);
+    let speed = Infinity; // rayo instantáneo
+    if (!sniper) {
+      if (weapon === 'boomer') return null; // granada con arco propio
+      if (weapon === 'plasma') speed = TACTICAL.shotgun.speed;
+      else {
+        // Solo balas normales: los power-ups especiales (buscadoras, minas,
+        // vórtices, megas de Caos…) tienen su propia trayectoria.
+        const shot = autoShotProfile(p.buffs ?? {});
+        if (shot.special) return null;
+        speed = BULLET.speed;
+      }
+    }
     const cone = sniper ? AIM_ASSIST.sniperCone : AIM_ASSIST.cone;
     const range = sniper ? AIM_ASSIST.sniperRange : AIM_ASSIST.range;
-    const speed = sniper ? Infinity : BULLET.speed;
     const world = this.world;
     let best = null;
     let bestScore = Infinity;
@@ -1710,9 +1726,14 @@ export class Match {
       const d0 = torusDelta(p.x, p.y, e.x, e.y, world);
       const dist = Math.hypot(d0.dx, d0.dy);
       if (dist > range || dist < 1) continue;
+      // Anticipación: el blanco se mueve con su velocidad, pero la bala solo
+      // hereda una FRACCIÓN de la del tirador (BULLET.inherited). Antes se
+      // restaba la velocidad completa del tirador y, moviéndote rápido, la
+      // corrección apuntaba al lado equivocado.
       const lead = Number.isFinite(speed) ? clamp(dist / speed, 0, 0.6) : 0;
-      const dx = d0.dx + (e.vx ?? 0) * lead - (Number.isFinite(speed) ? (p.vx ?? 0) * lead : 0);
-      const dy = d0.dy + (e.vy ?? 0) * lead - (Number.isFinite(speed) ? (p.vy ?? 0) * lead : 0);
+      const inherit = Number.isFinite(speed) ? BULLET.inherited : 0;
+      const dx = d0.dx + ((e.vx ?? 0) - (p.vx ?? 0) * inherit) * lead;
+      const dy = d0.dy + ((e.vy ?? 0) - (p.vy ?? 0) * inherit) * lead;
       const err = angleDelta(p.angle, Math.atan2(dy, dx));
       if (Math.abs(err) > cone) continue;
       if (this.smokeBlocked(p.x, p.y, e.x, e.y)) continue;

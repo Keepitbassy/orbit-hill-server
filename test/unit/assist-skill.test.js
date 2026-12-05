@@ -4,7 +4,7 @@ import { Match } from '../../server/match.js';
 import { BOT_SKILLS, sanitizeBotSkill } from '../../shared/constants.js';
 
 function duel({ mode = 'ffa', offset = 0.1, dist = 400, assist = true } = {}) {
-  const m = new Match({ mode, seed: 3 });
+  const m = new Match({ mode, seed: 3, tactical: true });
   m.botsOn = false;
   const a = m.addPlayer('a', { name: 'A', team: mode === 'ffa' ? 'f0' : 'cyan', slot: 1 });
   const b = m.addPlayer('b', { name: 'B', team: mode === 'ffa' ? 'f1' : 'coral', slot: 2 });
@@ -78,4 +78,34 @@ test('dificultad de bots: Fácil por defecto, valores saneados y Fácil acierta 
   const easy = kills('easy');
   const normal = kills('normal');
   assert.ok(easy < normal * 0.75, `Fácil (${easy}) claramente por debajo de Normal (${normal})`);
+});
+
+test('asistencia: moviéndote rápido no corrige hacia el lado equivocado', () => {
+  // Blanco quieto delante y tirador volando de lado: la bala solo hereda una
+  // fracción de su velocidad (BULLET.inherited). Antes se restaba la velocidad
+  // completa: el error calculado salía del cono y no ayudaba (o exageraba).
+  const { m, a, b } = duel({ offset: 0, dist: 500 });
+  a.vy = 400;
+  b.vx = 0; b.vy = 0;
+  const aim = m.assistedAngle(a);
+  assert.ok(aim !== null && aim < -0.08 && aim > -0.14, `corrige contra la deriva: ${aim}`);
+  // La bala de verdad (velocidad propia + herencia) pasa por el blanco.
+  const vx = Math.cos(aim) * 1000 + a.vx * 0.35;
+  const vy = Math.sin(aim) * 1000 + a.vy * 0.35;
+  const t = (b.x - a.x) / vx;
+  assert.ok(Math.abs(a.y + vy * t - b.y) < 13 + 3.5, `impacta (radio nave + bala) (desvío ${(a.y + vy * t - b.y).toFixed(1)} px)`);
+});
+
+test('asistencia: apuntando con mira, con lanzagranadas o con power-ups especiales no actúa', () => {
+  let s = duel({ mode: 'tdm', offset: 0.1 });
+  s.a.aiming = true;
+  assert.equal(s.m.assistedAngle(s.a), null, 'con mira manda la mira');
+  s = duel({ mode: 'tdm', offset: 0.1 });
+  s.a.weapon = 'boomer';
+  assert.equal(s.m.assistedAngle(s.a), null, 'lanzagranadas');
+  s = duel({ offset: 0.1 });
+  s.a.buffs = { ...(s.a.buffs ?? {}), homing: 5 };
+  assert.equal(s.m.assistedAngle(s.a), null, 'buscadoras');
+  s = duel({ offset: 0.1 });
+  assert.ok(s.m.assistedAngle(s.a) > 0.07, 'bala normal: sí');
 });
