@@ -40,3 +40,13 @@ test('táctil: ESQUIVA sigue a la palanca, HUMO y RESCATE se piden como botones'
   s.clear();
   assert.deepEqual(s.readTactical(), { dash: 0, smoke: false, interact: false });
 });
+
+test('doble stick · girar: holgura del stick derecho o empujarlo hacia arriba no hace girar', async () => {
+  const { readPad } = await import('../../public/js/gamepad.js');
+  const pad = (rx, ry) => ({ connected: true, mapping: 'standard', axes: [0, 0, rx, ry],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) });
+  assert.equal(readPad(pad(0.2, 0), 'assteroids-turn').assteroids.rot, 0, 'holgura');
+  assert.equal(readPad(pad(0.12, -0.95), 'assteroids-turn').assteroids.rot, 0, 'casi recto hacia arriba');
+  assert.equal(readPad(pad(0.6, 0), 'assteroids-turn').assteroids.rot, 1, 'derecha clara');
+  assert.equal(readPad(pad(-0.6, 0.2), 'assteroids-turn').assteroids.rot, -1, 'izquierda clara');
+});

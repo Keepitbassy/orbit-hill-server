@@ -28,6 +28,7 @@ import { normalizeGamepadProfile } from './gamepad-profiles.js';
 export const DASH_DEADZONE = 0.35;
 export const AIM_TRIGGER = 0.4;        // gatillo analógico considerado pulsado
 export const AIM_STICK_DEADZONE = 0.3; // zona muerta del stick derecho apuntando
+export const TURN_STICK_THRESHOLD = 0.35; // inclinación lateral mínima para girar (doble stick)
 const neutralTactical = () => ({ weaponToggle: false, interact: false, dash: 0, dashX: 0, dashY: 0 });
 const neutralV2 = () => ({
   aim: false, aimAngle: null, moveX: 0, moveY: 0,
@@ -111,7 +112,11 @@ export function readPad(pad, profile = 'citadel') {
   state.assteroids = {
     flight: state.profile === 'assteroids-aim' ? 'omni-aim' : 'omni-turn',
     moveX: left.x, moveY: left.y,
-    rot: Math.sign(right.x),
+    // Girar exige inclinar el stick derecho claramente a un lado (como el
+    // perfil Clásico): antes bastaba cualquier componente lateral, así que un
+    // stick con algo de holgura, o empujado casi recto hacia arriba, hacía
+    // girar la nave a toda velocidad sola.
+    rot: state.sticks.rightX > TURN_STICK_THRESHOLD ? 1 : state.sticks.rightX < -TURN_STICK_THRESHOLD ? -1 : 0,
     aimAngle: Math.hypot(right.x, right.y) > 0 ? Math.atan2(right.y, right.x) : null,
     aim: aiming, thrust: down(4),
     fire: state.v2.thrust, sniper: down(5), dashReleased: false,
