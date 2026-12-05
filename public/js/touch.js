@@ -225,6 +225,9 @@ export class TouchController {
 
   get autofire() { return this.state.autofire; }
 
+  /** ¿El dedo está en DISPARO? (para distinguirlo del disparo automático). */
+  get fireHeld() { return this.enabled && this.state.buttons.fire.size > 0; }
+
   savedAutofire() {
     try { return this.window?.localStorage?.getItem('orbit-hill-autofire') === '1'; } catch { return false; }
   }

@@ -498,13 +498,16 @@
         </div>
         <div id="touch-zone" aria-hidden="true"></div>
         <div class="touch-stick-wrap">
-          <button id="touch-auto" type="button" aria-pressed="false" aria-label="Disparo automático">AUTO <i></i></button>
           <div id="touch-stick" role="group" aria-label="Palanca: desliza a los lados para girar"><span class="stick-turn"><b>↶</b><b>↷</b></span><span id="touch-knob"></span></div>
         </div>
-        <div class="touch-tac tac-only hidden" id="touch-tac" role="group" aria-label="Acciones tácticas">
-          <button id="touch-dash" type="button" aria-label="Esquiva hacia donde inclinas la palanca">ESQUIVA</button>
-          <button id="touch-smoke" type="button" aria-label="Lanzar humo">HUMO</button>
-          <button id="touch-rescue" type="button" aria-label="Mantén para rescatar a un aliado derribado">RESCATE</button>
+        <!-- Fila superior derecha: acciones tácticas (según el modo) + AUTO. -->
+        <div class="touch-right-row">
+          <div class="touch-tac tac-only hidden" id="touch-tac" role="group" aria-label="Acciones tácticas">
+            <button id="touch-dash" type="button" aria-label="Esquiva hacia donde inclinas la palanca">ESQUIVA</button>
+            <button id="touch-smoke" type="button" aria-label="Lanzar humo">HUMO</button>
+            <button id="touch-rescue" type="button" aria-label="Mantén para rescatar a un aliado derribado">RESCATE</button>
+          </div>
+          <button id="touch-auto" type="button" aria-pressed="false" aria-label="Disparo automático">AUTO <i></i></button>
         </div>
         <div class="touch-actions">
           <button id="touch-boost" aria-label="Impulso">IMPULSO</button>

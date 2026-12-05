@@ -2444,6 +2444,24 @@ window.addEventListener('wheel', (event) => {
 });
 
 /** Vector de desplazamiento lateral (apuntando) desde WASD/cursores o stick. */
+/**
+ * AUTO (disparo automático del táctil) con límites sensatos; DISPARO pulsado
+ * a mano siempre dispara:
+ *  - no gasta armas de munición limitada (sniper y lanzagranadas del mapa):
+ *    antes las vaciaba solas en segundos;
+ *  - no dispara muerto ni mientras dura tu protección de aparición: en Caos
+ *    disparar la cancela, y con AUTO se perdía en el instante de reaparecer.
+ */
+function autofireFilter(fingers) {
+  if (!fingers.fire || touch.fireHeld || !touch.autofire) return fingers;
+  const limitedAmmo = state.tactical && (state.weapon === 'sniper' || state.weapon === 'boomer');
+  const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
+  // Muerto tampoco: si no, el servidor recibe "disparar" en el primer
+  // instante de la reaparición, antes de que el celular sepa que está protegido.
+  const waiting = !me || (me[8] & FLAG.ALIVE) === 0 || (me[8] & FLAG.PROTECTED) !== 0;
+  return limitedAmmo || waiting ? { ...fingers, fire: false } : fingers;
+}
+
 /** Modos con barrel roll (esquiva) aunque no sean tácticos. */
 function rollMode(mode = state.mode) {
   return mode === 'asteroids' || mode === 'asteroids3' || mode === 'stocks';
@@ -2463,7 +2481,7 @@ function currentInput() {
     state.aiming = false;
     return sanitizeInputIntent({ weapon: state.tactical ? state.weapon : 'auto', model: state.model });
   }
-  const fingers = touch.read();
+  const fingers = autofireFilter(touch.read());
   const tacFingers = touch.readTactical();
   const downed = state.tactical && state.selfDowned;
   // Pantalla TV: cada mando YA es su propio piloto (couch.js). Si además se
@@ -3224,24 +3242,33 @@ function canPredictShot(weapon, shot) {
  */
 function correctPredictedAngle(pred, serverMe, dt, input) {
   const t = performance.now();
-  if ((Number(input?.rot) || 0) !== 0) state.lastTurnAt = t;
+  // ¿Giro local? Por el mando (rot) o porque la nave predicha se movió este
+  // cuadro (sticks que apuntan, apuntado con mira): así ningún perfil queda fuera.
+  const localTurn = Math.abs(angleDelta(state.prevPredAngle ?? pred.angle, pred.angle));
+  if ((Number(input?.rot) || 0) !== 0 || localTurn > 0.002) state.lastTurnAt = t;
   // ¿Sigue girando el servidor? (su ángulo llega tarde y a tirones)
   if (state.lastServerAngle === undefined || Math.abs(angleDelta(state.lastServerAngle, serverMe.angle)) > 0.003) {
     state.serverTurnAt = t;
   }
   state.lastServerAngle = serverMe.angle;
-  const localIdle = t - (state.lastTurnAt ?? -Infinity);
-  const serverIdle = t - (state.serverTurnAt ?? -Infinity);
-  // Desalineación imposible por simple latencia (> ~75°): se corrige ya,
-  // aunque se esté girando.
-  const bigErr = angleDelta(pred.angle, serverMe.angle);
-  if (Math.abs(bigErr) > 1.3) { pred.angle = serverMe.angle; return; }
-  // Solo se alinea con la nave quieta en ambos lados (o tras 1.5 s sin girar,
-  // por si el servidor gira la nave por su cuenta).
-  if (!((localIdle > 150 && serverIdle > 120) || localIdle > 1500)) return;
   const err = angleDelta(pred.angle, serverMe.angle);
-  if (Math.abs(err) > 2.6) { pred.angle = serverMe.angle; return; }
-  pred.angle += err * (1 - Math.exp(-4 * dt));
+  // Red de seguridad: solo un error que NO puede explicar la latencia (lo que
+  // la nave gira durante ping + colchón + un snapshot, con margen). Antes era
+  // fijo (75°) y con ~200 ms de ping saltaba hacia atrás a mitad de un giro.
+  const lagS = ((Number(net.ping) || 0) + snapBuf.delay + 100) / 1000;
+  const maxLagErr = Math.max(1.3, SHIP.turnSpeed * lagS + 0.6);
+  if (Math.abs(err) > maxLagErr) {
+    pred.angle = serverMe.angle;
+  } else {
+    // Alineación suave solo con la nave quieta en ambos lados (o tras 1.5 s
+    // sin girar, por si el servidor la gira por su cuenta).
+    const localIdle = t - (state.lastTurnAt ?? -Infinity);
+    const serverIdle = t - (state.serverTurnAt ?? -Infinity);
+    if ((localIdle > 150 && serverIdle > 120) || localIdle > 1500) {
+      pred.angle += err * (1 - Math.exp(-4 * dt));
+    }
+  }
+  state.prevPredAngle = pred.angle;
 }
 
 function predictSelf(serverMe, now, input = state.frameInput) {
@@ -3263,7 +3290,16 @@ function predictSelf(serverMe, now, input = state.frameInput) {
     // se siguiera girando, porque girando no se corrige el ángulo).
     const raw = state.latest?.ps?.find((row) => row[0] === state.selfId && (row[8] & FLAG.ALIVE) !== 0);
     const src = raw ? { x: raw[2], y: raw[3], vx: raw[4], vy: raw[5], angle: raw[6] } : serverMe;
+    // En línea ese dato ya tiene ping + edad del snapshot: si se sigue girando,
+    // la nave real ya va más adelante (antes quedaba ~40° atrás con 100 ms de
+    // ping, y girando nunca se corregía).
+    const rot = Number(input?.rot) || 0;
+    if (raw && rot !== 0) {
+      const ageMs = Math.max(0, performance.now() - (snapBuf.latest?.at ?? performance.now())) + (Number(net.ping) || 0);
+      src.angle += rot * SHIP.turnSpeed * Math.min(0.5, ageMs / 1000);
+    }
     state.pred = { x: src.x, y: src.y, vx: src.vx, vy: src.vy, angle: src.angle, boostTimer: 0 };
+    state.prevPredAngle = src.angle;
     state.predBoostTimer = 0;
     state.predBoostCd = serverMe.boostCd ?? 0;
     state.predFireCd = 0;
