@@ -139,7 +139,10 @@ class PadPilot {
         const resolved = resolveFlightIntent({
           pad: s,
           tacticalProfile: tactical,
-          aimProfile: tactical || this.mode === 'asteroids',
+          // Francotiradores es a ciegas (sin mira); la esquiva (barrel roll)
+          // existe en Francotiradores, Knockout y Stocks aunque no sean tácticos.
+          aimProfile: tactical,
+          dashProfile: tactical || ['asteroids', 'asteroids3', 'stocks'].includes(this.mode),
           lastAimAngle: this.aimAngle,
           weapon: this.weapon,
           smoke: tactical && edge('smoke'),
@@ -151,6 +154,8 @@ class PadPilot {
       }
     }
     if (!live) wire = sanitizeInputIntent(this.dash.sample({ ...neutralWire() }));
+    // La TV predice la nave de este mando con la misma intención que se envía.
+    this.intent = wire;
     const sig = JSON.stringify(wire);
     const action = wire.dash || wire.smoke || wire.bounce;
     if (!action && sig === this.lastSig && now - this.lastSentAt < 100) return;
@@ -245,6 +250,12 @@ export class PadPilots {
         status: pilot ? pilot.label : pad.mapping === 'standard' ? 'libre' : 'sin mapa estándar',
       };
     });
+  }
+
+  /** Piloto de esta pantalla que maneja ese id de jugador (o null). */
+  pilotFor(id) {
+    for (const p of this.pilots.values()) if (p.id === id) return p;
+    return null;
   }
 
   /** ¿Este id de jugador lo maneja un gamepad de esta pantalla? */

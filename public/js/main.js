@@ -3195,6 +3195,16 @@ function buildView(now, input = state.frameInput) {
     dashCooldown: tactical.dashCooldown,
   };
 
+  // Modo TV: cada mando de esta pantalla también se predice (antes su nave
+  // solo se movía cuando el servidor lo confirmaba: retraso fijo de ping +
+  // colchón de dibujo, ~150-300 ms en línea).
+  if (couch.tv) {
+    for (const p of players) {
+      const pilot = padPilots.pilotFor(p.id);
+      if (pilot) predictPadPilot(pilot, p, state.lastDt ?? 1 / 60);
+    }
+  }
+
   // Predicción local de la propia nave (suavizada hacia la verdad del servidor).
   const me = players.find((p) => p.id === state.selfId);
   if (me) {
@@ -3240,35 +3250,93 @@ function canPredictShot(weapon, shot) {
  * momento después se confía en la predicción; con la nave quieta se alinea
  * suavemente. Un error enorme (reaparición) se corrige al momento.
  */
-function correctPredictedAngle(pred, serverMe, dt, input) {
+function correctPredictedAngle(pred, serverMe, dt, input, ctx = state, ping = net.ping) {
   const t = performance.now();
   // ¿Giro local? Por el mando (rot) o porque la nave predicha se movió este
   // cuadro (sticks que apuntan, apuntado con mira): así ningún perfil queda fuera.
-  const localTurn = Math.abs(angleDelta(state.prevPredAngle ?? pred.angle, pred.angle));
-  if ((Number(input?.rot) || 0) !== 0 || localTurn > 0.002) state.lastTurnAt = t;
+  const localTurn = Math.abs(angleDelta(ctx.prevPredAngle ?? pred.angle, pred.angle));
+  if ((Number(input?.rot) || 0) !== 0 || localTurn > 0.002) ctx.lastTurnAt = t;
   // ¿Sigue girando el servidor? (su ángulo llega tarde y a tirones)
-  if (state.lastServerAngle === undefined || Math.abs(angleDelta(state.lastServerAngle, serverMe.angle)) > 0.003) {
-    state.serverTurnAt = t;
+  if (ctx.lastServerAngle === undefined || Math.abs(angleDelta(ctx.lastServerAngle, serverMe.angle)) > 0.003) {
+    ctx.serverTurnAt = t;
   }
-  state.lastServerAngle = serverMe.angle;
+  ctx.lastServerAngle = serverMe.angle;
   const err = angleDelta(pred.angle, serverMe.angle);
   // Red de seguridad: solo un error que NO puede explicar la latencia (lo que
   // la nave gira durante ping + colchón + un snapshot, con margen). Antes era
   // fijo (75°) y con ~200 ms de ping saltaba hacia atrás a mitad de un giro.
-  const lagS = ((Number(net.ping) || 0) + snapBuf.delay + 100) / 1000;
+  const lagS = ((Number(ping) || 0) + snapBuf.delay + 100) / 1000;
   const maxLagErr = Math.max(1.3, SHIP.turnSpeed * lagS + 0.6);
   if (Math.abs(err) > maxLagErr) {
     pred.angle = serverMe.angle;
   } else {
     // Alineación suave solo con la nave quieta en ambos lados (o tras 1.5 s
     // sin girar, por si el servidor la gira por su cuenta).
-    const localIdle = t - (state.lastTurnAt ?? -Infinity);
-    const serverIdle = t - (state.serverTurnAt ?? -Infinity);
+    const localIdle = t - (ctx.lastTurnAt ?? -Infinity);
+    const serverIdle = t - (ctx.serverTurnAt ?? -Infinity);
     if ((localIdle > 150 && serverIdle > 120) || localIdle > 1500) {
       pred.angle += err * (1 - Math.exp(-4 * dt));
     }
   }
-  state.prevPredAngle = pred.angle;
+  ctx.prevPredAngle = pred.angle;
+}
+
+/**
+ * Predicción de un mando de la pantalla TV: la misma física y las mismas
+ * correcciones que la nave propia (sin sonido ni efectos de disparo). Su
+ * contexto vive en el piloto (`pilot.pc`).
+ */
+function predictPadPilot(pilot, serverP, dt) {
+  const input = pilot.intent;
+  if (!input || !serverP.alive || serverP.downed) { pilot.pc = null; return; }
+  if (!pilot.pc) {
+    const raw = state.latest?.ps?.find((row) => row[0] === serverP.id && (row[8] & FLAG.ALIVE) !== 0);
+    const src = raw ? { x: raw[2], y: raw[3], vx: raw[4], vy: raw[5], angle: raw[6] } : { ...serverP };
+    const rot = Number(input.rot) || 0;
+    if (raw && rot !== 0) {
+      const ageMs = Math.max(0, performance.now() - (snapBuf.latest?.at ?? performance.now())) + (Number(pilot.net.ping) || 0);
+      src.angle += rot * SHIP.turnSpeed * Math.min(0.5, ageMs / 1000);
+    }
+    pilot.pc = {
+      pred: { x: src.x, y: src.y, vx: src.vx, vy: src.vy, angle: src.angle, boostTimer: 0 },
+      prevPredAngle: src.angle, boostTimer: 0, boostCd: serverP.boostCd ?? 0,
+    };
+  }
+  const pc = pilot.pc;
+  const pred = pc.pred;
+  if (input.boost && !input.aim && pc.boostTimer <= 0 && pc.boostCd <= 0) {
+    pc.boostTimer = SHIP.boostDuration;
+    pc.boostCd = SHIP.boostCooldown;
+  }
+  pred.boostTimer = pc.boostTimer;
+  const serverSpeed = Math.hypot(serverP.vx, serverP.vy);
+  pred.knockSpeed = Math.max(0, (pred.knockSpeed ?? 0) * Math.exp(-SHIP.damping * dt));
+  if (pred.knockSpeed <= SHIP.maxSpeed) pred.knockSpeed = 0;
+  if (state.mode === 'asteroids3' && serverSpeed > SHIP.boostMaxSpeed * 1.05 && serverSpeed > pred.knockSpeed) {
+    pred.knockSpeed = serverSpeed;
+    if (serverSpeed > Math.hypot(pred.vx, pred.vy) + 150) { pred.vx = serverP.vx; pred.vy = serverP.vy; }
+  }
+  // Mismos efectos que el servidor aplica a esa nave (controles invertidos,
+  // sobremarcha y velocidades de Caos), leídos de su fila pública de buffs.
+  const bfRow = (state.latest?.bf ?? []).find((b) => b[0] === serverP.id);
+  const buffs = Object.fromEntries(BUFF_KEYS.map((k, i) => [k, bfRow?.[i + 1] ?? 0]));
+  pred.speedBoost = ((buffs.overdrive ?? 0) > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(buffs);
+  const flown = (buffs.inverted ?? 0) > 0
+    ? { ...input, rot: -(Number(input.rot) || 0), moveX: -(Number(input.moveX) || 0), moveY: -(Number(input.moveY) || 0) }
+    : input;
+  const thrusting = advancePrediction(pred, flown, dt, state.world);
+  resolvePredictionCovers(pred);
+  pc.boostTimer = Math.max(0, pc.boostTimer - dt);
+  pc.boostCd = Math.max(0, pc.boostCd - dt);
+  correctPrediction(pred, serverP, dt, state.world);
+  const kv = 1 - Math.exp(-4 * dt);
+  pred.vx += (serverP.vx - pred.vx) * kv;
+  pred.vy += (serverP.vy - pred.vy) * kv;
+  correctPredictedAngle(pred, serverP, dt, input, pc, pilot.net.ping);
+  serverP.x = pred.x;
+  serverP.y = pred.y;
+  serverP.angle = pred.angle;
+  serverP.thrusting = thrusting;
 }
 
 function predictSelf(serverMe, now, input = state.frameInput) {
