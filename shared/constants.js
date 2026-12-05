@@ -86,7 +86,7 @@ export const MODE_OBJECTIVE = {
   tdm: 'Por equipos, de 1 contra 1 a 4 contra 4: el primero en sumar 25 bajas gana.',
   ffa: 'Cada quien por su cuenta: el primero en conseguir 15 bajas gana.',
   arcade: 'Cooperativo de 1 a 8: sobrevivan oleadas de enemigos, venzan al jefe y elijan mejoras.',
-  asteroids: 'Por equipos, solo con rifle: apunta, deja que la mira llegue al rival y elimina de un tiro. 3 vidas.',
+  asteroids: 'Por equipos, solo con rifle y a ciegas: cada tiro sale al instante hacia donde apunta tu nave y elimina. 3 vidas.',
   asteroids3: 'Por equipos: cada impacto te lanza más lejos; 3 impactos te quitan una vida. 3 vidas.',
   stocks: 'Cada quien por su cuenta con vidas limitadas: gana el último en pie.',
   chaos: 'Para divertirse: armas locas, cápsulas y explosiones. El primero en llegar a 30 bajas gana.',
@@ -106,9 +106,10 @@ export const MODE_RULES = {
 };
 
 /**
- * Francotiradores (modo `asteroids`): el rifle como única arma, sin munición.
- * Apuntar frena la nave y la mira avanza (`SNIPER_SIGHT`); el tiro con la mira
- * fija es instantáneo y elimina, a la cadera hace `ARSENAL.sniper.damageHip`.
+ * Francotiradores (modo `asteroids`): el rifle como única arma, sin munición y
+ * a ciegas: sin mira ni apuntado, cada tiro es instantáneo hasta la distancia
+ * máxima (`SNIPER_SIGHT.hip`) y elimina. El sniper de pad de los modos
+ * tácticos conserva la mira que avanza.
  */
 export const SNIPER_DUEL = Object.freeze({
   lives: 3,

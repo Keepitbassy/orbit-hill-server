@@ -202,30 +202,36 @@ test('física: knockSpeed abre el tope, sin él se recorta como siempre', () => 
   assert.ok(flung.vx > 1400);
 });
 
-test('Francotiradores: al apuntar la mira se aleja y el tiro llega hasta ella', () => {
+test('Francotiradores a ciegas: sin mira ni apuntado; el tiro llega al máximo y elimina', () => {
   const m = playing('asteroids');
   const [a] = m.list();
+  const b = m.list().find((p) => p.team !== a.team);
   m.asteroids = [];
-  for (const p of m.list()) if (p !== a) place(p, 100, 100);
-  place(a, 400, 600, 0);
-  a.input = { seq: 1, aim: true, aimAngle: Math.PI / 2, moveX: 1, moveY: 0, thrust: true, boost: true };
+  m.covers = [];
+  for (const p of m.list()) if (p !== a && p !== b) place(p, 100, 100);
+  place(a, 300, 600, 0);
+  // Pedir apuntar no hace nada en este modo: ni frena ni crea mira.
+  a.input = { seq: 1, aim: true, aimAngle: Math.PI / 2, thrust: true };
   for (let t = 0; t < 0.6; t += 1 / 60) m.tick(1 / 60);
-  assert.equal(a.aiming, true);
-  assert.ok(Math.hypot(a.vx, a.vy) <= AIM.maxSpeed + 1e-6, 'apuntando se va lento');
-  assert.ok(a.angle > 0.3 && a.angle <= Math.PI / 2 + 1e-6, `apuntando el morro sigue la mira, sin pasarse (${a.angle})`);
-  assert.ok(AIM.turnSpeed < 6.5 && AIM.preciseTurn < AIM.turnSpeed, 'apuntando se gira más lento (y con stick, aún más)');
-  const reach = sniperSight(a.aimTime, true);
-  assert.ok(reach > SNIPER_SIGHT.min + 100, 'la mira ya se alejó');
-  // Las filas de apuntado (con el tiempo apuntando) llegan al cliente.
+  assert.equal(a.aiming, false, 'sin apuntado');
   const tac = parseTactical(m.snapshot().tac, { mode: 'asteroids' });
-  assert.equal(tac.players.get(a.id)?.aiming, true);
-  assert.ok(tac.players.get(a.id)?.aimTime > 0.4);
+  assert.notEqual(tac.players.get(a.id)?.aiming, true);
+  // Tiro sin blanco: llega a la distancia máxima.
+  place(a, 300, 600, 0);
+  place(b, 300, 1000);
   a.fireCd = 0;
   m.drainEvents();
   m.firePlayer(a);
   const rail = m.drainEvents().find((e) => e.k === 'rail' && e.sn);
   const len = Math.hypot(rail.bx - rail.ax, rail.by - rail.ay);
-  assert.ok(Math.abs(len - reach) < 8, `el tiro llega hasta la mira (${len} vs ${reach})`);
+  assert.ok(Math.abs(len - SNIPER_SIGHT.hip) < 8, `llega al máximo (${len})`);
+  // Con un rival en la línea (lejos, sin apuntar): un tiro elimina.
+  place(b, 1300, 600);
+  b.protectUntil = 0;
+  b.dashTimer = 0;
+  a.fireCd = 0;
+  m.firePlayer(a);
+  assert.equal(b.alive, false, 'blindfire letal');
 });
 
 test('Francotiradores: a la cadera hacen falta dos tiros; con la mira fija, uno', () => {

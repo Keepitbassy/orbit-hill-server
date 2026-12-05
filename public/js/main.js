@@ -311,17 +311,25 @@ function inputDevice() {
   return state.padActive ? 'pad' : 'kb';
 }
 
+/**
+ * "Celular como mando" (pantalla de controles grandes sin ver el juego) solo
+ * tiene sentido si el juego se ve en OTRA pantalla: una TV conectada a la
+ * sala, o si entraste escaneando el QR de la TV. Si no, jugarías a ciegas.
+ */
+function padAvailable() {
+  return touchMode && !couch.tv && !state.spectator && (state.tvRoom === true || couch.padDefault === true);
+}
 function padModeActive() {
-  return padMode && touchMode && !couch.tv && state.screen === 'playing' && !state.spectator;
+  return padMode && padAvailable() && state.screen === 'playing';
 }
 function updateTouchLayout() {
   const root = document.documentElement;
   root.classList.toggle('touch-mode', touchMode);
   root.classList.toggle('in-game', state.screen === 'playing');
   root.classList.toggle('tv-mode', couch.tv);
-  root.classList.toggle('pad-mode', padMode && touchMode && !couch.tv);
+  root.classList.toggle('pad-mode', padMode && padAvailable());
   show($('touch-controls'), touchMode && state.screen === 'playing' && !state.spectator);
-  show($('pad-view-toggle'), touchMode && !padMode && !couch.tv && state.screen === 'playing');
+  show($('pad-view-toggle'), padAvailable() && !padMode && state.screen === 'playing');
   keepAwake(padModeActive());
   renderCouchPanel();
   renderer.resize();
@@ -1140,7 +1148,7 @@ function lobbyRulesText(mode, settings = {}) {
     case 'arcade':
       return 'Cooperativo: 3 sectores de 5 oleadas, un jefe al final de cada sector y una mejora a elegir cada pocas oleadas. Comparten 12 reapariciones (+2 por jefe vencido). De 1 a 8 pilotos.';
     case 'asteroids':
-      return 'Solo rifle de francotirador. Mantén apuntar: la nave frena y la mira avanza; dispara cuando llegue al rival. Con la mira en el blanco, un tiro elimina; sin apuntar el tiro hace poco daño. Las rocas paran las balas. 3 vidas; también puedes esquivar con un giro (barrel roll).';
+      return 'Solo rifle de francotirador, a ciegas: no hay mira; cada tiro sale al instante hacia donde apunta tu nave, llega lejísimos y elimina de un impacto. Apunta con la nave (la mira guía te ayuda) y esquiva con un giro (barrel roll). Las rocas paran los tiros. 3 vidas.';
     case 'asteroids3':
       return 'Cada impacto te quita un punto y te lanza volando, más lejos con cada punto perdido. Al perder 3 puntos pierdes una vida; sin vidas quedas fuera. Puedes esquivar con un giro (barrel roll).';
     case 'stocks':
@@ -1577,6 +1585,9 @@ net.on('settings', (msg) => {
 });
 
 net.on('roster', (msg) => {
+  // ¿Hay una pantalla TV en la sala? Habilita (o quita) "celular como mando".
+  const tvRoom = (msg.spectators ?? 0) > 0;
+  if (tvRoom !== state.tvRoom) { state.tvRoom = tvRoom; updateTouchLayout(); }
   applyRoster(msg);
   if (state.screen === 'menu') setScreen('lobby');
   if (msg.phase === 'lobby' && (state.screen === 'playing' || state.screen === 'ended')) setScreen('lobby');
@@ -2482,8 +2493,9 @@ function currentInput() {
     mouse: { inside: mouse.inside, aiming: mouse.aiming && !downed, fire: mouse.fire, angle: state.aimAngle },
     touch: { ...fingers, interact: state.tactical && tacFingers.interact === true },
     tacticalProfile: state.tactical,
-    // Francotiradores: apuntado de KOTH (clic derecho / LT) sin el resto del perfil.
-    aimProfile: state.tactical || state.mode === 'asteroids',
+    // Apuntado (mira que avanza): solo modos tácticos. Francotiradores es a
+    // ciegas: se vuela y se dispara como en Todos contra todos.
+    aimProfile: state.tactical,
     aiming: state.aiming,
     lastAimAngle: state.aimAngle,
     shipAngle: state.pred?.angle ?? state.view?.players?.find(p => p.id === state.selfId)?.angle ?? state.aimAngle,
@@ -3880,6 +3892,7 @@ function leaveRoom() {
   state.selfId = null;
   state.host = null;
   state.reconnectCode = null;
+  state.tvRoom = false;
   state.roster = new Map();
   state.latest = null;
   resetMatchState();

@@ -223,9 +223,13 @@ export class Match {
     return this.mode === 'chaos' || (this.chaosMix === true && CHAOS_MIX_MODES.includes(this.mode));
   }
 
-  /** Apuntado (clic derecho / LT): táctico, y Francotiradores siempre. */
+  /**
+   * Apuntado (clic derecho / LT, mira que avanza): solo en los modos tácticos
+   * (el sniper de pad). Francotiradores es a ciegas: sin mira, cada tiro llega
+   * al máximo y elimina (`fireDuelRifle`).
+   */
   get aimActive() {
-    return this.tacticalActive || this.mode === 'asteroids';
+    return this.tacticalActive;
   }
 
   get barrelRollActive() {
@@ -1665,7 +1669,7 @@ export class Match {
       const skill = BOT_SKILLS[this.botSkill] ?? BOT_SKILLS.normal;
       const duel = this.mode === 'asteroids' || this.mode === 'asteroids3';
       const jitter = duel
-        ? (this.mode === 'asteroids' ? ((p.aimCharge01 ?? 0) >= 1 ? 0.06 : 0.11) : 0.16) * skill.duel
+        ? (this.mode === 'asteroids' ? 0.05 : 0.16) * skill.duel
         : skill.spread;
       if (jitter > 0) {
         const angle = p.angle;
@@ -1791,11 +1795,13 @@ export class Match {
   }
 
   /**
-   * Francotiradores: el rifle de KOTH sin munición. Una bala viva por piloto;
-   * 110 con la mira fija y 60 a la cadera (`ARSENAL.sniper`).
+   * Francotiradores: rifle sin munición y A CIEGAS (blindfire). Sin mira ni
+   * apuntado: cada tiro es instantáneo hasta la distancia máxima en la
+   * dirección del morro y elimina. La habilidad es apuntar con la nave (la
+   * mira guía y la asistencia de puntería ayudan); la esquiva lo evita.
    */
   fireDuelRifle(p) {
-    this.fireSniperBeam(p);
+    this.fireSniperBeam(p, { blind: true });
     p.fireCd = ARSENAL.sniper.cooldown;
     return 1;
   }
@@ -1808,14 +1814,14 @@ export class Match {
    * lo evitan). Sin apuntar llega a la distancia máxima con daño de cadera.
    * Los bots siguen las mismas reglas (esperan a que la mira llegue).
    */
-  fireSniperBeam(p) {
+  fireSniperBeam(p, { blind = false } = {}) {
     const ux = Math.cos(p.angle);
     const uy = Math.sin(p.angle);
     const nose = this.shipRadius(p) + 4;
     const ax = p.x + ux * nose;
     const ay = p.y + uy * nose;
-    const aimed = !!p.aiming;
-    let len = sniperSight(p.aimTime, aimed);
+    const aimed = blind || !!p.aiming; // a ciegas (Francotiradores) cuenta como tiro letal
+    let len = blind ? SNIPER_SIGHT.hip : sniperSight(p.aimTime, aimed);
     const world = this.world;
     const W = (x, y) => ({ x: ((x % world.w) + world.w) % world.w, y: ((y % world.h) + world.h) % world.h });
     // 1) Obstáculos: muestreo fino a lo largo del rayo (coberturas y humo).
@@ -1825,12 +1831,24 @@ export class Match {
       if (this.coverAt(q.x, q.y, 1) || smokes.some((s) => torusDistance(q.x, q.y, s.x, s.y, world) <= s.r)) { len = d; break; }
     }
     // Copia desenvuelta más cercana al rayo de cada blanco.
+    // El rayo puede medir más de medio mundo (1500 px en un mapa de 1800):
+    // se prueban las 9 copias del blanco, no solo la más cercana (antes un
+    // rival a 1000 px por delante contaba como "detrás" y el tiro lo atravesaba).
     const along = (x, y, r) => {
-      const { dx, dy } = torusDelta(ax, ay, x, y, world);
-      const t = dx * ux + dy * uy;
-      if (t < -r || t > len + r) return null;
-      const off = Math.abs(dx * uy - dy * ux);
-      return off <= r ? Math.max(0, t) : null;
+      const { dx: dx0, dy: dy0 } = torusDelta(ax, ay, x, y, world);
+      let hit = null;
+      for (const kx of [-1, 0, 1]) {
+        for (const ky of [-1, 0, 1]) {
+          const dx = dx0 + kx * world.w;
+          const dy = dy0 + ky * world.h;
+          const t = dx * ux + dy * uy;
+          if (t < -r || t > len + r) continue;
+          if (Math.abs(dx * uy - dy * ux) > r) continue;
+          const tt = Math.max(0, t);
+          if (hit === null || tt < hit) hit = tt;
+        }
+      }
+      return hit;
     };
     // 2) Rocas: la primera la rompe y corta el tiro.
     let rock = null;
@@ -3729,25 +3747,14 @@ export class Match {
     const dHill = this.rules.usesHill ? torusDistance(p.x, p.y, hill.x, hill.y, world) : 999;
     ai.boost = p.boostCd <= 0 && dHill > 520 && ai.thrust && this.rng() < 0.5;
 
-    // Francotiradores: el bot apunta como un piloto (LT): se frena, fija la
-    // mira y solo entonces dispara; a bocajarro tira a la cadera.
+    // Francotiradores (a ciegas): el bot gira hacia el blanco como cualquier
+    // piloto y solo dispara cuando lleva un instante alineado (más largo en
+    // Fácil). Cada tiro elimina, así que no dispara a lo loco.
     ai.aim = false;
-    if (this.mode === 'asteroids' && target && !threat) {
-      const to = torusDelta(p.x, p.y, target.x, target.y, world);
-      const d = Math.hypot(to.dx, to.dy);
-      if (d > 260 && d < 1300 && this.time >= target.protectUntil - 0.3) {
-        const side = Math.floor(this.time / 2.2 + (p.id.charCodeAt(p.id.length - 1) % 3)) % 2 ? 1 : -1;
-        ai.aim = true;
-        ai.aimAngle = Math.atan2(to.dy, to.dx);
-        ai.moveX = (-to.dy / d) * side * 0.8;
-        ai.moveY = (to.dx / d) * side * 0.8;
-        ai.boost = false;
-        // Como un piloto: espera a que la mira (que se aleja) llegue al blanco.
-        ai.fire = sniperSight(Math.max(0, (p.aimTime ?? 0) - skill.settle), true) >= d - 12 && aimErr < 0.05 && this.time >= target.protectUntil + 0.05
-          && this.rng() < skill.fire;
-      } else {
-        ai.fire = ai.fire && d <= 260;
-      }
+    if (this.mode === 'asteroids') {
+      const aligned = target && !threat && best < 1450 && aimErr < 0.05 && this.time >= target.protectUntil + 0.05;
+      ai.alignedAt = aligned ? (ai.alignedAt ?? this.time) : null;
+      ai.fire = aligned && this.time - ai.alignedAt >= 0.12 + skill.settle && this.rng() < skill.fire;
     }
 
     // ── decisiones tácticas del bot ──────────────────────────────────────
