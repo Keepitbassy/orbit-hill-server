@@ -32,7 +32,7 @@ import { ARSENAL } from '/shared/arsenal.js';
 import { SHIP_MODELS } from '/shared/ships.js';
 import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
 import { modelTag } from './ship-models.js';
-import { BATTLEFIELDS, coverContact } from '/shared/battlefield.js';
+import { BATTLEFIELDS, coverContact, inFog, pushOutOfGlass, sniperMap, SNIPER_FOG } from '/shared/battlefield.js';
 import { sanitizeName, sanitizeRoomCode, modeInfo, listModes } from '/shared/rules.js';
 import { SpawnBadges } from '/shared/indicators.js';
 import { ARCADE2, BOSSES, UPGRADES, waveInfo } from '/shared/arcade2.js';
@@ -677,8 +677,12 @@ function renderWorldSettings(force = false) {
     const usesStocks = state.mode === 'stocks';
     select.closest('.ws-field')?.classList.toggle('hidden', !usesHill);
     stocks.closest('.ws-field')?.classList.toggle('hidden', !usesStocks);
+    // Francotiradores tiene mapa único (Nebulosa): el selector no aplica.
+    const sniperMapOnly = state.mode === 'asteroids';
+    map.closest('.ws-field')?.classList.toggle('hidden', sniperMapOnly);
+    preview?.classList.toggle('hidden', sniperMapOnly);
     note.textContent = [
-      battlefieldMeta(state.battlefield).label,
+      sniperMapOnly ? 'Mapa: Nebulosa' : battlefieldMeta(state.battlefield).label,
       arenaText(state.settings.arena),
       usesHill ? hillSecondsText(state.settings.hillSeconds) : null,
       usesStocks ? `${state.settings.stocks ?? STOCKS_DEFAULT} ${(state.settings.stocks ?? STOCKS_DEFAULT) === 1 ? 'vida' : 'vidas'}` : null,
@@ -1574,7 +1578,7 @@ net.on('welcome', (msg) => {
   sfx.unlock();
   setScreen('lobby');
   const where = state.spectator ? 'pantalla TV' : msg.teamBased ? `equipo ${TEAM_LABEL[msg.team] ?? msg.team}` : TEAM_LABEL[msg.team] ?? msg.team;
-  toast(`Sala ${msg.code} · ${MODE_LABEL[state.mode] ?? state.mode} · ${where} · ${battlefieldMeta(state.battlefield).label}`);
+  toast(`Sala ${msg.code} · ${MODE_LABEL[state.mode] ?? state.mode} · ${where} · ${state.mode === 'asteroids' ? 'Nebulosa' : battlefieldMeta(state.battlefield).label}`);
 });
 
 net.on('settings', (msg) => {
@@ -3024,6 +3028,7 @@ function buildView(now, input = state.frameInput) {
       shield: (pB[8] & FLAG.SHIELD) !== 0,
       rapid: (pB[8] & FLAG.RAPID) !== 0,
       spread: (pB[8] & FLAG.SPREAD) !== 0,
+      revealed: (pB[8] & FLAG.REVEALED) !== 0,
       boostCd: pB[9],
       kills: pB[12],
       deaths: pB[13],
@@ -3216,8 +3221,39 @@ function buildView(now, input = state.frameInput) {
       me.thrusting = state.predThrusting;
     }
   }
+  applyNebula(view);
   state.view = view;
   return view;
+}
+
+/** Mapa Nebulosa de Francotiradores (mismo cálculo que el servidor). */
+function currentSniperMap() {
+  if (state.mode !== 'asteroids' || !state.world) return null;
+  const key = `${state.world.w}x${state.world.h}`;
+  if (state.sniperMapKey !== key) { state.sniperMapKey = key; state.sniperMap = sniperMap(state.world); }
+  return state.sniperMap;
+}
+
+/**
+ * Nebulosa: las naves rivales dentro de una nube no se dibujan (ni en el
+ * minimapa) salvo que acaben de disparar o estén pegadas a una nave nuestra.
+ * Las nuestras (propia, compañeros, mandos de esta TV) se ven como fantasma.
+ */
+function applyNebula(view) {
+  const map = currentSniperMap();
+  view.sniperMap = map;
+  if (!map) return;
+  const mine = [];
+  for (const p of view.players) {
+    if (p.alive && (p.id === state.selfId || padPilots.has(p.id))) mine.push(p);
+  }
+  const friendly = (p) => p.id === state.selfId || padPilots.has(p.id) || (!couch.tv && !state.spectator && p.team === state.team);
+  view.players = view.players.filter((p) => {
+    if (!p.alive || !inFog(p.x, p.y, map.fog, state.world)) return true;
+    if (friendly(p)) { p.ghost = true; return true; }
+    if (p.revealed) return true;
+    return mine.some((m) => torusDistance(m.x, m.y, p.x, p.y, state.world) <= SNIPER_FOG.near);
+  });
 }
 
 /** Mejoras de Arcade del propio piloto (del último snapshot). */
@@ -3467,6 +3503,9 @@ function predictSelf(serverMe, now, input = state.frameInput) {
  * el daño de un boomer, la munición o el humo son decisiones del servidor.
  */
 function resolvePredictionCovers(pred) {
+  // Nebulosa: los paneles de cristal frenan la nave (igual que en el servidor).
+  const map = currentSniperMap();
+  if (map) pushOutOfGlass(pred, map.glass, SHIP.radius, state.world);
   const covers = state.tac?.covers ?? [];
   if (!covers.length) return;
   for (let i = 0; i < 2; i++) {
@@ -3502,7 +3541,7 @@ function updateHud(dt, view) {
 
     el.modeChip.textContent = modeChipText(mode);
     el.objectiveText.textContent = MODE_OBJECTIVE[mode] ?? '';
-    el.mapChip.textContent = battlefieldChip(state.battlefield) || battlefieldMeta(state.battlefield).label;
+    el.mapChip.textContent = mode === 'asteroids' ? 'NEBULOSA' : battlefieldChip(state.battlefield) || battlefieldMeta(state.battlefield).label;
     // Munición y armas: la vista del servidor manda; el DOM solo se toca si
     // cambió algo (el apuntado se refresca a 30 Hz como el input).
     const hudInfo = state.selfTac;

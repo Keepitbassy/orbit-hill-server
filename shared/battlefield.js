@@ -559,3 +559,69 @@ export function battlefieldHillSpots(world = WORLD, opts = {}) {
   }
   return spots.map((s) => ({ x: s.x, y: s.y, slack: s.slack }));
 }
+
+// ───────────────────────────────────────────── Nebulosa (Francotiradores)
+/**
+ * Mapa único de Francotiradores. Lo calculan igual servidor y cliente a partir
+ * del tamaño del mundo (nada viaja por la red):
+ *   · fog   : nubes de nebulosa {x,y,r}. Una nave dentro es INVISIBLE para los
+ *             rivales salvo que dispare (se delata un instante) o esté muy cerca.
+ *   · glass : paneles de cristal {x,y,w,h,r} (centro + medidas, formato de
+ *             cobertura). Frenan las naves pero el rayo los atraviesa.
+ * Simétrico en x (cian a la izquierda, coral a la derecha) y lejos de los
+ * puntos de aparición (16 % y 84 % del ancho). Ninguna nube cruza el borde
+ * del mundo (así se dibuja igual en la vista de mapa completo).
+ */
+export const SNIPER_FOG = Object.freeze({ reveal: 1.4, near: 150 });
+
+export function sniperMap(world = WORLD) {
+  const w = world ?? WORLD;
+  const u = Math.min(w.w, w.h);
+  const fog = [
+    [0.5, 0.5, 0.13], [0.5, 0.1, 0.08], [0.5, 0.9, 0.08],
+    [0.3, 0.2, 0.07], [0.7, 0.2, 0.07], [0.3, 0.8, 0.07], [0.7, 0.8, 0.07],
+  ].map(([fx, fy, fr]) => ({ x: fx * w.w, y: fy * w.h, r: fr * u }));
+  const t = 16;
+  const panel = (fx, fy, pw, ph) => ({ x: fx * w.w, y: fy * w.h, w: pw, h: ph, r: Math.hypot(pw, ph) / 2, kind: 'glass' });
+  const glass = [
+    panel(0.37, 0.5, t, 0.3 * w.h),
+    panel(0.63, 0.5, t, 0.3 * w.h),
+    panel(0.5, 0.27, 0.13 * w.w, t),
+    panel(0.5, 0.73, 0.13 * w.w, t),
+  ];
+  return { fog, glass };
+}
+
+/** ¿El punto está dentro de alguna nube de la nebulosa? */
+export function inFog(x, y, fog, world = WORLD) {
+  for (const f of fog ?? []) if (torusDistance(x, y, f.x, f.y, world) <= f.r) return true;
+  return false;
+}
+
+/**
+ * Saca una nave (o la predicción del cliente) de los paneles de cristal y
+ * anula la velocidad que empuja contra el panel (con un leve rebote).
+ * Devuelve true si tocó alguno.
+ */
+export function pushOutOfGlass(ship, glass, radius, world = WORLD) {
+  const w = world ?? WORLD;
+  let touched = false;
+  for (let i = 0; i < 2; i++) {
+    let moved = false;
+    for (const g of glass ?? []) {
+      const c = coverContact(ship.x, ship.y, radius, g, w);
+      if (!c) continue;
+      ship.x = ((ship.x + c.nx * (c.depth + 0.01)) % w.w + w.w) % w.w;
+      ship.y = ((ship.y + c.ny * (c.depth + 0.01)) % w.h + w.h) % w.h;
+      const dot = (ship.vx ?? 0) * c.nx + (ship.vy ?? 0) * c.ny;
+      if (dot < 0 && Number.isFinite(ship.vx)) {
+        ship.vx -= 1.3 * dot * c.nx;
+        ship.vy -= 1.3 * dot * c.ny;
+      }
+      moved = true;
+      touched = true;
+    }
+    if (!moved) break;
+  }
+  return touched;
+}

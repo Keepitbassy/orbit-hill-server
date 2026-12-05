@@ -76,7 +76,7 @@ import {
   pickHillPositionOpen,
 } from '../shared/rules.js';
 import { TACTICAL, tacticalActive, coverLayout } from '../shared/tactical.js';
-import { buildBattlefield, coverContact, segmentBlocked, sanitizeBattlefield } from '../shared/battlefield.js';
+import { buildBattlefield, coverContact, inFog, pushOutOfGlass, segmentBlocked, sanitizeBattlefield, sniperMap, SNIPER_FOG } from '../shared/battlefield.js';
 import { emptyStats, computeAwards, MULTI_WINDOW } from './awards.js';
 import { ARSENAL, AMMO_MAX, PAD, SMOKE, BOUNCE, AIM, SNIPER_SIGHT, sniperSight } from '../shared/arsenal.js';
 import { arcadeMethods } from './arcade2.js';
@@ -249,9 +249,12 @@ export class Match {
    *    geometría (autoridad de rectángulos, zonas, pads y spawns).
    */
   ensureCovers() {
-    this.mapFeatures = this.battlefield === 'orbit' || this.battlefield === 'citadel'
-      ? {}
-      : buildBattlefield(this.battlefield, this.world, this.seed)?.features ?? {};
+    // Francotiradores tiene su mapa único (Nebulosa): niebla + cristal.
+    this.mapFeatures = this.mode === 'asteroids'
+      ? { sniper: sniperMap(this.world) }
+      : this.battlefield === 'orbit' || this.battlefield === 'citadel'
+        ? {}
+        : buildBattlefield(this.battlefield, this.world, this.seed)?.features ?? {};
     this.pads = [];
     this.ids.pad = 0;
     this.ids.cover = 0;
@@ -1039,6 +1042,7 @@ export class Match {
     this.clearBuffs(p);
     this.clearDowned(p);
     p.protectUntil = this.time + (this.chaosOn ? CHAOS.protectSeconds : PROTECT_SECONDS);
+    p.revealUntil = 0;
     if (this.chaosOn && this.phase === 'playing') {
       // Cada vida arranca con un empujón aleatorio de unos segundos.
       const pool = CHAOS.spawnBuffPool;
@@ -1722,7 +1726,7 @@ export class Match {
     let bestScore = Infinity;
     for (const e of this.players.values()) {
       if (e.id === p.id || !e.alive || e.downed || !areEnemies(this.mode, p, e)) continue;
-      if (this.time < (e.protectUntil ?? 0)) continue;
+      if (this.time < (e.protectUntil ?? 0) || this.hiddenInFog(p, e)) continue;
       const d0 = torusDelta(p.x, p.y, e.x, e.y, world);
       const dist = Math.hypot(d0.dx, d0.dy);
       if (dist > range || dist < 1) continue;
@@ -1821,7 +1825,21 @@ export class Match {
    * dirección del morro y elimina. La habilidad es apuntar con la nave (la
    * mira guía y la asistencia de puntería ayudan); la esquiva lo evita.
    */
+  /**
+   * Nebulosa: ¿`target` es invisible para `viewer`? (dentro de una nube, sin
+   * haber disparado hace poco y no pegado a él). Bots y asistencia lo respetan.
+   */
+  hiddenInFog(viewer, target) {
+    const fog = this.mapFeatures?.sniper?.fog;
+    if (!fog || !areEnemies(this.mode, viewer, target)) return false;
+    if (this.time < (target.revealUntil ?? 0)) return false;
+    if (!inFog(target.x, target.y, fog, this.world)) return false;
+    return torusDistance(viewer.x, viewer.y, target.x, target.y, this.world) > SNIPER_FOG.near;
+  }
+
   fireDuelRifle(p) {
+    // Disparar delata: un instante visible aunque esté dentro de la nebulosa.
+    p.revealUntil = this.time + SNIPER_FOG.reveal;
     this.fireSniperBeam(p, { blind: true });
     p.fireCd = ARSENAL.sniper.cooldown;
     return 1;
@@ -2244,6 +2262,11 @@ export class Match {
   stepMapFeatures(dt) {
     const f = this.mapFeatures ?? {};
     const w = this.world;
+    if (f.sniper) {
+      for (const p of this.list()) if (p.alive) pushOutOfGlass(p, f.sniper.glass, SHIP.radius, w);
+      // Las rocas también rebotan en el cristal (no lo atraviesan como fantasmas).
+      for (const a of this.asteroids) pushOutOfGlass(a, f.sniper.glass, ASTEROID_SIZES[a.size]?.r ?? 20, w);
+    }
     if (f.well) {
       for (const p of this.list()) {
         if (!p.alive) continue;
@@ -3625,7 +3648,7 @@ export class Match {
     // NUNCA a través del humo: lo que una nube tapa, la IA no lo ve ni lo
     // apunta (la autoridad aplica la misma LOS al disparar).
     const enemies = this.list().filter(
-      (o) => o.alive && areEnemies(this.mode, p, o) && !this.smokeBlocked(p.x, p.y, o.x, o.y),
+      (o) => o.alive && areEnemies(this.mode, p, o) && !this.smokeBlocked(p.x, p.y, o.x, o.y) && !this.hiddenInFog(p, o),
     );
     // Los señuelos engañan a la IA igual que a un humano.
     for (const d of this.decoys ?? []) {
@@ -3928,6 +3951,7 @@ export class Match {
       if (p.buffs.shield > 0) flags |= FLAG.SHIELD;
       if (p.buffs.rapid > 0) flags |= FLAG.RAPID;
       if (p.buffs.spread > 0) flags |= FLAG.SPREAD;
+      if (this.time < (p.revealUntil ?? 0)) flags |= FLAG.REVEALED;
       if (!p.alive && p.respawnAt - this.time > ELIMINATED_AFTER) {
         flags |= FLAG.ELIMINATED;
       }

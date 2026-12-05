@@ -429,6 +429,7 @@ export class Renderer {
         this.drawHillLabels(ctx, view);
       }
       if (this.covers.length) drawCovers(ctx, this.covers, { time: this.time, fallback: TACTICAL });
+      if (view.sniperMap) this.drawNebulaGlass(ctx, view.sniperMap);
       // Weapon pads sobre el suelo y bajo las naves (las naves pasan por encima).
       if (this.pads.length) drawWeaponPads(ctx, this.pads, { time: this.time, scale: camera.scale });
       this.drawAsteroids(ctx, view);
@@ -446,6 +447,9 @@ export class Renderer {
       this.drawLightning(ctx, view);
       opts.particles?.draw(ctx, this.cull, this.quality);
       this.drawFloaters(ctx, view);
+      // Nebulosa (Francotiradores): por encima de las naves; las nuestras se
+      // adivinan debajo como fantasma, las rivales ni se dibujan.
+      if (view.sniperMap) this.drawNebulaFog(ctx, view.sniperMap);
       // Humo AL FINAL: es niebla que tapa naves, etiquetas y balas de verdad.
       if (this.smokes.length) {
         const fog = this.cull ? this.smokes.filter((m) => this.vis(m.x, m.y, (m.r ?? 140) + 30)) : this.smokes;
@@ -692,6 +696,19 @@ export class Renderer {
     ctx.beginPath();
     ctx.rect(0, 0, mw, mh);
     ctx.clip();
+
+    if (view?.sniperMap) {
+      ctx.fillStyle = 'rgba(130, 90, 210, 0.35)';
+      for (const f of view.sniperMap.fog) {
+        ctx.beginPath();
+        ctx.ellipse(f.x * sx, f.y * sy, Math.max(2, f.r * sx), Math.max(2, f.r * sy), 0, 0, TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(200, 245, 255, 0.8)';
+      for (const g of view.sniperMap.glass) {
+        ctx.fillRect((g.x - g.w / 2) * sx, (g.y - g.h / 2) * sy, Math.max(1, g.w * sx), Math.max(1, g.h * sy));
+      }
+    }
 
     if (koth) {
       const hill = this.getHill(view);
@@ -1198,9 +1215,11 @@ export class Renderer {
       }
       const hidden = this.smokeHides(p, isSelf);
       if (hidden) continue; // oculto por humo: ni casco, ni nombre, ni minimapa
+      if (p.ghost) { ctx.save(); ctx.globalAlpha *= 0.55; }
       if (p.alive && ((p.streak ?? 0) >= 3 || p.bounty)) this.drawStreakAura(ctx, p);
       this.drawShip(ctx, p, isSelf, { tactical, helpInRange, mode: view.mode });
       if (p.alive) this.drawChaosGear(ctx, p);
+      if (p.ghost) ctx.restore();
     }
   }
 
@@ -2085,6 +2104,66 @@ export class Renderer {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  /** Paneles de cristal de la Nebulosa: frenan naves, el rayo los cruza. */
+  drawNebulaGlass(ctx, map) {
+    const t = this.time;
+    ctx.save();
+    for (const g of map.glass) {
+      if (!this.vis(g.x, g.y, g.r + 20)) continue;
+      const x = g.x - g.w / 2;
+      const y = g.y - g.h / 2;
+      ctx.fillStyle = 'rgba(150, 225, 255, 0.10)';
+      ctx.fillRect(x - 3, y - 3, g.w + 6, g.h + 6);
+      ctx.fillStyle = 'rgba(190, 240, 255, 0.22)';
+      ctx.fillRect(x, y, g.w, g.h);
+      ctx.strokeStyle = 'rgba(205, 245, 255, 0.85)';
+      ctx.lineWidth = Math.max(1.2, 1.6 / (this.scale || 1));
+      ctx.strokeRect(x, y, g.w, g.h);
+      // Brillo que recorre el panel.
+      const long = Math.max(g.w, g.h);
+      const k = ((t * 0.35 + (g.x + g.y) * 0.001) % 1.4) - 0.2;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+      const a0 = Math.max(0, k * long);
+      const a1 = Math.min(long, k * long + Math.min(48, long * 0.18));
+      if (a1 > a0) {
+        if (g.h > g.w) ctx.fillRect(x, y + a0, g.w, a1 - a0);
+        else ctx.fillRect(x + a0, y, a1 - a0, g.h);
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Nubes de la Nebulosa (lentas, violeta y turquesa). */
+  drawNebulaFog(ctx, map) {
+    const t = this.time;
+    ctx.save();
+    for (let i = 0; i < map.fog.length; i++) {
+      const f = map.fog[i];
+      if (!this.vis(f.x, f.y, f.r + 40)) continue;
+      const pulse = 1 + Math.sin(t * 0.6 + i * 1.7) * 0.03;
+      const r = f.r * 1.12 * pulse;
+      const g = ctx.createRadialGradient(f.x, f.y, f.r * 0.1, f.x, f.y, r);
+      g.addColorStop(0, 'rgba(120, 70, 190, 0.80)');
+      g.addColorStop(0.62, 'rgba(70, 60, 160, 0.74)');
+      g.addColorStop(0.86, 'rgba(40, 110, 150, 0.40)');
+      g.addColorStop(1, 'rgba(20, 60, 110, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      // Jirones que giran despacio.
+      for (let j = 0; j < 3; j++) {
+        const a = t * (0.08 + j * 0.03) * (i % 2 ? 1 : -1) + j * 2.1 + i;
+        const d = f.r * (0.28 + j * 0.16);
+        ctx.fillStyle = `rgba(${170 - j * 30}, ${120 + j * 40}, 230, 0.13)`;
+        ctx.beginPath();
+        ctx.ellipse(f.x + Math.cos(a) * d, f.y + Math.sin(a) * d, f.r * 0.42, f.r * 0.22, a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   drawShip(ctx, p, isSelf, opts = {}) {
