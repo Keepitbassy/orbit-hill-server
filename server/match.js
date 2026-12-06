@@ -686,6 +686,7 @@ export class Match {
       dashVy: 0,
       dashHeld: false,         // flanco servidor: mantener no re-emite cada tick
       dashDir: 0,              // última dirección de esquiva pedida (-1/0/+1)
+      wallStick: null,         // pegado a la pared tras esquivar contra ella
       downed: false,           // derribado (alive=false pero rescatable)
       downedUntil: 0,
       downedHp: 0,
@@ -830,7 +831,7 @@ export class Match {
     if (Number.isSafeInteger(input.dashId) && input.dashId > (p.lastDashId ?? 0)) {
       p.lastDashId = input.dashId;
       if (this.phase === 'playing' && (this.tacticalActive || this.barrelRollActive) && p.alive && !p.downed && input.dash) {
-        p.pendingDash = { ...input };
+        p.pendingDash = { ...input, at: this.time };
       }
     }
     // La nave (cosmética) se adopta al instante, también en sala y pausa.
@@ -1036,6 +1037,7 @@ export class Match {
     p.dashVx = 0;
     p.dashVy = 0;
     p.pendingDash = null;
+    p.wallStick = null;
     p.dashHeld = false;
     p.dashDir = 0;
     this.resetLifeLoadout(p);
@@ -1106,6 +1108,7 @@ export class Match {
       p.dashVx = 0;
       p.dashVy = 0;
       p.pendingDash = null;
+      p.wallStick = null;
       p.dashHeld = false;
       p.dashDir = 0;
       this.spawnPlayer(p);
@@ -1154,6 +1157,7 @@ export class Match {
       p.dashVx = 0;
       p.dashVy = 0;
       p.pendingDash = null;
+      p.wallStick = null;
       p.dashHeld = false;
       p.dashDir = 0;
       this.resetLifeLoadout(p);
@@ -1324,6 +1328,7 @@ export class Match {
         p.smokeHeld = false;
         p.bounceHeld = false;
         p.pendingDash = null;
+        p.wallStick = null;
         p.dashHeld = false;
         p.dashDir = 0;
         this.stepDownedPlayer(p, dt);
@@ -1335,6 +1340,7 @@ export class Match {
         p.smokeHeld = false;
         p.bounceHeld = false;
         p.pendingDash = null;
+        p.wallStick = null;
         p.dashHeld = false;
         p.dashDir = 0;
         if (this.time >= p.respawnAt) this.spawnPlayer(p);
@@ -1373,8 +1379,12 @@ export class Match {
       // su duración (jamás re-emite 60 eventos por segundo).
       if (this.tacticalActive || this.barrelRollActive) {
         const dir = clamp(Math.trunc(input.dash) || 0, -1, 1);
+        // Pulsación guardada un instante (`TACTICAL.dashBuffer`): si llega
+        // cuando la esquiva anterior aún no termina (p. ej. justo al chocar con
+        // la pared, que la recarga), sale en cuanto se pueda en vez de perderse.
         const pending = p.pendingDash;
-        p.pendingDash = null;
+        const buffered = pending && this.time - (pending.at ?? this.time) <= TACTICAL.dashBuffer;
+        if (!buffered || p.dashCd <= 0) p.pendingDash = null;
         if (pending && p.dashCd <= 0) {
           this.startDash(p, pending.dash, pending);
         } else if (dir !== 0 && input.dashId === undefined) {
@@ -1414,7 +1424,19 @@ export class Match {
         // Granada gravitatoria: giro y desplazamiento lateral invertidos.
         flight = { ...flight, rot: -(Number(flight.rot) || 0), moveX: -(Number(flight.moveX) || 0), moveY: -(Number(flight.moveY) || 0) };
       }
+      // Pegado a la pared tras esquivar contra ella: la nave no se desliza
+      // (puede girar para apuntar). Acelerar, el turbo o agotar el tiempo la
+      // sueltan; esquivar otra vez la despega en dirección contraria al muro.
+      if (p.wallStick && (this.time >= p.wallStick.until || flight.thrust || flight.boost || p.boostTimer > 0)) p.wallStick = null;
+      const stuckX = p.x;
+      const stuckY = p.y;
       stepShip(p, flight, dt, this.world);
+      if (p.wallStick) {
+        p.x = stuckX;
+        p.y = stuckY;
+        p.vx = 0;
+        p.vy = 0;
+      }
 
       // Impulsos (esquiva y rebote): se aplican DESPUÉS de la física normal para
       // que el tope de velocidad clásico no los anule de golpe; decaen y NUNCA
@@ -1503,6 +1525,15 @@ export class Match {
       : directional ? Math.atan2(command.moveY ?? 0, command.moveX ?? 0) : p.angle + side * (Math.PI / 2);
     p.dashVx = Math.cos(angle) * this.dashSpeed;
     p.dashVy = Math.sin(angle) * this.dashSpeed;
+    // Despegue de pared: si la esquiva apunta hacia el muro, se refleja.
+    if (p.wallStick) {
+      const into = p.dashVx * p.wallStick.nx + p.dashVy * p.wallStick.ny;
+      if (into < 0) {
+        p.dashVx -= 2 * into * p.wallStick.nx;
+        p.dashVy -= 2 * into * p.wallStick.ny;
+      }
+      p.wallStick = null;
+    }
     p.dashTimer = TACTICAL.dash.duration;
     // En Asteroids/Stocks la esquiva es un barrel roll defensivo: conserva el
     // impulso, pero tiene una espera breve para que no sea permanente.
@@ -1655,6 +1686,7 @@ export class Match {
     p.dashVy = 0;
     p.dashCd = 0;
     p.pendingDash = null;
+    p.wallStick = null;
     p.dashHeld = false;
     p.dashDir = 0;
     p.protectUntil = this.time + TACTICAL.downed.reviveProtect;
@@ -3497,6 +3529,7 @@ export class Match {
     p.dashVx = 0;
     p.dashVy = 0;
     p.pendingDash = null;
+    p.wallStick = null;
     p.dashHeld = false;
     p.dashDir = 0;
     this.clearBuffs(p);
@@ -3524,6 +3557,7 @@ export class Match {
     p.dashVx = 0;
     p.dashVy = 0;
     p.pendingDash = null;
+    p.wallStick = null;
     p.dashHeld = false;
     p.dashDir = 0;
     this.clearBuffs(p);
@@ -3567,6 +3601,18 @@ export class Match {
    * cobertura. Usa el contacto exacto (rectángulos incluidos) y funciona en el
    * toro (costura del mundo).
    */
+  /** Pega la nave a la pared (normal n hacia fuera) y reinicia la esquiva. */
+  stickToWall(p, nx, ny) {
+    p.wallStick = { nx, ny, until: this.time + TACTICAL.wallStick.hold };
+    p.dashTimer = 0;
+    p.dashVx = 0;
+    p.dashVy = 0;
+    p.vx = 0;
+    p.vy = 0;
+    p.dashCd = 0;
+    this.emit({ k: 'wallstick', id: p.id, x: Math.round(p.x - nx * SHIP.radius), y: Math.round(p.y - ny * SHIP.radius), team: p.team });
+  }
+
   resolveCoverCollisions(p) {
     if (this.covers.length === 0) return false;
     const world = this.world;
@@ -3599,6 +3645,10 @@ export class Match {
       } else if (vn < 0) {
         p.vx -= vn * nx;
         p.vy -= vn * ny;
+      }
+      // Esquiva que choca de frente contra una pared: se pega y recarga.
+      if (p.dashTimer > 0 && c.kind !== 'bumper' && p.dashVx * nx + p.dashVy * ny < -this.dashSpeed * TACTICAL.wallStick.minInto) {
+        this.stickToWall(p, nx, ny);
       }
       if (p.dashTimer > 0) {
         const dn = p.dashVx * nx + p.dashVy * ny;

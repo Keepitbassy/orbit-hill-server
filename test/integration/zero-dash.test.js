@@ -14,8 +14,9 @@ import assert from 'node:assert/strict';
 import { createGameServer } from '../../server/server.js';
 import { TestClient, sleep } from '../helpers/client.js';
 import { DT } from '../../shared/constants.js';
+import { ROOM_DASH_COOLDOWN } from '../../server/room.js';
 
-test('ZERO DASH: 8 clientes, cooldown 0 en sala/snapshot/dashCd y revancha', async () => {
+test('Esquiva de sala: 8 clientes, cooldown en sala/snapshot/dashCd y revancha', async () => {
   const server = createGameServer({ port: 0, autoTick: false, log: () => {} });
   const { port } = await server.listen();
   const url = `ws://127.0.0.1:${port}`;
@@ -35,7 +36,7 @@ test('ZERO DASH: 8 clientes, cooldown 0 en sala/snapshot/dashCd y revancha', asy
     const m = room.match;
 
     // El default de las salas nuevas del prototipo es 0 (sin campo en settings).
-    assert.equal(m.dashCooldown, 0, 'la sala nueva nace con cooldown 0');
+    assert.equal(m.dashCooldown, ROOM_DASH_COOLDOWN, 'la sala nueva nace con la espera de sala');
     assert.equal(room.settingsPayload().dashCooldown, undefined, 'el cooldown no viaja por settings');
 
     clients[0].send({ t: 'start' });
@@ -67,15 +68,15 @@ test('ZERO DASH: 8 clientes, cooldown 0 en sala/snapshot/dashCd y revancha', asy
     const snaps = clients[0].inbox.filter((msg) => msg.t === 'snap' && msg.tac);
     assert.ok(snaps.length > 0, 'hemos recibido snapshots tácticos');
     const last = snaps[snaps.length - 1];
-    assert.equal(last.tac.dashCooldown, 0, 'tac.dashCooldown numericamente 0');
+    assert.equal(last.tac.dashCooldown, ROOM_DASH_COOLDOWN, 'tac.dashCooldown numérico');
     assert.equal(last.tac.on, true, 'tdm + perfil => tac activo');
     const row = last.tac.ps.find((r) => r[0] === welcome.id);
     assert.ok(row, 'el piloto aparece en tac.ps');
-    assert.equal(row[2], 0, 'dashCd del piloto del prototipo es 0');
+    assert.ok(row[2] > 0 && row[2] <= ROOM_DASH_COOLDOWN, `dashCd en espera tras esquivar: ${row[2]}`);
 
-    // Encadenado sin spam: ~5 impulsos en 1 s, nunca 60.
+    // Con espera: mantener la esquiva 1 s da UN impulso, nunca una cadena.
     const dashEvents = snaps.flatMap((msg) => msg.ev ?? []).filter((e) => e.k === 'dash' && e.id === welcome.id);
-    assert.ok(dashEvents.length >= 3 && dashEvents.length <= 10, `impulsos encadenados razonables: ${dashEvents.length}`);
+    assert.equal(dashEvents.length, 1, `un solo impulso por espera: ${dashEvents.length}`);
     assert.ok(dashEvents.length < 20, `sin inundar la red: ${dashEvents.length} eventos`);
 
     // La evasión no concede invulnerabilidad: el daño se aplica igual.
@@ -87,16 +88,16 @@ test('ZERO DASH: 8 clientes, cooldown 0 en sala/snapshot/dashCd y revancha', asy
     // Revancha del anfitrión: el enfriamiento sigue siendo 0.
     clients[0].send({ t: 'rematch', force: true });
     await clients[0].waitFor((msg) => msg.t === 'roster' && msg.phase === 'countdown');
-    assert.equal(m.dashCooldown, 0, 'la revancha conserva el cooldown 0 del prototipo');
+    assert.equal(m.dashCooldown, ROOM_DASH_COOLDOWN, 'la revancha conserva la espera');
     await pump(6);
     const afterRematch = clients[0].inbox.filter((msg) => msg.t === 'snap' && msg.tac).pop();
-    assert.equal(afterRematch.tac.dashCooldown, 0, 'el snapshot de la revancha mantiene 0');
+    assert.equal(afterRematch.tac.dashCooldown, ROOM_DASH_COOLDOWN, 'el snapshot de la revancha la mantiene');
 
     // Ningún cliente puede empujar un cooldown falso por la red.
     clients[0].send({ t: 'input', seq: 2, dash: 1, dashCooldown: 9, dashCd: 9 });
     await sleep(20);
     await pump(3);
-    assert.equal(m.dashCooldown, 0, 'el input no puede reescribir el cooldown de la sala');
+    assert.equal(m.dashCooldown, ROOM_DASH_COOLDOWN, 'el input no puede reescribir el cooldown de la sala');
   } finally {
     for (const c of clients) c.close();
     await server.close();

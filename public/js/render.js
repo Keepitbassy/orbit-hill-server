@@ -2192,18 +2192,24 @@ export class Renderer {
 
     // Referencia visual de la propia nave cuando la escala es pequeña (arena
     // enorme vista completa o zoom "Lejos"): el casco no cambia de tamaño.
-    if (isSelf && this.scale < 0.55) {
+    // Aros alrededor de la nave, de dentro hacia fuera y con separación
+    // constante en PANTALLA (no se enciman en ningún zoom ni con mini/gigante):
+    //   aro de piloto (18 px) · protección (22 px) · esquiva o referencia (26 px).
+    const sc = shipScale(p.buffs);
+    const ringK = 1 / Math.max(this.scale, 0.08);
+    // La referencia blanca solo hace falta sin el dial de esquiva (que ya
+    // marca la propia nave en los modos tácticos).
+    if (isSelf && this.scale < 0.55 && !opts.tactical) {
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.lineWidth = 1.2 / this.scale;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, Math.max(SHIP.radius + 11, 9 / this.scale), 0, TAU);
+      ctx.arc(p.x, p.y, Math.max(SHIP.radius * sc + 19, 26 * ringK), 0, TAU);
       ctx.stroke();
       ctx.restore();
     }
 
     // Caos total: aura bajo el casco (estrella, ascensión, turbo, cepo).
-    const sc = shipScale(p.buffs);
     if (p.buffs) this.drawMayhemAura(ctx, p, sc);
 
     ctx.save();
@@ -2249,10 +2255,10 @@ export class Renderer {
       ctx.save();
       ctx.globalAlpha = 0.42 + 0.22 * Math.sin(this.time * 9);
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = Math.max(1.6, 1.6 * ringK);
+      ctx.setLineDash([5 * Math.max(1, ringK), 5 * Math.max(1, ringK)]);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, SHIP.radius + 9, 0, TAU);
+      ctx.arc(p.x, p.y, Math.max(SHIP.radius * sc + 12, 22 * ringK), 0, TAU);
       ctx.stroke();
       ctx.restore();
     }
@@ -2336,16 +2342,19 @@ export class Renderer {
     const dash = dashState(info, this.dashCooldown);
     const ready = dash.ready;
     const frac = dash.fraction;
-    const ringR = SHIP.radius + 19;
+    // Por fuera del aro de piloto y de la protección en cualquier zoom, y
+    // creciendo con la nave (gigante / mini / ascensión).
+    const ringK = 1 / Math.max(this.scale, 0.08);
+    const ringR = Math.max(SHIP.radius * shipScale(p.buffs) + 19, 26 * ringK);
 
     ctx.save();
     ctx.strokeStyle = 'rgba(150, 175, 205, 0.16)';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = Math.max(2.2, 2 * ringK);
     ctx.beginPath();
     ctx.arc(p.x, p.y, ringR, 0, TAU);
     ctx.stroke();
     ctx.strokeStyle = ready ? '#7ef7c8' : 'rgba(143, 176, 208, 0.75)';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = Math.max(2.6, 2.4 * ringK);
     if (ready) {
       ctx.shadowColor = '#7ef7c8';
       ctx.shadowBlur = 10;
@@ -2420,7 +2429,7 @@ export class Renderer {
   drawSpawnBeacon(ctx, p, color) {
     const t = p.badge.progress;            // 0 → 1 en SPAWN_BADGE_MS
     const k = 1 / Math.max(this.scale, 0.08);
-    const near = Math.max(SHIP.radius + 8, 20 * k);
+    const near = Math.max(SHIP.radius * shipScale(p.buffs) + 8, 20 * k);
     ctx.save();
     ctx.shadowColor = color;
     ctx.shadowBlur = 18;

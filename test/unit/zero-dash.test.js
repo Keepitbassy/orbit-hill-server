@@ -15,7 +15,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Match, sanitizeDashCooldown, DASH_COOLDOWN_MIN, DASH_COOLDOWN_MAX } from '../../server/match.js';
-import { Room } from '../../server/room.js';
+import { Room, ROOM_DASH_COOLDOWN } from '../../server/room.js';
 import { TACTICAL } from '../../shared/tactical.js';
 import { sanitizeInput } from '../../shared/rules.js';
 import { mulberry32, torusDistance } from '../../shared/physics.js';
@@ -50,7 +50,7 @@ const dashEvents = (m) => m.drainEvents().filter((e) => e.k === 'dash');
 
 // ────────────────────────────────────────────── contrato del enfriamiento
 
-test('Match conserva el default LEGACY 2.6 y las salas nuevas nacen en 0', () => {
+test('Match conserva el default LEGACY 2.6 y las salas nuevas nacen con su espera', () => {
   const legacy = new Match({ rng: mulberry32(1), seed: 1, mode: 'koth', tactical: true });
   assert.equal(legacy.dashCooldown, TACTICAL.dash.cooldown);
   assert.equal(legacy.dashCooldown, 2.6);
@@ -64,9 +64,9 @@ test('Match conserva el default LEGACY 2.6 y las salas nuevas nacen en 0', () =>
 
   // La sala (autoridad) fija el 0 del prototipo, sin campo en settings.
   const room = new Room('TEST', { rng: mulberry32(2), mode: 'koth', settings: { arena: 'wide', hillSeconds: 30 } });
-  assert.equal(room.match.dashCooldown, 0);
+  assert.equal(room.match.dashCooldown, ROOM_DASH_COOLDOWN);
   assert.equal(room.settingsPayload().dashCooldown, undefined, 'dashCooldown NO viaja por settings');
-  assert.equal(room.match.snapshot().tac.dashCooldown, 0);
+  assert.equal(room.match.snapshot().tac.dashCooldown, ROOM_DASH_COOLDOWN);
 });
 
 test('dashCooldown siempre numérico en el snapshot, incluso sin perfil', () => {
@@ -322,7 +322,7 @@ test('la sala también limpia el flanco al volver al lobby', () => {
   assert.equal(p.dashHeld, true);
   room.match.backToLobby();
   assert.equal(p.dashHeld, false, 'el lobby de la sala limpia el flanco');
-  assert.equal(room.match.dashCooldown, 0);
+  assert.equal(room.match.dashCooldown, ROOM_DASH_COOLDOWN);
 });
 
 // ───────────────────────────────────────────────────────── bots con 0

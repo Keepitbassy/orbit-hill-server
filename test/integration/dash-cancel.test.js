@@ -13,6 +13,7 @@ test('WebSocket: pulsaciones rápidas cancelan el dash activo sin perder direcci
     const welcome = await client.waitFor('welcome');
     const room = server.manager.getRoom(welcome.code);
     room.startMatch(); const m = room.match;
+    m.dashCooldown = 0; // la cancelación aplica cuando la sala no tiene espera
     m.phase = 'playing'; m.covers = []; m.asteroids = []; m.pads = [];
     const p = m.getPlayer(welcome.id);
     Object.assign(p, { x: 600, y: 600, vx: 0, vy: 0, alive: true, downed: false });

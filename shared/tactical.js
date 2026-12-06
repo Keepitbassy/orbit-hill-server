@@ -34,6 +34,15 @@ export const TACTICAL = Object.freeze({
     spreadBonus: 2,    // el triple disparo suma 2 perdigones, no lo triplica
   }),
   dash: Object.freeze({ speed: 520, cooldown: 2.6, duration: .22 }),
+  // Esquivar CONTRA una pared pega la nave un instante y reinicia la espera
+  // de la esquiva: se puede encadenar de pared en pared (wallbouncing).
+  // `minInto`: fracción de la velocidad de esquiva que debe ir hacia la pared
+  // (rozarla de lado no pega). Empujar o acelerar la suelta antes.
+  wallStick: Object.freeze({ hold: .45, minInto: .35 }),
+  // Margen para una pulsación de esquiva que llega antes de poder usarse
+  // (segundos). Cubre el ping al encadenar rebotes de pared en pared; es
+  // corto para que una pulsación vieja no dispare una esquiva inesperada.
+  dashBuffer: .3,
   cover: Object.freeze({
     count: 12,
     radius: 62,

@@ -2234,6 +2234,13 @@ function handleEvents(snap) {
         if (ev.id === state.selfId) toast('Humo desplegado · 6 s', 1600);
         break;
       }
+      case 'wallstick':
+        // Esquiva contra la pared: chispas en el punto de contacto y la
+        // esquiva vuelve a estar lista (el dial se llena de golpe).
+        sfx.bounce(ev);
+        particles.burst(ev.x, ev.y, 9, { color: '#7ef7c8', speed: 140, life: 0.3, size: 2.2 });
+        particles.ring(ev.x, ev.y, { radius: 22, color: TEAM_COLORS[ev.team] ?? '#7ef7c8', life: 0.25, size: 2 });
+        break;
       case 'bounce':
         sfx.bounce(ev);
         particles.burst(ev.x, ev.y, 5, { color: '#bcd9ff', speed: 110, life: 0.25, size: 2 });

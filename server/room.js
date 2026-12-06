@@ -46,6 +46,9 @@ export function listBattlefields() {
 let roomSeq = 0;
 const SPECTATOR_BLOCKED = new Set(['input', 'team', 'upgrade', 'chaos_armory']);
 
+/** Espera de la esquiva en las salas (segundos). */
+export const ROOM_DASH_COOLDOWN = 1.5;
+
 export class Room {
   constructor(code, { rng = Math.random, mode = MODE_DEFAULT, settings = null } = {}) {
     this.code = code;
@@ -68,10 +71,11 @@ export class Room {
       // API directa de Match sigue arrancando en `orbit`.
       battlefield: settings?.battlefield ?? BATTLEFIELD_DEFAULT,
       tactical: true,
-      // Este prototipo es Zero Dash: las salas nuevas nacen con esquiva SIN
-      // enfriamiento (0 s). No viaja por `settings`: es autoridad de la sala y
-      // el cliente no puede alterarlo. La API de Match conserva su default 2.6.
-      dashCooldown: 0,
+      // Esquiva con espera corta (antes Zero Dash, 0 s: se podía encadenar sin
+      // fin). No viaja por `settings`: es autoridad de la sala y el cliente no
+      // puede alterarlo. La API de Match conserva su default 2.6. Francotiradores,
+      // Knockout y Stocks usan su propio barrel roll de 2.4 s.
+      dashCooldown: ROOM_DASH_COOLDOWN,
       dashSpeed: 416, // ensayo: 20% menos impulso
     });
     this.hostId = null;
