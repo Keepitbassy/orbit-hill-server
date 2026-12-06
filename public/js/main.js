@@ -3293,8 +3293,45 @@ function canPredictShot(weapon, shot) {
  * momento después se confía en la predicción; con la nave quieta se alinea
  * suavemente. Un error enorme (reaparición) se corrige al momento.
  */
-function correctPredictedAngle(pred, serverMe, dt, input, ctx = state, ping = net.ping) {
+/**
+ * Ángulo que tendrá el servidor cuando le llegue el input de AHORA, si la nave
+ * lleva girando con `rot` constante: el del snapshot más reciente + lo girado
+ * desde que se generó (reloj del servidor, sin los tirones de llegada) + el
+ * viaje de ida del input (≈ ping). Con eso se puede alinear la nave también
+ * MIENTRAS gira, sin tirarla hacia atrás.
+ */
+function leadServerAngle(id, rot, pingMs) {
+  const snap = snapBuf.latest;
+  const raw = snap?.data?.ps?.find((row) => row[0] === id && (row[8] & FLAG.ALIVE) !== 0);
+  if (!raw || snapBuf.offset == null) return null;
+  // reloj del servidor (`offset` = llegada más rápida) + bajada mínima + subida
+  // media ≈ ping medio − lo que llegan tarde los snapshots (jitter).
+  const transit = Math.max(0, (Number(pingMs) || 0) - (snapBuf.jitter || 0));
+  const elapsed = Math.max(0, performance.now() - snapBuf.offset - snap.st) + transit;
+  return raw[6] + rot * SHIP.turnSpeed * Math.min(0.5, elapsed / 1000);
+}
+
+function correctPredictedAngle(pred, serverMe, dt, input, ctx = state, ping = net.pingAvg || net.ping, flownRot = input?.rot, id = state.selfId) {
   const t = performance.now();
+  // Giro sostenido (mismo sentido desde hace rato): se compara con el ángulo
+  // del servidor ADELANTADO por la latencia y se corrige poco a poco. Antes
+  // girando no se corregía nada y un error de la reaparición (en Caos se
+  // reaparece en 0.8 s, casi siempre girando) duraba todo el giro.
+  const rotNow = Number(flownRot) || 0;
+  if (rotNow !== ctx.turnRot) {
+    ctx.turnRot = rotNow;
+    ctx.turnSince = t;
+  }
+  const steadyTurn = rotNow !== 0 && !input?.aim && input?.flight !== 'omni-aim'
+    && t - (ctx.turnSince ?? t) > 250 + (Number(ping) || 0) + snapBuf.delay;
+  if (steadyTurn) {
+    const target = leadServerAngle(id, rotNow, ping);
+    if (target != null) {
+      const e = angleDelta(pred.angle, target);
+      const dead = 0.1; // ~6°: por debajo es ruido de red, no se toca
+      if (Math.abs(e) > dead) pred.angle += (e - Math.sign(e) * dead) * (1 - Math.exp(-2 * dt));
+    }
+  }
   // ¿Giro local? Por el mando (rot) o porque la nave predicha se movió este
   // cuadro (sticks que apuntan, apuntado con mira): así ningún perfil queda fuera.
   const localTurn = Math.abs(angleDelta(ctx.prevPredAngle ?? pred.angle, pred.angle));
@@ -3337,8 +3374,8 @@ function predictPadPilot(pilot, serverP, dt) {
     const src = raw ? { x: raw[2], y: raw[3], vx: raw[4], vy: raw[5], angle: raw[6] } : { ...serverP };
     const rot = Number(input.rot) || 0;
     if (raw && rot !== 0) {
-      const ageMs = Math.max(0, performance.now() - (snapBuf.latest?.at ?? performance.now())) + (Number(pilot.net.ping) || 0);
-      src.angle += rot * SHIP.turnSpeed * Math.min(0.5, ageMs / 1000);
+      const lead = leadServerAngle(serverP.id, rot, pilot.net.pingAvg || pilot.net.ping);
+      if (lead != null) src.angle = lead;
     }
     pilot.pc = {
       pred: { x: src.x, y: src.y, vx: src.vx, vy: src.vy, angle: src.angle, boostTimer: 0 },
@@ -3375,7 +3412,7 @@ function predictPadPilot(pilot, serverP, dt) {
   const kv = 1 - Math.exp(-4 * dt);
   pred.vx += (serverP.vx - pred.vx) * kv;
   pred.vy += (serverP.vy - pred.vy) * kv;
-  correctPredictedAngle(pred, serverP, dt, input, pc, pilot.net.ping);
+  correctPredictedAngle(pred, serverP, dt, input, pc, pilot.net.pingAvg || pilot.net.ping, flown.rot, serverP.id);
   serverP.x = pred.x;
   serverP.y = pred.y;
   serverP.angle = pred.angle;
@@ -3404,10 +3441,13 @@ function predictSelf(serverMe, now, input = state.frameInput) {
     // En línea ese dato ya tiene ping + edad del snapshot: si se sigue girando,
     // la nave real ya va más adelante (antes quedaba ~40° atrás con 100 ms de
     // ping, y girando nunca se corregía).
-    const rot = Number(input?.rot) || 0;
+    const rot = ((state.buffs.inverted ?? 0) > 0 ? -1 : 1) * (Number(input?.rot) || 0);
     if (raw && rot !== 0) {
-      const ageMs = Math.max(0, performance.now() - (snapBuf.latest?.at ?? performance.now())) + (Number(net.ping) || 0);
-      src.angle += rot * SHIP.turnSpeed * Math.min(0.5, ageMs / 1000);
+      // Mismo adelanto que la alineación en giro (reloj del servidor + ping
+      // suavizado): antes usaba la hora de LLEGADA del snapshot y un ping
+      // suelto, y con red a tirones la mira salía torcida 20-40°.
+      const lead = leadServerAngle(state.selfId, rot, net.pingAvg || net.ping);
+      if (lead != null) src.angle = lead;
     }
     state.pred = { x: src.x, y: src.y, vx: src.vx, vy: src.vy, angle: src.angle, boostTimer: 0 };
     state.prevPredAngle = src.angle;
@@ -3459,7 +3499,7 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   const kv = 1 - Math.exp(-4 * dt);
   pred.vx += (serverMe.vx - pred.vx) * kv;
   pred.vy += (serverMe.vy - pred.vy) * kv;
-  correctPredictedAngle(pred, serverMe, dt, input);
+  correctPredictedAngle(pred, serverMe, dt, input, state, net.pingAvg || net.ping, flown.rot);
 
   // Disparo local (solo efecto; el servidor decide el daño). Cada arma usa SU
   // cadencia del contrato: nunca se predice el sniper como automático continuo.

@@ -9,6 +9,7 @@ export class Net {
     this.connected = false;
     this.manualClose = false;
     this.ping = 0;
+    this.pingAvg = 0;
     this.lastPingAt = 0;
     this.pingTimer = null;
     this.onChange = onChange ?? (() => {});
@@ -63,6 +64,9 @@ export class Net {
       this.stats.bytes += typeof ev.data === 'string' ? ev.data.length : 0;
       if (msg.t === 'pong') {
         this.ping = Math.round(performance.now() - this.lastPingAt);
+        // Ping suavizado: la predicción lo usa como adelanto y un ping suelto
+        // con un tirón no debe mover la nave.
+        this.pingAvg = this.pingAvg ? this.pingAvg * 0.75 + this.ping * 0.25 : this.ping;
         return;
       }
       this.emit(msg.t, msg);
