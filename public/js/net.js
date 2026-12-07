@@ -11,6 +11,7 @@ export class Net {
     this.ping = 0;
     this.pingAvg = 0;
     this.pendingPings = new Map();
+    this.lastPingId = 0;
     this.samples = [];
     this.pingTimeouts = 0;
     this.debugEnabled = false;
@@ -46,7 +47,10 @@ export class Net {
       return;
     }
 
+    const socket = this.socket;
     this.socket.addEventListener('open', () => {
+      if (this.socket !== socket) return;
+      clearInterval(this.pingTimer);
       this.connected = true;
       this.pendingPings.clear();
       this.ping = this.pingAvg = 0;
@@ -58,12 +62,13 @@ export class Net {
         for (const [id, sent] of this.pendingPings) {
           if (now - sent > 10000) { this.pendingPings.delete(id); this.pingTimeouts++; }
         }
-        const ts = Date.now();
+        const ts = this.lastPingId = Math.max(Date.now(), this.lastPingId + 1);
         if (this.send({ t: 'ping', ts, ...(this.debugEnabled ? { debug: true } : {}) })) this.pendingPings.set(ts, now);
       }, 1200);
     });
 
     this.socket.addEventListener('message', (ev) => {
+      if (this.socket !== socket) return;
       let msg;
       try {
         msg = JSON.parse(ev.data);
@@ -93,6 +98,7 @@ export class Net {
     });
 
     this.socket.addEventListener('close', () => {
+      if (this.socket !== socket) return;
       this.connected = false;
       this.pendingPings.clear();
       clearInterval(this.pingTimer);
