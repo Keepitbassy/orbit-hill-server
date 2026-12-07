@@ -254,7 +254,7 @@ const shake = new Shake();
 const net = new Net({});
 // Local diagnostics: never changes room settings or gameplay.
 let debugFrames = 0, debugFps = 0, debugSnapshots = 0, debugSnapshotHz = 0, debugHttp = null, debugHttpBusy = false, debugHttpAt = 0;
-function debugRole() { return couch.tv ? 'tv' : couch.padDefault ? 'controller' : 'player'; }
+function debugRole() { return couch.tv ? 'tv' : padMode && padAvailable() ? 'controller' : 'player'; }
 net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, role: debugRole(), hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
