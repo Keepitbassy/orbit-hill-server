@@ -252,6 +252,55 @@ const sfx = new Sfx();
 const particles = new Particles();
 const shake = new Shake();
 const net = new Net({});
+// Local diagnostics: never changes room settings or gameplay.
+let debugFrames = 0, debugFps = 0;
+const debugPanel = document.createElement('aside');
+debugPanel.hidden = true;
+debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:#101827;color:white;padding:8px;font:12px monospace;max-width:85vw;max-height:65vh;overflow:auto;pointer-events:auto';
+const debugText = document.createElement('pre');
+debugText.style.margin = '0';
+const debugExport = document.createElement('button');
+debugExport.textContent = 'Export JSON';
+debugExport.onclick = () => {
+  const blob = new Blob([JSON.stringify({ samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'orbit-hill-network.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const debugClose = document.createElement('button');
+debugClose.textContent = '×';
+function toggleNetworkDebug(enabled) {
+  net.debugEnabled = enabled;
+  debugPanel.hidden = !enabled;
+  if (enabled) { net.samples = []; net.pingTimeouts = 0; debugFrames = 0; debugLast = performance.now(); debugText.textContent = 'Waiting for samples…'; }
+}
+debugClose.onclick = () => toggleNetworkDebug(false);
+debugPanel.append(debugText, debugExport, debugClose);
+document.body.append(debugPanel);
+let debugLast = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  debugFps = Math.round(debugFrames * 1000 / Math.max(1, now - debugLast));
+  debugFrames = 0; debugLast = now;
+  if (!net.debugEnabled) return;
+  const samples = net.samples;
+  const rtts = samples.map(s => s.rtt);
+  const jitter = rtts.length > 1 ? Math.round(rtts.slice(1).reduce((sum, v, i) => sum + Math.abs(v-rtts[i]), 0)/(rtts.length-1)) : 0;
+  const d = net.serverDebug;
+  if (samples.length && samples[samples.length-1].fps === undefined) samples[samples.length-1].fps = debugFps;
+  debugText.textContent = [
+    'NETWORK DEBUG', 'RTT: '+net.ping+' ms | avg: '+Math.round(net.pingAvg),
+    'Min/max: '+(rtts.length ? Math.min(...rtts)+'/'+Math.max(...rtts) : '—'),
+    'Jitter: '+jitter+' ms | FPS: '+debugFps,
+    'Client queue: '+(net.socket?.bufferedAmount ?? 0)+' B',
+    'Server tick: '+(Number.isFinite(d?.tickMs) ? d.tickMs.toFixed(1)+' ms' : '—'),
+    'Timer delay: '+(d ? d.timerDelayMs+' ms' : '—'),
+    'Server queue: '+(d?.buffered ?? '—')+' B',
+    'Connections: '+(d?.connections ?? '—'),
+    'Timeouts: '+net.pingTimeouts
+  ].join('\n');
+}, 1000);
+
 const controller = new Controller();
 let controllerProfileChoice = 'citadel';
 const badges = new SpawnBadges();
@@ -554,6 +603,11 @@ function worldSettingsHtml() {
 function buildWorldSettings() {
   for (const box of [el.lobbySettings, el.endSettings, el.helpSettings]) {
     box.innerHTML = worldSettingsHtml();
+    const debugButton = document.createElement('button');
+    debugButton.type = 'button';
+    debugButton.textContent = 'Network Debug';
+    debugButton.addEventListener('click', () => toggleNetworkDebug(!net.debugEnabled));
+    box.append(debugButton);
     box.querySelector('.ws-map').addEventListener('change', (event) => requestBattlefield(event.target.value));
     box.querySelector('.ws-arena').addEventListener('change', (event) => requestSettings({ arena: event.target.value }));
     box.querySelector('.ws-hill').addEventListener('change', (event) => requestSettings({ hillSeconds: event.target.value }));
@@ -4089,6 +4143,7 @@ function autoQuality(fps) {
 
 let lastFrame = performance.now();
 function frame(now) {
+  if (net.debugEnabled) debugFrames++;
   const dt = Math.min(0.05, (now - lastFrame) / 1000) || 1 / 60;
   lastFrame = now;
   state.lastDt = dt;
