@@ -303,7 +303,7 @@ export function createGameServer(options = {}) {
       case 'join':
         return handleJoin(client, msg);
       case 'ping':
-        return client.send({ t: 'pong', ts: msg.ts, ...(msg.debug === true ? { debug: { tickMs: debugTickMs, timerDelayMs: debugTimerDelay, buffered: socket.bufferedAmount, connections: clients.size } } : {}) });
+        return client.send({ t: 'pong', ts: msg.ts, ...(msg.debug === true ? { debug: { tickMs: debugTickMs, timerDelayMs: debugTimerDelay, buffered: client.socket.bufferedAmount, connections: clients.size } } : {}) });
       case 'name': {
         const name = sanitizeName(msg.name);
         if (!name) {
