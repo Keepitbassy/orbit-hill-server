@@ -253,7 +253,8 @@ const particles = new Particles();
 const shake = new Shake();
 const net = new Net({});
 // Local diagnostics: never changes room settings or gameplay.
-let debugFrames = 0, debugFps = 0;
+let debugFrames = 0, debugFps = 0, debugSnapshots = 0, debugSnapshotHz = 0, debugHttp = null, debugHttpBusy = false, debugHttpAt = 0;
+net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
 debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:#101827;color:white;padding:8px;font:12px monospace;max-width:85vw;max-height:65vh;overflow:auto;pointer-events:auto';
@@ -262,7 +263,7 @@ debugText.style.margin = '0';
 const debugExport = document.createElement('button');
 debugExport.textContent = 'Export JSON';
 debugExport.onclick = () => {
-  const blob = new Blob([JSON.stringify({ samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({ version: 2, device: navigator.userAgent, samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = 'orbit-hill-network.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -272,24 +273,46 @@ debugClose.textContent = '×';
 function toggleNetworkDebug(enabled) {
   net.debugEnabled = enabled;
   debugPanel.hidden = !enabled;
-  if (enabled) { net.samples = []; net.pingTimeouts = 0; debugFrames = 0; debugLast = performance.now(); debugText.textContent = 'Waiting for samples…'; }
+  if (enabled) resetDebug();
 }
 debugClose.onclick = () => toggleNetworkDebug(false);
-debugPanel.append(debugText, debugExport, debugClose);
+function resetDebug() {
+  net.debugEpoch++; net.samples = []; net.debugPending.clear(); net.pingTimeouts = 0;
+  debugFrames = debugSnapshots = debugFps = debugSnapshotHz = 0; debugHttp = null; debugLast = performance.now(); debugText.textContent = 'Waiting for samples…';
+}
+const debugReset = document.createElement('button'); debugReset.textContent = 'Reset Statistics'; debugReset.onclick = resetDebug;
+const debugGraph = document.createElement('canvas'); debugGraph.width = 260; debugGraph.height = 70; debugGraph.style.maxWidth = '100%';
+debugPanel.append(debugText, debugGraph, debugExport, debugReset, debugClose);
 document.body.append(debugPanel);
 let debugLast = performance.now();
 setInterval(() => {
   const now = performance.now();
   debugFps = Math.round(debugFrames * 1000 / Math.max(1, now - debugLast));
-  debugFrames = 0; debugLast = now;
+  debugSnapshotHz = debugSnapshots * 1000 / Math.max(1, now - debugLast);
+  debugSnapshots = 0; debugFrames = 0; debugLast = now;
   if (!net.debugEnabled) return;
-  const samples = net.samples;
+  const phase = net.debugContext().phase;
+  const samples = net.samples.filter(s => s.phase === phase && s.endPhase === phase && !s.hidden);
+  if (!debugHttpBusy && now - debugHttpAt >= 5000) {
+    debugHttpBusy = true; debugHttpAt = now; const epoch = net.debugEpoch;
+    const abort = new AbortController(); const timer = setTimeout(() => abort.abort(), 4000);
+    fetch('/network-ping', {cache:'no-store', signal:abort.signal}).then(r => { if (r.status === 204 && epoch === net.debugEpoch) debugHttp = Math.round(performance.now()-now); }).catch(() => {}).finally(() => {clearTimeout(timer); debugHttpBusy = false;});
+  }
+  const ctx = debugGraph.getContext('2d'); ctx.clearRect(0,0,260,70);
+  const recent = samples.slice(-60);
+  for (const [key, color, scale] of [['rtt','#60a5fa',Math.max(200,...recent.map(s=>s.rtt))],['fps','#4ade80',65]]) {
+    ctx.strokeStyle=color; ctx.beginPath(); recent.forEach((s,i)=>{const x=i*260/59,y=70-68*Math.min(1,(s[key]??0)/scale); if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}); ctx.stroke();
+  }
   const rtts = samples.map(s => s.rtt);
   const jitter = rtts.length > 1 ? Math.round(rtts.slice(1).reduce((sum, v, i) => sum + Math.abs(v-rtts[i]), 0)/(rtts.length-1)) : 0;
   const d = net.serverDebug;
-  if (samples.length && samples[samples.length-1].fps === undefined) samples[samples.length-1].fps = debugFps;
+
   debugText.textContent = [
-    'NETWORK DEBUG', 'RTT: '+net.ping+' ms | avg: '+Math.round(net.pingAvg),
+    'NETWORK DEBUG v2 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
+    'HTTP: '+(debugHttp ?? '—')+' ms | Snap: '+debugSnapshotHz.toFixed(1)+' Hz',
+    'Tick Hz: '+(d?.tickHz?.toFixed(1) ?? '—')+' | Max delay: '+(d?.maxTimerDelayMs ?? '—')+' ms',
+    'Mode: '+state.mode+' | TV: '+!!couch.tv,
+    'Graph: RTT blue / FPS green',
     'Min/max: '+(rtts.length ? Math.min(...rtts)+'/'+Math.max(...rtts) : '—'),
     'Jitter: '+jitter+' ms | FPS: '+debugFps,
     'Client queue: '+(net.socket?.bufferedAmount ?? 0)+' B',
@@ -1727,6 +1750,7 @@ net.on('votes', (msg) => {
 });
 
 net.on('snap', (snap) => {
+  if (net.debugEnabled) debugSnapshots++;
   state.snapA = state.snapB;
   state.snapB = { data: snap, at: performance.now() };
   snapBuf.push(snap, state.snapB.at);

@@ -15,6 +15,9 @@ export class Net {
     this.samples = [];
     this.pingTimeouts = 0;
     this.debugEnabled = false;
+    this.debugContext = () => ({});
+    this.debugEpoch = 0;
+    this.debugPending = new Map();
     this.serverDebug = null;
     this.pingTimer = null;
     this.onChange = onChange ?? (() => {});
@@ -52,7 +55,7 @@ export class Net {
       if (this.socket !== socket) return;
       clearInterval(this.pingTimer);
       this.connected = true;
-      this.pendingPings.clear();
+      this.pendingPings.clear(); this.debugPending.clear();
       this.ping = this.pingAvg = 0;
       this.serverDebug = null;
       this.emit('open');
@@ -60,10 +63,10 @@ export class Net {
       this.pingTimer = setInterval(() => {
         const now = performance.now();
         for (const [id, sent] of this.pendingPings) {
-          if (now - sent > 10000) { this.pendingPings.delete(id); this.pingTimeouts++; }
+          if (now - sent > 10000) { this.pendingPings.delete(id); this.debugPending.delete(id); this.pingTimeouts++; }
         }
         const ts = this.lastPingId = Math.max(Date.now(), this.lastPingId + 1);
-        if (this.send({ t: 'ping', ts, ...(this.debugEnabled ? { debug: true } : {}) })) this.pendingPings.set(ts, now);
+        if (this.send({ t: 'ping', ts, ...(this.debugEnabled ? { debug: true } : {}) })) { this.pendingPings.set(ts, now); if (this.debugEnabled) this.debugPending.set(ts, { epoch: this.debugEpoch, context: this.debugContext() }); }
       }, 1200);
     });
 
@@ -84,8 +87,10 @@ export class Net {
         this.pendingPings.delete(msg.ts);
         this.ping = Math.round(performance.now() - sent);
         this.serverDebug = msg.debug ?? null;
-        if (this.debugEnabled) {
-          this.samples.push({ time: Date.now(), rtt: this.ping, buffered: this.socket?.bufferedAmount ?? 0, server: this.serverDebug });
+        const capture = this.debugPending.get(msg.ts);
+        this.debugPending.delete(msg.ts);
+        if (this.debugEnabled && capture?.epoch === this.debugEpoch) {
+          this.samples.push({ time: Date.now(), rtt: this.ping, buffered: this.socket?.bufferedAmount ?? 0, server: this.serverDebug, ...capture.context, endPhase: this.debugContext().phase });
           if (this.samples.length > 600) this.samples.shift();
         }
         // Ping suavizado: la predicción lo usa como adelanto y un ping suelto
@@ -100,7 +105,7 @@ export class Net {
     this.socket.addEventListener('close', () => {
       if (this.socket !== socket) return;
       this.connected = false;
-      this.pendingPings.clear();
+      this.pendingPings.clear(); this.debugPending.clear();
       clearInterval(this.pingTimer);
       this.pingTimer = null;
       this.emit('closed', { manual: this.manualClose });
