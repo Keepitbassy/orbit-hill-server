@@ -83,6 +83,9 @@ export function createGameServer(options = {}) {
       res.end(JSON.stringify({ lan, port: addr?.port ?? null, ips: lan ? lanAddresses() : [] }));
       return;
     }
+    if (req.url === '/network-ping' && req.method === 'GET') {
+      res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return;
+    }
     if (req.url === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
@@ -303,7 +306,7 @@ export function createGameServer(options = {}) {
       case 'join':
         return handleJoin(client, msg);
       case 'ping':
-        return client.send({ t: 'pong', ts: msg.ts, ...(msg.debug === true ? { debug: { tickMs: debugTickMs, timerDelayMs: debugTimerDelay, buffered: client.socket.bufferedAmount, connections: clients.size } } : {}) });
+        return client.send({ t: 'pong', ts: msg.ts, ...(msg.debug === true ? { debug: { tickMs: debugTickMs, timerDelayMs: debugTimerDelay, buffered: client.socket.bufferedAmount, connections: clients.size, tickHz: debugHz, maxTickMs: Math.max(debugPrevious.maxTickMs, debugMaxTick), maxTimerDelayMs: Math.max(debugPrevious.maxTimerDelayMs, debugMaxDelay) } } : {}) });
       case 'name': {
         const name = sanitizeName(msg.name);
         if (!name) {
@@ -394,6 +397,8 @@ export function createGameServer(options = {}) {
   let last = Date.now();
   let accumulator = 0;
   let debugTickMs = 0;
+  let debugSteps = 0, debugWindow = performance.now(), debugHz = 0;
+  let debugMaxTick = 0, debugMaxDelay = 0, debugPrevious = { maxTickMs: 0, maxTimerDelayMs: 0 };
   let debugTimerDelay = 0;
 
   function tickOnce(nowMs = Date.now()) {
@@ -411,6 +416,16 @@ export function createGameServer(options = {}) {
     }
     manager.sweep();
     debugTickMs = performance.now() - debugStart;
+    debugSteps += safety;
+    debugMaxTick = Math.max(debugMaxTick, debugTickMs);
+    debugMaxDelay = Math.max(debugMaxDelay, debugTimerDelay);
+    const duration = performance.now() - debugWindow;
+    if (duration >= 1000) {
+      debugHz = debugSteps * 1000 / duration;
+      debugPrevious = { maxTickMs: debugMaxTick, maxTimerDelayMs: debugMaxDelay };
+      debugSteps = debugMaxTick = debugMaxDelay = 0;
+      debugWindow = performance.now();
+    }
   }
 
   function startLoop() {
