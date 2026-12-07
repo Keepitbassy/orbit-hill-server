@@ -37,3 +37,15 @@ test('detener el perfilador desactiva el monitor y permite reactivarlo', () => {
     assert.equal(profiler.eventLoopEnabled, true);
   } finally { profiler.close(); }
 });
+
+test('event loop publica una muestra tras una ventana de observación', async () => {
+  const profiler = new ServerProfiler();
+  try {
+    profiler.request();
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    profiler.finishTick({ tickMs: 0, timerDelayMs: 0, timings: {}, rooms: 0, connections: 0 });
+    const sample = profiler.snapshot({}).eventLoop;
+    assert.ok(sample.maxMs > 0);
+    assert.ok(sample.meanMs > 0);
+  } finally { profiler.close(); }
+});
