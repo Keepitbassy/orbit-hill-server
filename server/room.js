@@ -703,7 +703,8 @@ export class Room {
       const snap = profiler?.active ? profiler.measure('serialization', () => this.match.snapshot(), timings) : this.match.snapshot();
       const events = this.match.drainEvents();
       const payload = { ...snap, ev: events };
-      this.broadcast(payload, null, { snapshot: true });
+      const encoded = profiler?.active ? profiler.measure('serialization', () => JSON.stringify(payload), timings) : JSON.stringify(payload);
+      this.broadcast(encoded, null, { snapshot: true });
       if (this.match.phase === 'ended' && this.match.endedTimer <= 0) {
         // Fin de la pausa final: la sala se queda en lobby esperando revancha.
         this.match.phase = 'lobby';

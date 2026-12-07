@@ -308,7 +308,7 @@ setInterval(() => {
   const jitter = rtts.length > 1 ? Math.round(rtts.slice(1).reduce((sum, v, i) => sum + Math.abs(v-rtts[i]), 0)/(rtts.length-1)) : 0;
   const d = net.serverDebug;
   const incident = d?.incidents?.at(-1);
-  const correlated = samples.filter(s => s.server?.incidents?.length).at(-1);
+  const correlated = samples.filter(s => s.nearbyIncidents?.length).at(-1);
 
   debugText.textContent = [
     'NETWORK DEBUG v2.1 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
@@ -327,7 +327,7 @@ setInterval(() => {
     'GC: '+(d?.gc?.count ?? '—')+' | EL max: '+(d?.eventLoop?.maxMs ?? '—')+' ms',
     'Incidents > '+(d?.budgetMs ?? 16.67)+' ms: '+(d?.incidents?.length ?? '—')+' | Timeouts: '+net.pingTimeouts,
     'Last incident: '+(incident ? new Date(incident.at).toISOString()+' / '+incident.tickMs+' ms' : '—'),
-    'RTT correlation: '+(correlated ? correlated.rtt+' ms @ '+new Date(correlated.time).toISOString() : '—')
+    'RTT overlap: '+(correlated ? correlated.rtt+' ms @ '+new Date(correlated.time).toISOString() : '—')
   ].join('\n');
 }, 1000);
 
