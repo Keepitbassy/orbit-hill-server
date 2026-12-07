@@ -1934,7 +1934,8 @@ export class Renderer {
     ctx.lineCap = 'round';
     for (const p of view.players ?? []) {
       if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id)) continue;
-      const angle = Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle;
+      // null indica que el último dato del servidor es viejo o no está disponible.
+      const angle = p.guideAngle !== undefined ? p.guideAngle : (Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle);
       if (!Number.isFinite(angle)) continue;
       const ux = Math.cos(angle);
       const uy = Math.sin(angle);

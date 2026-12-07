@@ -122,6 +122,7 @@ import {
   lerpAngle,
   lerpPos,
   muzzlePoint,
+  serverGuideAngle,
   torusDistance,
   SnapshotBuffer,
 } from './motion.js';
@@ -3237,6 +3238,8 @@ function buildView(now, input = state.frameInput) {
 
   const players = [];
   const mapA = new Map(dataA.ps.map((p) => [p[0], p]));
+  const latestPlayers = new Map((state.latest?.ps ?? []).map(row => [row[0], row]));
+  const latestAge = state.snapB ? now - state.snapB.at : Infinity;
   for (const pB of dataB.ps) {
     let pA = mapA.get(pB[0]) ?? pB;
     // Reaparición (o muerte) entre los dos snapshots: no se mezcla el lugar y
@@ -3253,6 +3256,7 @@ function buildView(now, input = state.frameInput) {
       vx: pB[4],
       vy: pB[5],
       angle: lerpAngle(pA[6], pB[6], t),
+      guideAngle: serverGuideAngle(latestPlayers.get(pB[0]), latestAge, FLAG.ALIVE),
       hp: pB[7],
       alive: (pB[8] & FLAG.ALIVE) !== 0,
       protected: pB[10],
@@ -4223,7 +4227,7 @@ function frame(now) {
       shake: shake.offset(),
       selfId: state.selfId,
       // Mira guía: la nave propia y las de los gamepads de esta pantalla (TV).
-      isLocal: (id) => id === state.selfId || padPilots.has(id),
+      isLocal: (id) => id === state.selfId || padPilots.has(id) || (couch.tv && state.roster.get(id)?.bot === false),
       camera: { mode: cameraPrefs.mode, zoom: cameraPrefs.zoom },
       chrome: { touch: touchMode },
     });
