@@ -10,7 +10,11 @@ export class Net {
     this.manualClose = false;
     this.ping = 0;
     this.pingAvg = 0;
-    this.lastPingAt = 0;
+    this.pendingPings = new Map();
+    this.samples = [];
+    this.pingTimeouts = 0;
+    this.debugEnabled = false;
+    this.serverDebug = null;
     this.pingTimer = null;
     this.onChange = onChange ?? (() => {});
     this.stats = { sent: 0, received: 0, bytes: 0 };
@@ -44,11 +48,18 @@ export class Net {
 
     this.socket.addEventListener('open', () => {
       this.connected = true;
+      this.pendingPings.clear();
+      this.ping = this.pingAvg = 0;
+      this.serverDebug = null;
       this.emit('open');
       this.onChange();
       this.pingTimer = setInterval(() => {
-        this.lastPingAt = performance.now();
-        this.send({ t: 'ping', ts: Date.now() });
+        const now = performance.now();
+        for (const [id, sent] of this.pendingPings) {
+          if (now - sent > 10000) { this.pendingPings.delete(id); this.pingTimeouts++; }
+        }
+        const ts = Date.now();
+        if (this.send({ t: 'ping', ts, ...(this.debugEnabled ? { debug: true } : {}) })) this.pendingPings.set(ts, now);
       }, 1200);
     });
 
@@ -63,7 +74,15 @@ export class Net {
       this.stats.received += 1;
       this.stats.bytes += typeof ev.data === 'string' ? ev.data.length : 0;
       if (msg.t === 'pong') {
-        this.ping = Math.round(performance.now() - this.lastPingAt);
+        const sent = this.pendingPings.get(msg.ts);
+        if (sent === undefined) return;
+        this.pendingPings.delete(msg.ts);
+        this.ping = Math.round(performance.now() - sent);
+        this.serverDebug = msg.debug ?? null;
+        if (this.debugEnabled) {
+          this.samples.push({ time: Date.now(), rtt: this.ping, buffered: this.socket?.bufferedAmount ?? 0, server: this.serverDebug });
+          if (this.samples.length > 600) this.samples.shift();
+        }
         // Ping suavizado: la predicción lo usa como adelanto y un ping suelto
         // con un tirón no debe mover la nave.
         this.pingAvg = this.pingAvg ? this.pingAvg * 0.75 + this.ping * 0.25 : this.ping;
@@ -75,6 +94,7 @@ export class Net {
 
     this.socket.addEventListener('close', () => {
       this.connected = false;
+      this.pendingPings.clear();
       clearInterval(this.pingTimer);
       this.pingTimer = null;
       this.emit('closed', { manual: this.manualClose });
