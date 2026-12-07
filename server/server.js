@@ -2,6 +2,7 @@
 // Node puro + `ws`. Bind local por defecto (127.0.0.1); para LAN usar
 // `npm run start:lan` (ORBIT_HILL_HOST=0.0.0.0).
 
+import { performance } from 'node:perf_hooks';
 import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -302,7 +303,7 @@ export function createGameServer(options = {}) {
       case 'join':
         return handleJoin(client, msg);
       case 'ping':
-        return client.send({ t: 'pong', ts: msg.ts });
+        return client.send({ t: 'pong', ts: msg.ts, ...(msg.debug === true ? { debug: { tickMs: debugTickMs, timerDelayMs: debugTimerDelay, buffered: socket.bufferedAmount, connections: clients.size } } : {}) });
       case 'name': {
         const name = sanitizeName(msg.name);
         if (!name) {
@@ -392,8 +393,12 @@ export function createGameServer(options = {}) {
   let loopTimer = null;
   let last = Date.now();
   let accumulator = 0;
+  let debugTickMs = 0;
+  let debugTimerDelay = 0;
 
   function tickOnce(nowMs = Date.now()) {
+    const debugStart = performance.now();
+    debugTimerDelay = Math.max(0, nowMs - last - Math.round(1000 / tickRate));
     const elapsed = Math.max(0, Math.min(0.25, (nowMs - last) / 1000));
     last = nowMs;
     accumulator = Math.min(0.25, accumulator + elapsed);
@@ -405,6 +410,7 @@ export function createGameServer(options = {}) {
       safety += 1;
     }
     manager.sweep();
+    debugTickMs = performance.now() - debugStart;
   }
 
   function startLoop() {
