@@ -102,7 +102,7 @@ test('LAB Ciudadela: ocho clientes comparten mapa, pads, francotirador y humo', 
       assert.ok(Buffer.byteLength(JSON.stringify(s)) <= NET.maxSnapshotBytes);
       assert.equal(s.ps.length, 8);
       assert.equal(s.tac.ps.length, 8);
-      assert.ok(s.tac.ps.every((r) => r.length === 14));
+      assert.ok(s.tac.ps.every((r) => r.length === 16));
     }
     void ref;
 

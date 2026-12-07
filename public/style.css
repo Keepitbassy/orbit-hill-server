@@ -1416,3 +1416,39 @@ html.tv-mode .share-row { display: none; }
 .menu-advanced > summary small { color: var(--dim); letter-spacing: .3px; }
 .menu-advanced[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
 .room-options .field.hidden { display: none; }
+
+/* ── Clases de nave (sala) ── */
+.class-row { display: grid; gap: 6px; margin: 8px 0 10px; }
+.class-row-label { font-size: 10px; letter-spacing: 2px; color: var(--dim); }
+.class-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px; }
+.class-buttons button { display: grid; gap: 2px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 10px; background: rgba(8, 18, 36, .7); color: var(--ink); text-align: center; }
+.class-buttons button small { font-size: 10px; color: var(--dim); }
+.class-buttons button.active { border-color: var(--cyan); background: rgba(20, 64, 78, .7); box-shadow: 0 0 0 1px rgba(63,242,255,.35) inset; }
+.class-buttons button.active small { color: var(--ink); }
+#class-blurb { min-height: 2.4em; }
+.tag-pill.cls-pesada { color: #9be7ff; border-color: rgba(155,231,255,.5); }
+.tag-pill.cls-ligera { color: #c6ff7a; border-color: rgba(198,255,122,.45); }
+.tag-pill.cls-francotiradora { color: #ffb4f0; border-color: rgba(255,180,240,.45); }
+.tag-pill.cls-soporte { color: #9fffd0; border-color: rgba(159,255,208,.45); }
+.tag-pill.cls-canon { color: #ffe066; border-color: rgba(255,224,102,.45); }
+
+/* ── Cambio de clase al reaparecer ── */
+.respawn-class {
+  position: absolute; left: 50%; top: 58%; transform: translateX(-50%); z-index: 55;
+  display: grid; gap: 8px; justify-items: center; width: min(680px, calc(100% - 24px));
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px;
+  background: rgba(4, 10, 22, .78); backdrop-filter: blur(4px); pointer-events: auto;
+}
+.respawn-class.hidden { display: none; }
+.rc-head { display: grid; justify-items: center; gap: 2px; }
+.rc-head b { letter-spacing: 3px; font-size: 15px; color: #fff; }
+.rc-head small { color: var(--dim); font-size: 11px; letter-spacing: 1px; }
+.rc-head kbd { font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
+.rc-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.rc-buttons button { padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: rgba(8, 18, 36, .8); color: var(--ink); font-size: 12px; letter-spacing: 1px; }
+.rc-buttons button.active { border-color: var(--cyan); background: rgba(20, 64, 78, .85); box-shadow: 0 0 10px rgba(63,242,255,.35); }
+.rc-blurb { color: var(--dim); font-size: 11px; }
+
+/* ── Cuenta atrás: los últimos segundos se aparta la presentación y se ve el
+   mapa (con su propia cuenta "3 · PREPARADO" en el centro). ── */
+.intro.peek { animation: none; opacity: 0; transition: opacity .45s ease; }

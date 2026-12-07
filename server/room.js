@@ -185,7 +185,7 @@ export class Room {
       if (this.match.listTeam(chosen).length >= this.match.teamSize) this.match.removeBotFrom(chosen);
     }
 
-    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model });
+    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model, shipClass: client.shipClass });
     if (player) {
       player.device = client.device ?? 'kb';
       player.assist = client.assist !== false;
@@ -506,6 +506,7 @@ export class Room {
         color: TEAM_COLORS[p.team] ?? '#9fc4ff',
         dev: p.bot ? 'bot' : p.device ?? 'kb',
         model: p.model,
+        shipClass: p.shipClass,
       })),
       teams: teamCounts(players),
       maxPerTeam: info.teamBased ? TEAM_SIZE : 0,
@@ -551,6 +552,15 @@ export class Room {
         if (!input) return;
         // El servidor decide cadencia de disparo; el cliente solo pide.
         this.match.setInput(client.playerId, input);
+        return;
+      }
+      case 'class': {
+        // Clase de nave: solo entre partidas (en la sala o al terminar).
+        if (typeof msg.shipClass !== 'string') return;
+        client.shipClass = msg.shipClass;
+        if (!this.match.setShipClass(client.playerId, msg.shipClass)) {
+          client.send({ t: 'error', code: 'class_locked', message: 'La clase se cambia en la sala o mientras esperas reaparecer.' });
+        }
         return;
       }
       case 'team': {

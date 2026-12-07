@@ -520,6 +520,19 @@ export class Sfx {
    * boomer); `n` cuántas balas salieron (triple, andanada); `rapid` aligera
    * el sonido con disparo rápido; `at` posiciona disparos ajenos.
    */
+  /**
+   * Zumbido de carga (Francotiradora / Cañón): un pulso corto que sube de tono
+   * con la carga; al máximo, un "pin" doble que avisa que ya está lista.
+   * `stage` (Cañón): 0 sin bola, 1 bola mediana, 2 bola grande.
+   */
+  charge(level = 0, stage = 0) {
+    const v = this.voice({ gain: 0.6, send: 0.05, prio: 0 });
+    if (!v) return;
+    const f = 260 + level * 900 + stage * 60;
+    this.osc(v, { type: 'triangle', f, to: f * 1.04, dur: 0.07, gain: 0.018 + level * 0.016 });
+    if (level >= 1) this.osc(v, { type: 'sine', f: f * 2, dur: 0.05, gain: 0.014, delay: 0.05 });
+  }
+
   shoot(kind = 'auto', { n = 1, rapid = false, at = null, remote = false } = {}) {
     const custom = remote ? 0.5 : 1;
     if (this.playCustom([`shoot-${kind}`, 'shoot'], custom, at)) return;
@@ -606,6 +619,17 @@ export class Sfx {
         this.osc(v, { type: 'sine', f: 150, to: 46, dur: 0.2, gain: 0.16 });
         this.osc(v, { type: 'sawtooth', f: vary(320), to: 90, dur: 0.1, gain: 0.04, filter: { type: 'lowpass', f: 1800 } });
         break;
+      case 'buster1':
+      case 'buster2': {
+        // Bola de energía: "¡fum!" grave con brillo; la de nivel 2 más grande.
+        const big = kind === 'buster2';
+        const s = this.voice({ at, gain: level, send: 0.25, prio: remote ? 0 : 1 });
+        this.osc(s, { type: 'square', f: big ? 520 : 760, to: big ? 90 : 160, dur: big ? 0.32 : 0.2, gain: big ? 0.07 : 0.05, filter: { type: 'lowpass', f: 2600, to: 500 } });
+        this.osc(s, { type: 'sine', f: big ? 130 : 180, to: 45, dur: big ? 0.35 : 0.22, gain: big ? 0.2 : 0.14 });
+        this.noise(s, { dur: big ? 0.22 : 0.12, gain: big ? 0.1 : 0.06, filter: { type: 'bandpass', f: 1400, to: 300, q: 1.2 } });
+        if (big) this.ping(s, 1320, { dur: 0.3, gain: 0.025, delay: 0.02 });
+        break;
+      }
       case 'sniper': {
         const s = this.voice({ at, gain: level, send: 0.4, prio: remote ? 0 : 1 });
         this.noise(s, { dur: 0.035, gain: 0.16, filter: { type: 'highpass', f: 2500 } });

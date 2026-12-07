@@ -81,11 +81,12 @@ export function stepShip(ship, input, dt, world = WORLD) {
   }
   const rot = clamp(input?.rot | 0, -1, 1);
   if (omni === 'omni-aim' && Number.isFinite(input.aimAngle)) {
-    const limit = (input.aim ? AIM.turnSpeed : SHIP.turnSpeed) * dt;
+    const limit = (input.aim ? AIM.turnSpeed : SHIP.turnSpeed * (ship.classTurn ?? 1)) * dt;
     ship.angle += clamp(angleDelta(ship.angle, input.aimAngle), -limit, limit);
   } else {
     // Apuntando (LT/R3), el giro con stick o teclas es lento y preciso.
-    ship.angle += rot * (input?.aim === true ? AIM.preciseTurn : SHIP.turnSpeed) * dt;
+    // `classTurn`: giro de la clase de nave (Pesada más lento, Ligera más rápido).
+    ship.angle += rot * (input?.aim === true ? AIM.preciseTurn : SHIP.turnSpeed * (ship.classTurn ?? 1)) * dt;
   }
   if (ship.angle > Math.PI) ship.angle -= Math.PI * 2;
   if (ship.angle < -Math.PI) ship.angle += Math.PI * 2;
@@ -96,7 +97,8 @@ export function stepShip(ship, input, dt, world = WORLD) {
   // Sobremarcha es un estado que decide el servidor. Al guardarse sobre la
   // nave, esta función compartida conserva la predicción local sin abrir una
   // vía para que el cliente se conceda velocidad.
-  const speedFactor = Number.isFinite(ship.speedBoost) ? Math.max(1, ship.speedBoost) : 1;
+  // `classSpeed` (clase de nave) sí puede bajar de 1: la Pesada es más lenta.
+  const speedFactor = (Number.isFinite(ship.speedBoost) ? Math.max(1, ship.speedBoost) : 1) * (ship.classSpeed ?? 1);
   const accel = (boosting ? SHIP.boostThrust : SHIP.thrust) * speedFactor;
   const forward = !!input?.thrust || boosting;
   const mx = omni ? clamp(Number.isFinite(input.moveX) ? input.moveX : 0, -1, 1) : 0;
@@ -163,7 +165,7 @@ function stepShipAimed(ship, input, dt, world) {
   const my = clamp(Number.isFinite(input.moveY) ? input.moveY : 0, -1, 1);
   const mag = Math.hypot(mx, my);
   const scale = mag > 1 ? 1 / mag : 1;
-  const speedFactor = Number.isFinite(ship.speedBoost) ? Math.max(1, ship.speedBoost) : 1;
+  const speedFactor = (Number.isFinite(ship.speedBoost) ? Math.max(1, ship.speedBoost) : 1) * (ship.classSpeed ?? 1);
   const desiredVx = mx * scale * AIM.maxSpeed * speedFactor;
   const desiredVy = my * scale * AIM.maxSpeed * speedFactor;
   const k = 1 - Math.exp(-AIM_APPROACH * dt);

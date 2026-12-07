@@ -53,6 +53,7 @@ export const CLIENT_MESSAGE_TYPES = new Set([
   'create',
   'join',
   'team',
+  'class',
   'mode',
   'settings',
   'battlefield',

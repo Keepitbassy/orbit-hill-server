@@ -447,7 +447,7 @@ test('el golpe letal derriba una vez por vida y no cuenta la baja todavía', () 
 
   const snap = m.snapshot();
   const row = snap.tac.ps.find((r) => r[0] === 'p2');
-  assert.equal(row.length, 14, '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,v0.2…,aimTime]');
+  assert.equal(row.length, 16, '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,v0.2…,aimTime,abilityCd]');
   assert.equal(row[1], 'auto');
   assert.ok(row[3] > 0, 'downedRemaining > 0 distingue de muerto');
   assert.equal(row[5], TACTICAL.downed.hp);
@@ -744,7 +744,7 @@ test('un bot rescata de verdad a un aliado derribado (frenando en el radio)', ()
   place(anchor, 100, 100, 0);
   place(victim, 900, 600, 0);
   place(rescuer, 1500, 600, 0);
-  m.damagePlayer(victim, 100, null);
+  m.damagePlayer(victim, victim.hp, null); // toda su vida (las clases cambian el máximo)
   assert.equal(victim.downed, true);
 
   const reviveEvents = [];
@@ -842,8 +842,8 @@ test('el snapshot táctico respeta el contrato y el clásico no cambia', () => {
   for (const row of snap.tac.ps) {
     assert.equal(
       row.length,
-      14,
-      '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,model,aiming,ammoSniper,ammoBoomer,smokeAmmo,bounceCd,aimCharge01,aimTime]',
+      16,
+      '[id,weapon,dashCd,downedRemaining,reviveProgress,downedHp,model,aiming,ammoSniper,ammoBoomer,smokeAmmo,bounceCd,aimCharge01,aimTime,abilityCd]',
     );
     assert.ok(['auto', 'plasma'].includes(row[1]));
     assert.ok(row[4] >= 0 && row[4] <= 1, 'reviveProgress 0..1');
@@ -896,7 +896,7 @@ test('la simulación táctica es estable: 20 s con bots, coberturas y derribos',
   advance(m, 20);
   for (const p of m.list()) {
     assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y), `${p.id} con posición inválida`);
-    assert.ok(p.hp >= 0 && p.hp <= SHIP.maxHp);
+    assert.ok(p.hp >= 0 && p.hp <= m.maxHpOf(p));
     assert.ok(!p.downed || p.downedHp > 0, 'un derribado tiene vida de derribo');
     assert.ok(p.alive || p.downed || p.respawnAt > 0, 'estado coherente');
     for (const c of m.covers) {

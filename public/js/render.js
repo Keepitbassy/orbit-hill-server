@@ -1024,6 +1024,31 @@ export class Renderer {
         drawPlasmaBullet(ctx, b, { radius: 3, trail: 11 });
         continue;
       }
+      if (b.kind === 'buster1' || b.kind === 'buster2') {
+        // Bola de energía del Cañón: núcleo blanco, halo y estela corta.
+        const big = b.kind === 'buster2';
+        const R = big ? 14 : 8;
+        const col = big ? (b.team === 'cyan' ? TEAM_COLORS.cyan : TEAM_COLORS.coral) : '#ffe066';
+        const ang = Number.isFinite(b.angle) ? b.angle : 0;
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(b.x - Math.cos(ang) * R * 0.9, b.y - Math.sin(ang) * R * 0.9, R * 1.3, R * 0.7, ang, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.shadowColor = col;
+        ctx.shadowBlur = big ? 26 : 16;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, R * (0.92 + Math.sin(this.time * 30) * 0.08), 0, TAU);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, R * 0.45, 0, TAU);
+        ctx.fill();
+        continue;
+      }
       if (b.kind === 'vortex') {
         const glow = powerupInfo('vortex').color;
         ctx.fillStyle = '#05010d';
@@ -2195,7 +2220,8 @@ export class Renderer {
     // Aros alrededor de la nave, de dentro hacia fuera y con separación
     // constante en PANTALLA (no se enciman en ningún zoom ni con mini/gigante):
     //   aro de piloto (18 px) · protección (22 px) · esquiva o referencia (26 px).
-    const sc = shipScale(p.buffs);
+    // Clase de nave: la Pesada se ve más grande y la Ligera más chica.
+    const sc = shipScale(p.buffs) * (p.classLook ?? 1);
     const ringK = 1 / Math.max(this.scale, 0.08);
     // La referencia blanca solo hace falta sin el dial de esquiva (que ya
     // marca la propia nave en los modos tácticos).
@@ -2283,6 +2309,81 @@ export class Renderer {
       ctx.restore();
     }
 
+    // Láser cargándose (Francotiradora): brillo en el morro que crece con la
+    // carga y, en la propia nave, el alcance que tendrá el disparo.
+    if (p.charging) {
+      const c = Math.max(0, Math.min(1, p.charge01 ?? 0));
+      const nose = SHIP.radius * sc + 4;
+      const nx = p.x + Math.cos(p.angle) * nose;
+      const ny = p.y + Math.sin(p.angle) * nose;
+      const buster = p.chargeKind === 'buster';
+      // Cañón: amarillo con la bola mediana, color de equipo con la grande
+      // (como el Mega Buster); parpadea al estar lista.
+      const teamColor = TEAM_COLORS[p.team] ?? '#9ff0ff';
+      const lvl2 = buster && c >= 1;
+      const color = buster ? (lvl2 ? teamColor : c >= 0.55 / 1.4 ? '#ffe066' : '#ffffff') : teamColor;
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10 + c * 18;
+      ctx.fillStyle = color;
+      ctx.globalAlpha = (0.55 + c * 0.45) * (lvl2 ? 0.75 + Math.sin(this.time * 28) * 0.25 : 1);
+      ctx.beginPath();
+      ctx.arc(nx, ny, buster ? 3 + c * 8 : 2.5 + c * 4.5, 0, TAU);
+      ctx.fill();
+      if (buster && c > 0.2) {
+        // Chispas que giran alrededor de la nave mientras carga.
+        ctx.globalAlpha = 0.6;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = color;
+        const r = SHIP.radius * sc + 6 + c * 6;
+        for (let i = 0; i < 3; i++) {
+          const a = this.time * (6 + c * 8) + (i * TAU) / 3;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r, a, a + 0.5);
+          ctx.stroke();
+        }
+      }
+      if (isSelf && !buster) {
+        const len = 420 + (1350 - 420) * c; // = CHARGE_LASER.len
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.22 + c * 0.25;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1, 1.2 / Math.max(this.scale, 0.08));
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.moveTo(nx, ny);
+        ctx.lineTo(nx + Math.cos(p.angle) * len, ny + Math.sin(p.angle) * len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Escudo de plasma de la Pesada: arco brillante que cubre el frente.
+    if (p.plasma) {
+      ctx.save();
+      // Por fuera de todos los aros (piloto, protección, esquiva).
+      const k = 1 / Math.max(this.scale, 0.08);
+      const r = Math.max(SHIP.radius * sc + 27, 33 * k);
+      const arc = 1.2; // = PLASMA_SHIELD.arc
+      const flick = 0.85 + Math.sin(this.time * 30) * 0.12;
+      ctx.strokeStyle = `rgba(185, 240, 255, ${flick})`;
+      ctx.shadowColor = '#9be7ff';
+      ctx.shadowBlur = 22;
+      ctx.lineWidth = Math.max(5, 4 * k);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, p.angle - arc, p.angle + arc);
+      ctx.stroke();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = '#9be7ff';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, p.angle - arc, p.angle + arc);
+      ctx.arc(p.x, p.y, r * 0.78, p.angle + arc, p.angle - arc, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
     // Aro de piloto humano: identifica tu nave (y la de tus amigos) frente a
     // bots, asteroides y fondo, con grosor constante en pantalla.
     if (!p.bot) {
@@ -2345,7 +2446,7 @@ export class Renderer {
     // Por fuera del aro de piloto y de la protección en cualquier zoom, y
     // creciendo con la nave (gigante / mini / ascensión).
     const ringK = 1 / Math.max(this.scale, 0.08);
-    const ringR = Math.max(SHIP.radius * shipScale(p.buffs) + 19, 26 * ringK);
+    const ringR = Math.max(SHIP.radius * shipScale(p.buffs) * (p.classLook ?? 1) + 19, 26 * ringK);
 
     ctx.save();
     ctx.strokeStyle = 'rgba(150, 175, 205, 0.16)';
@@ -2429,7 +2530,7 @@ export class Renderer {
   drawSpawnBeacon(ctx, p, color) {
     const t = p.badge.progress;            // 0 → 1 en SPAWN_BADGE_MS
     const k = 1 / Math.max(this.scale, 0.08);
-    const near = Math.max(SHIP.radius * shipScale(p.buffs) + 8, 20 * k);
+    const near = Math.max(SHIP.radius * shipScale(p.buffs) * (p.classLook ?? 1) + 8, 20 * k);
     ctx.save();
     ctx.shadowColor = color;
     ctx.shadowBlur = 18;

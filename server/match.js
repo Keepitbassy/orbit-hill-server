@@ -83,6 +83,7 @@ import { arcadeMethods } from './arcade2.js';
 import { mayhemMethods } from './mayhem.js';
 import { MAYHEM_BUFFS, MAYHEM_WEAPONS, isInvincible, mayhemSpeed } from '../shared/mayhem.js';
 import { SHIP_MODELS, SHIP_DEFAULT, sanitizeShipModel } from '../shared/ships.js';
+import { BUSTER, CHARGE_LASER, PLASMA_SHIELD, SHIP_CLASS_IDS, SUPPORT_PULSE, busterLevel, chargeFraction, classesActive, sanitizeShipClass, shipClassFor } from '../shared/classes.js';
 
 // Tipos de cobertura aceptados en el snapshot (contrato v2).
 const COVER_KINDS = ['wall', 'block', 'hex', 'bumper'];
@@ -652,7 +653,34 @@ export class Match {
   }
 
   // ----------------------------------------------------------------- jugadores
-  addPlayer(id, { name, bot = false, team, slot = null, model = null }) {
+  /** Clase efectiva del piloto (Caza fuera de los modos con clases). */
+  classOf(p) {
+    return shipClassFor(p?.shipClass, this.mode, this.tacticalProfile);
+  }
+
+  get classesOn() {
+    return classesActive(this.mode, this.tacticalProfile);
+  }
+
+  /** Vida máxima del piloto según su clase. */
+  maxHpOf(p) {
+    return this.classOf(p).hp;
+  }
+
+  /** Cambiar de clase: fuera de partida, o muerto esperando reaparecer. */
+  setShipClass(id, shipClass) {
+    const p = this.getPlayer(id);
+    if (!p) return false;
+    // En partida solo muerto y esperando reaparecer (no derribado ni
+    // eliminado): la nueva clase rige desde la reaparición.
+    const waitingRespawn = this.phase === 'playing' && !p.alive && !p.downed && !p.eliminated;
+    if ((this.phase === 'playing' && !waitingRespawn) || this.phase === 'countdown') return false;
+    p.shipClass = sanitizeShipClass(shipClass);
+    this.rosterDirty = true;
+    return true;
+  }
+
+  addPlayer(id, { name, bot = false, team, slot = null, model = null, shipClass = null }) {
     const p = {
       id,
       name,
@@ -696,6 +724,9 @@ export class Match {
       reserveKiller: null,     // asesino reservado si muere por desangrado
       // ── prototipo Ciudadela (v0.2) ────────────────────────────────────
       model: sanitizeShipModel(model) ?? SHIP_DEFAULT, // cosmético, nunca stats
+      shipClass: sanitizeShipClass(shipClass), // clase (solo cuenta en los modos con clases)
+      plasmaUntil: 0,          // escudo de plasma activo hasta (Pesada)
+      abilityCd: 0,             // espera del escudo de plasma
       aiming: false,           // mantiene LT/L2 (apuntado) ahora mismo
       aimTime: 0,              // segundos de apuntado estable (autoritativo)
       aimCharge01: 0,          // 0..1: carga de apuntado (sniper 60 vs 110)
@@ -745,7 +776,13 @@ export class Match {
     // Los bots recorren todo el catálogo cosmético (reparto determinista y
     // equilibrado; jamás cambia ninguna estadística).
     const model = SHIP_MODELS[this.botModelSeq++ % SHIP_MODELS.length].id;
-    return this.addPlayer(id, { name, bot: true, team, model });
+    // Clases de los bots: repartidas para que se vean en partida (solo cuentan
+    // en los modos con clases). La Francotiradora queda para humanos: su láser
+    // cargado pide puntería fina y un bot con ella dejaba a su equipo en
+    // desventaja (K/D 0.3 en simulación).
+    const botClasses = SHIP_CLASS_IDS.filter((c) => c !== 'francotiradora');
+    const shipClass = botClasses[(this.botClassSeq = (this.botClassSeq ?? 0) + 1) % botClasses.length];
+    return this.addPlayer(id, { name, bot: true, team, model, shipClass });
   }
 
   /**
@@ -839,6 +876,11 @@ export class Match {
       p.model = input.model;
       this.rosterDirty = true;
     }
+    // Pulsaciones de un solo cuadro (humo/escudo, rebote): si llegan dos
+    // mensajes en el mismo tick, el segundo (ya sin la pulsación) la borraba.
+    // Se guardan hasta que el tick las use.
+    if (input.smoke === true) p.smokeLatch = true;
+    if (input.bounce === true) p.bounceLatch = true;
     p.input = input;
     p.ack = input.seq;
     return true;
@@ -1024,7 +1066,7 @@ export class Match {
     p.vx = 0;
     p.vy = 0;
     p.angle = spawn.angle;
-    p.hp = SHIP.maxHp;
+    p.hp = this.maxHpOf(p);
     if (this.mode === 'asteroids3') p.hits = KNOCKOUT.hits;
     p.knockSpeed = 0;
     p.alive = true;
@@ -1033,6 +1075,10 @@ export class Match {
     p.boostTimer = 0;
     p.respawnAt = 0;
     p.dashCd = 0;
+    p.abilityCd = 0;
+    p.plasmaUntil = 0;
+    p.charge = 0;
+    p.busterHeld = false;
     p.dashTimer = 0;
     p.dashVx = 0;
     p.dashVy = 0;
@@ -1144,7 +1190,7 @@ export class Match {
     this.resetChaosState();
     for (const p of this.list()) {
       p.alive = false;
-      p.hp = SHIP.maxHp;
+      p.hp = this.maxHpOf(p);
       p.vx = 0;
       p.vy = 0;
       p.fireCd = 0;
@@ -1317,6 +1363,7 @@ export class Match {
       p.fireCd = Math.max(0, p.fireCd - dt);
       p.boostCd = Math.max(0, p.boostCd - dt);
       p.dashCd = Math.max(0, p.dashCd - dt);
+      p.abilityCd = Math.max(0, (p.abilityCd ?? 0) - dt);
       p.bounceCd = Math.max(0, p.bounceCd - dt);
       p.smokeCd = Math.max(0, p.smokeCd - dt);
       for (const key of BUFF_TYPES) p.buffs[key] = Math.max(0, p.buffs[key] - dt);
@@ -1357,6 +1404,10 @@ export class Match {
       }
       p.speedBoost = (p.buffs.overdrive > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(p.buffs);
       if (this.mode === 'arcade' && p.upgrades?.speed) p.speedBoost *= 1 + 0.1 * p.upgrades.speed;
+      const cls = this.classOf(p);
+      p.classTurn = cls.turn;
+      // Francotiradora: cargar el láser (disparo mantenido) frena la nave.
+      p.classSpeed = cls.speed * (this.chargesLaser(p) && p.input?.fire === true ? CHARGE_LASER.slow : 1);
 
       // Modelo cosmético: persistente por jugador; solo se cambia si el cliente
       // manda un identificador válido (el saneador ya lo garantiza).
@@ -1398,14 +1449,19 @@ export class Match {
 
       // Rebote de pared (A/✕): por FLANCO (mantener no repite), solo cerca de
       // una cobertura y con cooldown propio. No da invulnerabilidad.
-      const bouncePressed = this.tacticalActive && input.bounce === true && !p.bounceHeld;
+      const bounceNow = input.bounce === true || p.bounceLatch === true;
+      p.bounceLatch = false;
+      const bouncePressed = this.tacticalActive && bounceNow && !p.bounceHeld;
       p.bounceHeld = input.bounce === true;
       if (bouncePressed) this.startBounce(p);
 
       // Granada de humo (R3): por FLANCO, gasta carga y respeta su cooldown.
-      const smokePressed = this.tacticalActive && input.smoke === true && !p.smokeHeld;
+      const smokeNow = input.smoke === true || p.smokeLatch === true;
+      p.smokeLatch = false;
+      const smokePressed = this.tacticalActive && smokeNow && !p.smokeHeld;
       p.smokeHeld = input.smoke === true;
-      if (smokePressed) this.throwSmoke(p);
+      // Botón del humo = habilidad de clase (Pesada: escudo, Soporte: pulso).
+      if (smokePressed) this.useAbility(p);
 
       // El boost clásico NO se bloquea por un `aim` que el modo no usa: en FFA
       // y arcade `input.aim` se ignora por completo (no hay apuntado), así que
@@ -1463,12 +1519,38 @@ export class Match {
 
       if (this.tacticalActive) this.resolveCoverCollisions(p);
 
-      if (input.fire && p.fireCd <= 0) {
+      if (!this.chargesLaser(p) && !this.usesBuster(p)) p.charge = 0;
+      if (this.usesBuster(p)) {
+        // Cañón (tipo Mega Man): tocar = bala pequeña; mantener carga la bola
+        // y se queda cargada hasta soltar.
+        const held = input.fire === true;
+        if (held && !p.busterHeld) {
+          if (p.fireCd <= 0) {
+            this.firePlayer(p);
+            p.fireCd *= this.classOf(p).fireCd;
+          }
+          p.charge = 0;
+        } else if (held) {
+          p.charge = (p.charge ?? 0) + dt;
+        } else if (p.busterHeld) {
+          this.releaseBuster(p);
+        }
+        p.busterHeld = held;
+      } else if (this.chargesLaser(p)) {
+        // Francotiradora: mantener carga, soltar dispara; al máximo sale sola.
+        if (input.fire && p.fireCd <= 0) {
+          p.charge = (p.charge ?? 0) + dt;
+          if (p.charge >= CHARGE_LASER.max) this.releaseCharge(p);
+        } else if (!input.fire && (p.charge ?? 0) > 0) {
+          this.releaseCharge(p);
+        }
+      } else if (input.fire && p.fireCd <= 0) {
         // Caos: disparar cancela la protección de aparición (nada de campear
         // invulnerable).
         if (this.chaosOn && p.protectUntil > this.time) p.protectUntil = this.time;
         this.firePlayer(p);
         if (this.mode === 'arcade' && p.upgrades?.rate) p.fireCd *= 1 - 0.15 * p.upgrades.rate;
+        p.fireCd *= this.classOf(p).fireCd;
       }
     }
   }
@@ -1539,7 +1621,7 @@ export class Match {
     // impulso, pero tiene una espera breve para que no sea permanente.
     p.dashCd = (this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks')
       ? 2.4
-      : this.dashCooldown;
+      : this.dashCooldown * this.classOf(p).dashCd;
     this.emit({ k: 'dash', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team });
   }
 
@@ -1780,6 +1862,21 @@ export class Match {
   }
 
   firePlayerAimed(p) {
+    if (p.busterShot != null) {
+      const spec = BUSTER.balls[p.busterShot - 1];
+      const b = spawnBullet(p, ++this.ids.bullet, 0, this.world, { speed: spec.speed, life: spec.life, damage: spec.damage, radius: spec.radius, kind: `buster${p.busterShot}` });
+      b.flat = true;           // daño final, sin multiplicador de clase
+      if (spec.pierce) b.pierce = true;
+      this.bullets.push(b);
+      this.emit({ k: 'shoot', id: p.id, x: Math.round(b.x), y: Math.round(b.y), team: p.team, w: b.kind });
+      return 1;
+    }
+    if (p.chargeShot != null) {
+      // Láser cargado de la Francotiradora: alcance y daño según la carga.
+      const c = p.chargeShot;
+      const L = CHARGE_LASER;
+      return this.fireSniperBeam(p, { len: L.len[0] + (L.len[1] - L.len[0]) * c, damage: L.damage[0] + (L.damage[1] - L.damage[0]) * c, laser: c });
+    }
     if (this.mode === 'asteroids') return this.fireDuelRifle(p);
     if (this.mode === 'asteroids3') {
       // Knockout: cadencia pausada y pocas balas en vuelo.
@@ -1885,14 +1982,14 @@ export class Match {
    * lo evitan). Sin apuntar llega a la distancia máxima con daño de cadera.
    * Los bots siguen las mismas reglas (esperan a que la mira llegue).
    */
-  fireSniperBeam(p, { blind = false } = {}) {
+  fireSniperBeam(p, { blind = false, len: fixedLen = null, damage = null, laser = null } = {}) {
     const ux = Math.cos(p.angle);
     const uy = Math.sin(p.angle);
     const nose = this.shipRadius(p) + 4;
     const ax = p.x + ux * nose;
     const ay = p.y + uy * nose;
     const aimed = blind || !!p.aiming; // a ciegas (Francotiradores) cuenta como tiro letal
-    let len = blind ? SNIPER_SIGHT.hip : sniperSight(p.aimTime, aimed);
+    let len = fixedLen ?? (blind ? SNIPER_SIGHT.hip : sniperSight(p.aimTime, aimed));
     const world = this.world;
     const W = (x, y) => ({ x: ((x % world.w) + world.w) % world.w, y: ((y % world.h) + world.h) % world.h });
     // 1) Obstáculos: muestreo fino a lo largo del rayo (coberturas y humo).
@@ -1944,7 +2041,7 @@ export class Match {
       } else {
         // Apuntando: one shot, one kill. A la cadera llega igual de lejos pero
         // hace el daño de cadera (dos tiros): apuntar sigue valiendo la pena.
-        this.damagePlayer(target, aimed ? 9999 : ARSENAL.sniper.damageHip, p.id, { x: target.x, y: target.y });
+        this.damagePlayer(target, damage ?? (aimed ? 9999 : ARSENAL.sniper.damageHip), p.id, { x: target.x, y: target.y });
         if (!target.alive || target.downed) {
           const s = this.statsFor(p.id);
           s.longShot = Math.max(s.longShot, best);
@@ -1952,13 +2049,13 @@ export class Match {
         }
       }
     } else if (rock) {
-      rock.hp -= ARSENAL.sniper.damageAimed;
+      rock.hp -= damage ?? ARSENAL.sniper.damageAimed;
       this.emit({ k: 'hitrock', x: Math.round(ax + ux * len), y: Math.round(ay + uy * len) });
       if (rock.hp <= 0) this.destroyAsteroid(rock, p.id, { byShot: true });
     }
     const bx = ax + ux * len;
     const by = ay + uy * len;
-    this.emit({ k: 'rail', id: p.id, team: p.team, ax: Math.round(ax), ay: Math.round(ay), bx: Math.round(bx), by: Math.round(by), w: SNIPER_SIGHT.width, sn: 1 });
+    this.emit({ k: 'rail', id: p.id, team: p.team, ax: Math.round(ax), ay: Math.round(ay), bx: Math.round(bx), by: Math.round(by), w: SNIPER_SIGHT.width, sn: 1, ...(laser != null ? { lz: Math.round(laser * 100) / 100 } : {}) });
     this.emit({ k: 'shoot', id: p.id, x: Math.round(ax), y: Math.round(ay), team: p.team, w: 'sniper' });
     return target ? 1 : 0;
   }
@@ -2907,7 +3004,31 @@ export class Match {
           this.emit({ k: 'barrel', x: Math.round(p.x), y: Math.round(p.y), team: p.team });
           return true;
         }
-        this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y });
+        const cls = this.classOf(p);
+        // Ligera: durante su esquiva las balas la atraviesan (siguen de largo).
+        if (cls.dashIframes && p.dashTimer > 0) {
+          if (!b.phased?.includes(p.id)) {
+            (b.phased ??= []).push(p.id);
+            this.emit({ k: 'barrel', x: Math.round(p.x), y: Math.round(p.y), team: p.team });
+          }
+          continue;
+        }
+        // Pesada: el escudo de plasma para las balas que llegan por delante.
+        if (this.time < (p.plasmaUntil ?? 0)) {
+          const d = torusDelta(p.x, p.y, b.x, b.y, world);
+          if (Math.abs(angleDelta(p.angle, Math.atan2(d.dy, d.dx))) <= PLASMA_SHIELD.arc) {
+            this.emit({ k: 'plasmablock', id: p.id, x: Math.round(b.x), y: Math.round(b.y), team: p.team });
+            return true;
+          }
+        }
+        if (b.pierce) {
+          // Bola de energía cargada: atraviesa naves (a cada una la daña una vez).
+          if (b.hitIds?.includes(p.id)) continue;
+          (b.hitIds ??= []).push(p.id);
+          this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y, flat: b.flat });
+          continue;
+        }
+        this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y, flat: b.flat });
         if (b.kind === 'chain') this.chainArc(b, p);
         return true;
       }
@@ -3174,7 +3295,7 @@ export class Match {
         const gained = p.buffs[t] - before[t];
         if (gained > 0) p.buffs[t] = before[t] + gained * CHAOS.goldenFactor;
       }
-      p.hp = Math.min(SHIP.maxHp, p.hp + CHAOS.goldenRepair);
+      p.hp = Math.min(this.maxHpOf(p), p.hp + CHAOS.goldenRepair);
       this.emit({ k: 'pickup', x: Math.round(p.x), y: Math.round(p.y), id: p.id, pu: pu.type, team: p.team, gold: 1 });
       return applied;
     }
@@ -3189,7 +3310,7 @@ export class Match {
     }
     switch (pu.type) {
       case 'repair':
-        p.hp = Math.min(SHIP.maxHp, p.hp + POWERUP.repair);
+        p.hp = Math.min(this.maxHpOf(p), p.hp + POWERUP.repair);
         break;
       case 'shield':
         p.buffs.shield = Math.max(p.buffs.shield, POWERUP.shieldSeconds);
@@ -3402,6 +3523,11 @@ export class Match {
   }
 
   damagePlayer(p, amount, ownerId, at) {
+    // Clase del que dispara: la Pesada pega más fuerte, la Ligera menos.
+    if (ownerId && this.classesOn && Number.isFinite(amount) && amount < 9000 && !at?.flat) {
+      const shooter = this.getPlayer(ownerId);
+      if (shooter) amount *= this.classOf(shooter).damage;
+    }
     const ok = this.applyDamage(p, amount, ownerId, at);
     if (ok && ownerId && ownerId !== p.id && this.phase === 'playing' && Number.isFinite(amount)) {
       this.statsFor(ownerId).damage += Math.min(Math.max(0, amount), 150);
@@ -3504,7 +3630,7 @@ export class Match {
     if (!ownerId || ownerId === victim.id || amount <= 0) return;
     const owner = this.getPlayer(ownerId);
     if (!owner?.alive || owner.buffs.leech <= 0) return;
-    owner.hp = Math.min(SHIP.maxHp, owner.hp + amount * POWERUP.leechFraction);
+    owner.hp = Math.min(this.maxHpOf(owner), owner.hp + amount * POWERUP.leechFraction);
   }
 
   /**
@@ -3601,6 +3727,81 @@ export class Match {
    * cobertura. Usa el contacto exacto (rectángulos incluidos) y funciona en el
    * toro (costura del mundo).
    */
+  /** ¿Este piloto dispara el láser cargado? (Francotiradora con su arma base). */
+  chargesLaser(p) {
+    return this.classOf(p).charge === true && (p.weapon ?? WEAPON_DEFAULT) === WEAPON_DEFAULT && !this.chaosOn;
+  }
+
+  /** ¿Dispara con el cañón cargable? (Cañón con su arma base, sin Caos). */
+  usesBuster(p) {
+    return this.classOf(p).buster === true && (p.weapon ?? WEAPON_DEFAULT) === WEAPON_DEFAULT && !this.chaosOn;
+  }
+
+  /** Suelta la bola de energía si hay carga suficiente. */
+  releaseBuster(p) {
+    const level = busterLevel(p.charge ?? 0);
+    p.charge = 0;
+    if (level === 0 || !p.alive || p.downed) return false;
+    p.busterShot = level;
+    this.firePlayer(p);
+    p.busterShot = null;
+    p.fireCd = Math.max(p.fireCd, 0.2);
+    return true;
+  }
+
+  /** Suelta la carga del láser (con asistencia/puntería de bot vía firePlayer). */
+  releaseCharge(p) {
+    const held = Math.max(CHARGE_LASER.min, p.charge ?? 0);
+    p.charge = 0;
+    p.chargeShot = chargeFraction(held);
+    this.firePlayer(p);
+    p.chargeShot = null;
+    p.fireCd = CHARGE_LASER.recover;
+  }
+
+  /** Habilidad del botón del humo según la clase. */
+  useAbility(p) {
+    const ability = this.classOf(p).ability;
+    if (ability === 'plasma') return this.raisePlasma(p);
+    if (ability === 'pulse') return this.supportPulse(p);
+    return this.throwSmoke(p);
+  }
+
+  /**
+   * Pulso del Soporte: cura a los aliados cercanos (y a sí mismo un poco),
+   * levanta a los derribados y empuja a los rivales. Sin daño.
+   */
+  supportPulse(p) {
+    if (!p.alive || p.downed || (p.abilityCd ?? 0) > 0) return false;
+    const P = SUPPORT_PULSE;
+    p.abilityCd = P.cooldown;
+    for (const o of this.list()) {
+      if (o.id === p.id) { o.hp = Math.min(this.maxHpOf(o), o.hp + P.heal * 0.5); continue; }
+      const d = torusDelta(p.x, p.y, o.x, o.y, this.world);
+      const dist = Math.hypot(d.dx, d.dy);
+      if (dist > P.radius) continue;
+      if (!areEnemies(this.mode, p, o)) {
+        if (o.downed) this.revivePlayer(o, p);
+        else if (o.alive) o.hp = Math.min(this.maxHpOf(o), o.hp + P.heal);
+      } else if (o.alive && !o.downed) {
+        const k = P.push * (1 - 0.5 * dist / P.radius) / Math.max(1, dist);
+        o.vx += d.dx * k;
+        o.vy += d.dy * k;
+      }
+    }
+    this.emit({ k: 'pulse', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, r: P.radius });
+    return true;
+  }
+
+  /** Escudo de plasma frontal de la Pesada (habilidad, en el botón del humo). */
+  raisePlasma(p) {
+    if (!p.alive || p.downed || (p.abilityCd ?? 0) > 0) return false;
+    p.plasmaUntil = this.time + PLASMA_SHIELD.duration;
+    p.abilityCd = PLASMA_SHIELD.cooldown;
+    this.emit({ k: 'plasma', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team });
+    return true;
+  }
+
   /** Pega la nave a la pared (normal n hacia fuera) y reinicia la esquiva. */
   stickToWall(p, nx, ny) {
     p.wallStick = { nx, ny, until: this.time + TACTICAL.wallStick.hold };
@@ -3932,6 +4133,25 @@ export class Match {
         }
         ai.interact = false;
       }
+      // Cañón: mantiene la carga mientras se alinea y la suelta SOBRE el blanco
+      // (si no, soltaba la bola justo cuando dejaba de apuntar).
+      if (this.usesBuster(p)) {
+        const onTarget = ai.fire === true && target;
+        const want = BUSTER.levels[p.id.charCodeAt(p.id.length - 1) % 2];
+        if (onTarget && (p.charge ?? 0) >= want) ai.fire = false;
+        else if (!onTarget) ai.fire = !!target && best < 900;
+      }
+      // Soporte: pulso si hay un aliado tocado (o derribado) cerca o un rival encima.
+      if (this.classOf(p).ability === 'pulse' && (p.abilityCd ?? 0) <= 0) {
+        const hurt = this.list().some((o) => o.id !== p.id && !areEnemies(this.mode, p, o) && (o.downed || (o.alive && o.hp < this.maxHpOf(o) * 0.6))
+          && torusDistance(p.x, p.y, o.x, o.y, world) <= SUPPORT_PULSE.radius * 0.9);
+        if (hurt || (target && best < 150)) this.supportPulse(p);
+      }
+      // Pesada: levanta el escudo de plasma cuando tiene un rival cerca y de frente.
+      if (target && best < 520 && this.classOf(p).ability === 'plasma' && (p.abilityCd ?? 0) <= 0) {
+        const d = torusDelta(p.x, p.y, target.x, target.y, world);
+        if (Math.abs(angleDelta(p.angle, Math.atan2(d.dy, d.dx))) < 0.6 && this.rng() < 0.35) this.raisePlasma(p);
+      }
     }
 
     p.input = { seq: p.input.seq, ...ai };
@@ -4002,6 +4222,8 @@ export class Match {
       if (p.buffs.rapid > 0) flags |= FLAG.RAPID;
       if (p.buffs.spread > 0) flags |= FLAG.SPREAD;
       if (this.time < (p.revealUntil ?? 0)) flags |= FLAG.REVEALED;
+      if (this.time < (p.plasmaUntil ?? 0)) flags |= FLAG.PLASMA;
+      if ((p.charge ?? 0) > (this.usesBuster(p) ? BUSTER.glowAfter : 0)) flags |= FLAG.CHARGING;
       if (!p.alive && p.respawnAt - this.time > ELIMINATED_AFTER) {
         flags |= FLAG.ELIMINATED;
       }
@@ -4127,6 +4349,10 @@ export class Match {
       r2(Math.min(1, Math.max(0, p.aimCharge01 ?? 0))),
       // 13: segundos apuntando (mira del francotirador que se aleja).
       p.aiming ? r2(Math.min(SNIPER_SIGHT.growSeconds, p.aimTime ?? 0)) : 0,
+      // 14: espera de la habilidad de clase (escudo / pulso).
+      r2(p.abilityCd ?? 0),
+      // 15: carga (0-1): láser de la Francotiradora o bola del Cañón.
+      r2(this.usesBuster(p) ? Math.min(1, (p.charge ?? 0) / BUSTER.levels[1]) : chargeFraction(p.charge ?? 0)),
     ]);
     const cs = on
       ? this.covers.map((c) => [

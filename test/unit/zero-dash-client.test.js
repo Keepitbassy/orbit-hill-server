@@ -197,7 +197,7 @@ test('main/render propagan dashCooldown de la vista al HUD y al dial', () => {
   const renderSrc = readFileSync(`${ROOT}/public/js/render.js`, 'utf8');
   assert.match(mainSrc, /dashCooldown:\s*tactical\.dashCooldown/);
   assert.match(mainSrc, /state\.dashCooldown\s*=\s*tactical\.dashCooldown/);
-  assert.match(mainSrc, /dashState\(info, state\.dashCooldown\)/);
+  assert.match(mainSrc, /dashState\(info, state\.dashCooldown( \* classOfId\(state\.selfId\)\.dashCd)?\)/);
   assert.match(renderSrc, /this\.dashCooldown\s*=\s*view\?\.dashCooldown/);
   assert.match(renderSrc, /dashState\(info, this\.dashCooldown\)/);
 });

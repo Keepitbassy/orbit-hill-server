@@ -318,6 +318,18 @@
           </div>
 
           <p class="dim" id="lobby-rules"></p>
+          <div id="class-row" class="class-row hidden" role="group" aria-label="Clase de nave">
+            <span class="class-row-label">TU CLASE</span>
+            <div class="class-buttons">
+              <button type="button" data-class="caza"><b>Caza</b><small>Equilibrada</small></button>
+              <button type="button" data-class="pesada"><b>Pesada</b><small>Aguanta y pega</small></button>
+              <button type="button" data-class="ligera"><b>Ligera</b><small>Rápida y escurridiza</small></button>
+              <button type="button" data-class="francotiradora"><b>Francotiradora</b><small>Láser de lejos</small></button>
+              <button type="button" data-class="soporte"><b>Soporte</b><small>Cura y protege</small></button>
+              <button type="button" data-class="canon"><b>Cañón</b><small>Carga y suelta</small></button>
+            </div>
+            <small id="class-blurb" class="dim"></small>
+          </div>
           <div id="roster-size-row" class="roster-size-row hidden">
             <label>Formato
               <select id="team-size-select">
@@ -518,6 +530,19 @@
       </section>
       <div id="toast" class="toast hidden"></div>
       <div id="chaos-banner" class="chaos-banner" aria-live="assertive"><b></b><small></small></div>
+      <!-- Cambio de clase mientras esperas reaparecer (Rey de la colina / Equipos) -->
+      <div id="respawn-class" class="respawn-class hidden" role="group" aria-label="Clase para reaparecer">
+        <div class="rc-head"><b id="respawn-class-time">REAPARECES</b><small>CAMBIA DE CLASE · toca, <kbd>Q</kbd>/<kbd>E</kbd> o ◀ ▶ en el mando</small></div>
+        <div class="rc-buttons">
+          <button type="button" data-class="caza">Caza</button>
+          <button type="button" data-class="pesada">Pesada</button>
+          <button type="button" data-class="ligera">Ligera</button>
+          <button type="button" data-class="francotiradora">Francotiradora</button>
+          <button type="button" data-class="soporte">Soporte</button>
+          <button type="button" data-class="canon">Cañón</button>
+        </div>
+        <small id="respawn-class-blurb" class="rc-blurb"></small>
+      </div>
       <!-- Presentación de equipos durante la cuenta atrás -->
       <div id="intro" class="intro hidden" aria-live="polite">
         <div class="intro-head"><span id="intro-mode"></span><small id="intro-sub"></small></div>

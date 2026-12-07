@@ -432,6 +432,8 @@ export const FLAG = {
   SPREAD: 128,
   ELIMINATED: 256,
   REVEALED: 512,     // Nebulosa: disparó hace poco (visible en la niebla)
+  PLASMA: 1024,      // Pesada: escudo de plasma frontal activo
+  CHARGING: 2048,    // Francotiradora: cargando el láser
 };
 
 export const NET = {

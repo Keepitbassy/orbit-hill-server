@@ -849,7 +849,7 @@ test('snapshot v2: tac.map, tac.wp y tac.sm con la Ciudadela más cargada', () =
   }
   assert.equal(snap.tac.ps.length, 8);
   for (const row of snap.tac.ps) {
-    assert.equal(row.length, 14);
+    assert.equal(row.length, 16);
     assert.ok(['auto', 'plasma', 'sniper', 'boomer'].includes(row[1]));
     assert.ok(SHIP_MODELS.some((s) => s.id === row[6]), `modelo ${row[6]}`);
     assert.equal(row[7], false);

@@ -391,6 +391,8 @@ export function parseTacticalPlayer(row) {
     parsed.bounceCd = Math.max(0, finite(row[11], 0));
     parsed.aimCharge01 = clamp01(row[12]);
     parsed.aimTime = Math.max(0, finite(row[13], 0));
+    parsed.abilityCd = Math.max(0, finite(row[14], 0));
+    parsed.charge = clamp01(row[15]);
   }
   return parsed;
 }
@@ -458,7 +460,7 @@ export function parseSmoke(row) {
 
 /** Índice 6 de la fila de bala: kind de las armas del arsenal v2. */
 /** Proyectiles de cápsula de Caos que tienen su propio dibujo. */
-export const POWERUP_PROJECTILES = Object.freeze(['laser', 'heavy', 'homing', 'mine', 'nova', 'ricochet', 'vortex', 'flame', 'nuke', 'cluster', 'bomblet', 'ki', 'turret']);
+export const POWERUP_PROJECTILES = Object.freeze(['laser', 'heavy', 'homing', 'mine', 'nova', 'ricochet', 'vortex', 'flame', 'nuke', 'cluster', 'bomblet', 'ki', 'turret', 'buster1', 'buster2']);
 
 export function parseBulletKind(row) {
   const raw = Array.isArray(row) ? row[6] : undefined;
