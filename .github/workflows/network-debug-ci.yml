@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [network-debug-v1]
+    branches: [network-debug-v1, network-debug-v2]
 permissions:
   contents: read
 jobs:
