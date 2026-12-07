@@ -18,6 +18,12 @@ test('un cliente que responde al heartbeat sigue conectado tras varios ciclos', 
     const reply = once(socket, 'message');
     socket.send(JSON.stringify({ t: 'ping', ts: 123 }));
     assert.equal(JSON.parse((await reply)[0]).t, 'pong');
+    const debugReply = once(socket, 'message');
+    socket.send(JSON.stringify({ t: 'ping', ts: 124, debug: true }));
+    const debug = JSON.parse((await debugReply)[0]);
+    assert.equal(debug.t, 'pong');
+    assert.equal(debug.debug.budgetMs, 16.67, 'el diagnóstico v2.1 mantiene el umbral de tick');
+    assert.ok(Array.isArray(debug.debug.incidents), 'expone un historial de incidentes aditivo');
   } finally {
     socket.terminate();
     await server.close();

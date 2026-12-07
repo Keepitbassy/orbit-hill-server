@@ -688,9 +688,10 @@ export class Room {
   }
 
   // ------------------------------------------------------------------- loop
-  tick(dt) {
+  tick(dt, profiler = null, timings = null) {
     const before = this.match.phase;
-    this.match.tick(dt);
+    if (profiler?.active) profiler.measure('physics', () => this.match.tick(dt, profiler, timings), timings);
+    else this.match.tick(dt);
     if (this.match.rosterDirty) { this.match.rosterDirty = false; this.broadcastRoster(); }
     // Los mandos ligeros (sin snapshots) se enteran del fin por el roster.
     if (before !== 'ended' && this.match.phase === 'ended') this.broadcastRoster();
@@ -699,7 +700,7 @@ export class Room {
     const period = this.match.phase === 'lobby' ? TICKS_PER_SNAPSHOT * 10 : TICKS_PER_SNAPSHOT;
     if (this.tickAcc >= period) {
       this.tickAcc = 0;
-      const snap = this.match.snapshot();
+      const snap = profiler?.active ? profiler.measure('serialization', () => this.match.snapshot(), timings) : this.match.snapshot();
       const events = this.match.drainEvents();
       const payload = { ...snap, ev: events };
       this.broadcast(payload, null, { snapshot: true });
@@ -755,10 +756,10 @@ export class RoomManager {
   }
 
   /** Tick global de todas las salas a 60 Hz. */
-  tickAll(dt, onError) {
+  tickAll(dt, onError, profiler = null, timings = null) {
     for (const room of this.rooms.values()) {
       try {
-        room.tick(dt);
+        room.tick(dt, profiler, timings);
       } catch (err) {
         if (onError) onError(err, room);
         else throw err;

@@ -254,7 +254,8 @@ const shake = new Shake();
 const net = new Net({});
 // Local diagnostics: never changes room settings or gameplay.
 let debugFrames = 0, debugFps = 0, debugSnapshots = 0, debugSnapshotHz = 0, debugHttp = null, debugHttpBusy = false, debugHttpAt = 0;
-net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
+function debugRole() { return couch.tv ? 'tv' : couch.padDefault ? 'controller' : 'player'; }
+net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, role: debugRole(), hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
 debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:#101827;color:white;padding:8px;font:12px monospace;max-width:85vw;max-height:65vh;overflow:auto;pointer-events:auto';
@@ -263,7 +264,7 @@ debugText.style.margin = '0';
 const debugExport = document.createElement('button');
 debugExport.textContent = 'Export JSON';
 debugExport.onclick = () => {
-  const blob = new Blob([JSON.stringify({ version: 2, device: navigator.userAgent, samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({ version: '2.1', exportedAt: new Date().toISOString(), device: navigator.userAgent, role: debugRole(), samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = 'orbit-hill-network.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -306,12 +307,14 @@ setInterval(() => {
   const rtts = samples.map(s => s.rtt);
   const jitter = rtts.length > 1 ? Math.round(rtts.slice(1).reduce((sum, v, i) => sum + Math.abs(v-rtts[i]), 0)/(rtts.length-1)) : 0;
   const d = net.serverDebug;
+  const incident = d?.incidents?.at(-1);
+  const correlated = samples.filter(s => s.server?.incidents?.length).at(-1);
 
   debugText.textContent = [
-    'NETWORK DEBUG v2 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
+    'NETWORK DEBUG v2.1 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
     'HTTP: '+(debugHttp ?? '—')+' ms | Snap: '+debugSnapshotHz.toFixed(1)+' Hz',
     'Tick Hz: '+(d?.tickHz?.toFixed(1) ?? '—')+' | Max delay: '+(d?.maxTimerDelayMs ?? '—')+' ms',
-    'Mode: '+state.mode+' | TV: '+!!couch.tv,
+    'Role: '+debugRole()+' | Mode: '+state.mode,
     'Graph: RTT blue / FPS green',
     'Min/max: '+(rtts.length ? Math.min(...rtts)+'/'+Math.max(...rtts) : '—'),
     'Jitter: '+jitter+' ms | FPS: '+debugFps,
@@ -320,7 +323,11 @@ setInterval(() => {
     'Timer delay: '+(d ? d.timerDelayMs+' ms' : '—'),
     'Server queue: '+(d?.buffered ?? '—')+' B',
     'Connections: '+(d?.connections ?? '—'),
-    'Timeouts: '+net.pingTimeouts
+    'CPU/RAM: '+(d?.resources?.cpuPercent ?? '—')+'% / '+(d?.resources ? Math.round(d.resources.rssBytes/1048576)+' MB' : '—'),
+    'GC: '+(d?.gc?.count ?? '—')+' | EL max: '+(d?.eventLoop?.maxMs ?? '—')+' ms',
+    'Incidents > '+(d?.budgetMs ?? 16.67)+' ms: '+(d?.incidents?.length ?? '—')+' | Timeouts: '+net.pingTimeouts,
+    'Last incident: '+(incident ? new Date(incident.at).toISOString()+' / '+incident.tickMs+' ms' : '—'),
+    'RTT correlation: '+(correlated ? correlated.rtt+' ms @ '+new Date(correlated.time).toISOString() : '—')
   ].join('\n');
 }, 1000);
 
