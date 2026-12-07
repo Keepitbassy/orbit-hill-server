@@ -112,20 +112,20 @@ test('el stick derecho tiene zona muerta: no apunta ni esquiva con ruido', () =>
 
 // ─────────────────────────────── intención del perfil táctico (koth/tdm)
 
-test('apuntando (LT): la nave apunta, se desplaza en lateral y RT dispara', () => {
+test('LT activa giro preciso sin apuntado táctico ni cambio de rol de RT', () => {
   const pad = padWith({
     axes: { [AXIS.LT]: 0.9, [AXIS.RT]: 0.9, [AXIS.LX]: 1, [AXIS.LY]: -1, [AXIS.RX]: 0, [AXIS.RY]: -0.8 },
     buttons: { [BUTTONS.RB]: false },
   });
   const { intent, aiming, aimSource } = resolveFlightIntent({ pad, tacticalProfile: true, lastAimAngle: 0 });
-  assert.equal(aiming, true);
-  assert.equal(aimSource, 'pad');
-  assert.equal(intent.aim, true);
-  assert.ok(Math.abs(intent.aimAngle - Math.atan2(-0.8, 0)) < 1e-9, 'el ángulo sale del stick derecho');
-  assert.equal(intent.fire, true, 'con LT pulsado, RT dispara');
-  assert.equal(intent.thrust, false);
-  assert.equal(intent.dash, 0, 'apuntando no hay esquiva');
-  assert.ok(intent.moveX > 0.6 && intent.moveY < -0.6, 'el stick izquierdo desplaza en lateral');
+  assert.equal(aiming, false);
+  assert.equal(aimSource, 'none');
+  assert.equal(intent.aim, false);
+  assert.equal(intent.precision, true);
+  assert.equal(intent.fire, false);
+  assert.equal(intent.thrust, true);
+  assert.equal(intent.rot, 1);
+  assert.equal(intent.moveX, 0);
 });
 
 test('sin apuntar: RT acelera (no dispara) y el stick derecho esquiva', () => {
@@ -191,7 +191,8 @@ test('ffa/arcade: el perfil apagado ignora aim, lateral, humo, rebote y esquiva'
   assert.equal(intent.interact, false);
   assert.equal(intent.weapon, 'auto', 'las especiales no existen fuera de koth/tdm');
   // El vuelo clásico sigue intacto, incluido el disparo legacy de A/R1.
-  assert.equal(intent.brake, true, 'LT frena como siempre');
+  assert.equal(intent.brake, false, 'LT activa precisión sin frenar');
+  assert.equal(intent.precision, true);
   assert.equal(intent.thrust, true, 'RT acelera como siempre');
   assert.equal(intent.fire, true);
   // El casco sí viaja: es cosmético y no cambia ninguna regla.

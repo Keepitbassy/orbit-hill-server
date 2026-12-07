@@ -442,7 +442,7 @@ function renderCouchPanel() {
   resolveJoinBase().then(({ base, note }) => {
     if (couchQrSig !== sig) return;
     panel.classList.toggle('no-url', !base);
-    $('couch-note').textContent = note || 'Mandos en esta pantalla (perfil Assteroids · Giro): ✕/A para unirte · stick izq. mueve, stick der. gira, LT apunta, RT dispara, LB propulsa · Share/View sale (en la sala).';
+    $('couch-note').textContent = note || 'Mandos en esta pantalla: ✕/A para unirte · stick izq. mueve, stick der. gira, LT reduce el giro, RT dispara, LB propulsa · Share/View sale (en la sala).';
     if (!base) { $('couch-url').textContent = ''; return; }
     const url = joinUrl(base, state.code);
     $('couch-url').textContent = url.replace(/^https?:\/\//, '');

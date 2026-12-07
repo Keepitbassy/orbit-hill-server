@@ -312,6 +312,8 @@ export function sanitizeInputIntent(raw = {}) {
     dash: source.dash === 1 ? 1 : source.dash === -1 ? -1 : 0,
     interact: source.interact === true,
     aim: source.aim === true,
+    ...(source.precision === true ? { precision: true } : {}),
+    ...(typeof source.sniperCharge === 'boolean' ? { sniperCharge: source.sniperCharge } : {}),
     aimAngle: sanitizeAimAngle(source.aimAngle),
     moveX: clampAxis(source.moveX),
     moveY: clampAxis(source.moveY),
