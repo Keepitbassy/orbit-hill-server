@@ -441,7 +441,7 @@ export class Renderer {
       this.drawBullets(ctx, view);
       this.drawTrails(ctx, view);
       this.drawDecoys(ctx, view);
-      this.drawSniperSights(ctx, view, opts.selfId);
+      this.drawSniperSights(ctx, view, opts.selfId, opts.isLocal);
       this.drawGuideSights(ctx, view, opts);
       this.drawShips(ctx, view, opts);
       this.drawLightning(ctx, view);
@@ -1933,7 +1933,7 @@ export class Renderer {
     ctx.save();
     ctx.lineCap = 'round';
     for (const p of view.players ?? []) {
-      if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id)) continue;
+      if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id) || view.mode === 'asteroids' || p.weapon === 'sniper') continue;
       // null indica que el último dato del servidor es viejo o no está disponible.
       const angle = p.guideAngle !== undefined ? p.guideAngle : (Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle);
       if (!Number.isFinite(angle)) continue;
@@ -1970,7 +1970,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  drawSniperSights(ctx, view, selfId) {
+  drawSniperSights(ctx, view, selfId, isLocal = (id) => id === selfId) {
     const rocks = view.asteroids ?? [];
     const covers = view.covers ?? [];
     ctx.save();
@@ -1978,13 +1978,15 @@ export class Renderer {
     for (const p of view.players ?? []) {
       // La mira existe mientras se apunta con el rifle (Francotiradores, o el
       // arma sniper): sale de la nave y se ALEJA; el tiro llega hasta ella.
-      if (!p.alive || !p.aiming) continue;
-      if (view.mode !== 'asteroids' && p.weapon !== 'sniper') continue;
+      if (!p.alive || (view.mode !== 'asteroids' && p.weapon !== 'sniper')) continue;
+      if (!p.aiming && !isLocal(p.id)) continue;
+      const angle = p.guideAngle === undefined ? p.angle : p.guideAngle;
+      if (!Number.isFinite(angle)) continue;
       const self = p.id === selfId;
       const steady = (p.aimCharge ?? 0) >= 1;
-      const L = sniperSight(p.aimTime ?? 0, true);
-      const ux = Math.cos(p.angle);
-      const uy = Math.sin(p.angle);
+      const L = sniperSight(p.aimTime ?? 0, view.mode !== 'asteroids' && p.aiming);
+      const ux = Math.cos(angle);
+      const uy = Math.sin(angle);
       const ox = p.x + ux * SHIP.radius;
       const oy = p.y + uy * SHIP.radius;
       let len = L;
