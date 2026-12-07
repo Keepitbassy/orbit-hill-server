@@ -256,7 +256,7 @@ const net = new Net({});
 let debugFrames = 0, debugFps = 0;
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
-debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:#101827;color:white;padding:8px;font:12px monospace;max-width:45vw;pointer-events:auto';
+debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:#101827;color:white;padding:8px;font:12px monospace;max-width:85vw;max-height:65vh;overflow:auto;pointer-events:auto';
 const debugText = document.createElement('pre');
 debugText.style.margin = '0';
 const debugExport = document.createElement('button');
@@ -272,7 +272,7 @@ debugClose.textContent = '×';
 function toggleNetworkDebug(enabled) {
   net.debugEnabled = enabled;
   debugPanel.hidden = !enabled;
-  if (enabled) { net.samples = []; net.pingTimeouts = 0; }
+  if (enabled) { net.samples = []; net.pingTimeouts = 0; debugFrames = 0; debugLast = performance.now(); debugText.textContent = 'Waiting for samples…'; }
 }
 debugClose.onclick = () => toggleNetworkDebug(false);
 debugPanel.append(debugText, debugExport, debugClose);
@@ -287,13 +287,13 @@ setInterval(() => {
   const rtts = samples.map(s => s.rtt);
   const jitter = rtts.length > 1 ? Math.round(rtts.slice(1).reduce((sum, v, i) => sum + Math.abs(v-rtts[i]), 0)/(rtts.length-1)) : 0;
   const d = net.serverDebug;
-  if (samples.length) samples[samples.length-1].fps = debugFps;
+  if (samples.length && samples[samples.length-1].fps === undefined) samples[samples.length-1].fps = debugFps;
   debugText.textContent = [
     'NETWORK DEBUG', 'RTT: '+net.ping+' ms | avg: '+Math.round(net.pingAvg),
     'Min/max: '+(rtts.length ? Math.min(...rtts)+'/'+Math.max(...rtts) : '—'),
     'Jitter: '+jitter+' ms | FPS: '+debugFps,
     'Client queue: '+(net.socket?.bufferedAmount ?? 0)+' B',
-    'Server tick: '+(d ? d.tickMs.toFixed(1)+' ms' : '—'),
+    'Server tick: '+(Number.isFinite(d?.tickMs) ? d.tickMs.toFixed(1)+' ms' : '—'),
     'Timer delay: '+(d ? d.timerDelayMs+' ms' : '—'),
     'Server queue: '+(d?.buffered ?? '—')+' B',
     'Connections: '+(d?.connections ?? '—'),
