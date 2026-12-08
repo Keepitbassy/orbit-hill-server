@@ -2167,6 +2167,7 @@ export class Match {
   }
 
   stepBullets(dt) {
+    if (this.bullets.length === 0) return;
     const survivors = [];
     for (const b of this.bullets) {
       const kind = b.kind ?? 'auto';
@@ -3055,6 +3056,7 @@ export class Match {
   }
 
   stepAsteroids(dt) {
+    if (this.asteroids.length === 0) return;
     const world = this.world;
     for (const a of this.asteroids) {
       a.x = wrap(a.x + a.vx * dt, world.w);
@@ -3099,9 +3101,10 @@ export class Match {
 
   stepHill(dt) {
     // La colina de ESTA partida (posición y radio propios), nunca la global.
-    const counts = countInHill(this.list(), this.hill);
+    const players = this.list();
+    const counts = countInHill(players, this.hill);
     // Tiempo de cada piloto dentro de la colina (premio «Rey de la colina»).
-    for (const p of this.list()) {
+    for (const p of players) {
       if (p.alive && !p.downed && torusDistance(p.x, p.y, this.hill.x, this.hill.y, this.world) <= this.hill.radius) {
         this.statsFor(p.id).hill += dt;
       }
