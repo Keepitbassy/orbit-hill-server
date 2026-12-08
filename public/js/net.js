@@ -63,7 +63,12 @@ export class Net {
       this.pingTimer = setInterval(() => {
         const now = performance.now();
         for (const [id, sent] of this.pendingPings) {
-          if (now - sent > 10000) { this.pendingPings.delete(id); this.debugPending.delete(id); this.pingTimeouts++; }
+          if (now - sent > 10000) {
+            const capture = this.debugPending.get(id);
+            this.pendingPings.delete(id);
+            this.debugPending.delete(id);
+            if (this.debugEnabled && capture?.epoch === this.debugEpoch) this.pingTimeouts++;
+          }
         }
         const ts = this.lastPingId = Math.max(Date.now(), this.lastPingId + 1);
         if (this.send({ t: 'ping', ts, ...(this.debugEnabled ? { debug: true } : {}) })) { this.pendingPings.set(ts, now); if (this.debugEnabled) this.debugPending.set(ts, { epoch: this.debugEpoch, context: this.debugContext() }); }
