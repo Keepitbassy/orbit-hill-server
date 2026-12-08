@@ -283,6 +283,34 @@ function newRenderer() {
   return { renderer, canvas, ctx: canvas.ctx };
 }
 
+test('ambas miras de rifle usan dirección confirmada y ocultan datos obsoletos', () => {
+  for (const [mode, weapon] of [['asteroids', 'auto'], ['koth', 'sniper']]) {
+    const { renderer, ctx } = newRenderer();
+    const p = { id: 'self', x: 400, y: 400, alive: true, angle: 0, guideAngle: Math.PI / 2, weapon, aiming: false, team: 'cyan' };
+    renderer.drawSniperSights(ctx, { mode, players: [p], asteroids: [], covers: [] }, 'self');
+    const start = ctx.ops.find(op => op[0] === 'moveTo');
+    assert.ok(start, `mira visible: ${mode}`);
+    assert.ok(Math.abs(start[1] - 400) < 1e-7 && start[2] > 400, `${mode}: apunta hacia el ángulo del servidor`);
+    ctx.ops.length = 0;
+    renderer.drawSniperSights(ctx, { mode, players: [{ ...p, guideAngle: null }], asteroids: [], covers: [] }, 'self');
+    assert.equal(ctx.ops.some(op => op[0] === 'moveTo'), false);
+  }
+});
+
+test('rifle de duelo: marca breve solo para jugadores locales', () => {
+  const { renderer, ctx } = newRenderer();
+  const p = { id: 'other', x: 400, y: 400, alive: true, angle: 0, guideAngle: 0, weapon: 'auto', aiming: true, team: 'cyan' };
+  const view = { mode: 'asteroids', players: [p], asteroids: [], covers: [] };
+  renderer.drawSniperSights(ctx, view, 'self');
+  assert.equal(ctx.ops.some(op => op[0] === 'moveTo'), false);
+  renderer.drawSniperSights(ctx, view, 'self', id => id === 'other');
+  const moves = ctx.ops.filter(op => op[0] === 'moveTo');
+  const lines = ctx.ops.filter(op => op[0] === 'lineTo');
+  assert.equal(moves.length, 1);
+  assert.equal(lines.length, 1);
+  assert.ok(Math.abs(lines[0][1] - moves[0][1]) <= 10.001);
+});
+
 const drawFrame = (renderer, view, extra = {}) => renderer.draw(view, {
   dt: 1 / 60,
   selfId: 'self',

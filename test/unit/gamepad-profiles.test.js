@@ -58,12 +58,14 @@ test('right stick turns in Giro and tracks all four cardinal directions in Apunt
   }
 });
 
-test('Arena buttons: RT always fires, LB thrusts, LT/R3 aims, A is smoke and B bounce', () => {
+test('Arena buttons: RT fires, LB thrusts, LT slows turning, A is smoke and B bounce', () => {
   assert.equal(resolve(pad([], [7])).intent.fire, true);
   assert.equal(resolve(pad([], [7])).intent.thrust, false);
   assert.equal(resolve(pad([], [4])).intent.thrust, true);
   assert.equal(resolve(pad([], [4])).intent.fire, false);
-  for (const button of [6, 11]) assert.equal(resolve(pad([], [button])).intent.aim, true);
+  assert.equal(resolve(pad([], [6])).intent.precision, true);
+  assert.equal(resolve(pad([], [6])).intent.aim, false);
+  assert.equal(resolve(pad([], [11])).intent.aim, false);
   const p = readPad(pad([], [0]), 'assteroids-aim');
   assert.equal(p.buttons.smoke, true);
   assert.equal(p.buttons.bounce, false);
@@ -71,6 +73,69 @@ test('Arena buttons: RT always fires, LB thrusts, LT/R3 aims, A is smoke and B b
   assert.equal(readPad(pad([], [1]), 'assteroids-aim').buttons.bounce, true);
   assert.equal(resolve(pad([], [5]), 'assteroids-aim', { weapon: 'auto' }).intent.fire, false);
   assert.equal(resolve(pad([], [5]), 'assteroids-aim', { weapon: 'sniper' }).intent.fire, true);
+});
+
+test('LT reduce el giro también en el servidor en modo Caos y táctico', () => {
+  for (const mode of ['chaos', 'koth', 'asteroids']) {
+    const physical = pad([0, 0, 1, 0], [6]);
+    const input = resolve(physical, 'assteroids-turn', { tacticalProfile: mode === 'koth', aimProfile: mode === 'koth' }).intent;
+    const wire = sanitizeInput(inputWireIntent(input, 1));
+    assert.equal(wire.precision, true);
+    assert.equal(wire.aim, false);
+    const m = new Match({ mode, tactical: true });
+    const p = m.addPlayer('p1', { name: 'P', team: 'cyan' });
+    m.phase = 'playing'; p.alive = true; p.angle = 0; p.input = wire;
+    m.stepPlayers(DT);
+    assert.ok(Math.abs(p.angle - AIM.preciseTurn * DT) < 1e-8, `${mode}: ${p.angle}`);
+    const local = ship(); local.angle = 0; stepShip(local, wire, DT, m.world);
+    assert.ok(Math.abs(local.angle - p.angle) < 1e-8);
+  }
+});
+
+test('LT sigue siendo preciso con el perfil clásico y se desactiva al soltar', () => {
+  const held = resolve(pad([1, 0, 0, 0], [6]), 'citadel').intent;
+  const released = resolve(pad([1, 0, 0, 0]), 'citadel').intent;
+  assert.equal(sanitizeInput(inputWireIntent(held)).precision, true);
+  assert.equal(sanitizeInput(inputWireIntent(released)).precision, undefined);
+  assert.equal(held.aim, false);
+  assert.equal(held.brake, false);
+  const slow = ship(), normal = ship(); slow.angle = normal.angle = 0;
+  stepShip(slow, held, DT); stepShip(normal, released, DT);
+  assert.ok(slow.angle > 0 && slow.angle < normal.angle);
+});
+
+test('RT carga el rifle táctico y soltar dispara una sola vez desde el servidor', () => {
+  for (const profile of ['citadel', 'assteroids-turn', 'assteroids-aim']) {
+    const m = new Match({ mode: 'koth', tactical: true });
+    const p = m.addPlayer('p1', { name: 'P', team: 'cyan' });
+    m.phase = 'playing'; p.alive = true; p.weapon = 'sniper'; p.ammoSniper = 3; p.fireCd = 0;
+    const held = resolve(pad([0, 0, 0, 0], [7]), profile, { weapon: 'sniper' }).intent;
+    const released = resolve(pad(), profile, { weapon: 'sniper' }).intent;
+    assert.equal(held.sniperCharge, true, profile);
+    assert.equal(held.fire, false, profile);
+    assert.equal(released.sniperCharge, false, profile);
+    m.setInput('p1', sanitizeInput(inputWireIntent(held, 1)));
+    for (let i = 0; i < 30; i++) m.stepPlayers(DT);
+    assert.equal(p.ammoSniper, 3, 'no dispara durante la carga');
+    assert.ok(p.aimTime >= 0.35, 'carga en el servidor');
+    m.setInput('p1', sanitizeInput(inputWireIntent(released, 2)));
+    m.setInput('p1', sanitizeInput(inputWireIntent(released, 3)));
+    m.stepPlayers(DT);
+    assert.equal(p.ammoSniper, 2, 'un solo disparo al soltar');
+    m.stepPlayers(DT);
+    assert.equal(p.ammoSniper, 2, 'la suelta no se repite');
+  }
+});
+
+test('perder el control cancela la carga del rifle en vez de dispararla', () => {
+  const m = new Match({ mode: 'koth', tactical: true });
+  const p = m.addPlayer('p1', { name: 'P', team: 'cyan' });
+  m.phase = 'playing'; p.alive = true; p.weapon = 'sniper'; p.ammoSniper = 3;
+  m.setInput('p1', sanitizeInput(inputWireIntent({ weapon: 'sniper', sniperCharge: true }, 1)));
+  m.stepPlayers(DT);
+  m.setInput('p1', sanitizeInput(inputWireIntent({ weapon: 'sniper' }, 2)));
+  m.stepPlayers(DT);
+  assert.equal(p.ammoSniper, 3);
 });
 
 test('LB release produces one directional dash, never on connect or switching profiles', () => {

@@ -1,9 +1,9 @@
 // Perfiles de mando. Los ids internos (`assteroids-*`) se conservan por
 // compatibilidad con lo guardado en cada navegador; los nombres son los visibles.
 export const GAMEPAD_PROFILES = Object.freeze([
-  { id: 'citadel', label: 'Clásico', hint: 'Como una nave de Asteroids: stick izquierdo gira, RT acelera, R1 dispara. LT apunta con el stick derecho; sin LT, el stick derecho esquiva. A/✕ rebote · R3 humo · X/□ arma · Y/△ rescate.' },
-  { id: 'assteroids-turn', label: 'Doble stick · girar', hint: 'Stick izquierdo te mueve en cualquier dirección; stick derecho gira la nave. RT dispara, LT apunta. LB impulsa; al soltar LB con dirección, esquivas.' },
-  { id: 'assteroids-aim', label: 'Doble stick · apuntar', hint: 'Stick izquierdo te mueve en cualquier dirección; la nave mira hacia donde inclinas el stick derecho. RT dispara, LT apunta. LB impulsa; al soltar LB con dirección, esquivas.' },
+  { id: 'citadel', label: 'Clásico', hint: 'Stick izquierdo gira, RT acelera, R1 dispara. Mantén LT para girar lentamente. Stick derecho esquiva. A/✕ rebote · R3 humo · X/□ arma · Y/△ rescate.' },
+  { id: 'assteroids-turn', label: 'Doble stick · girar', hint: 'Stick izquierdo te mueve; stick derecho gira la nave. RT dispara, LT reduce la velocidad de giro. LB impulsa; al soltar LB con dirección, esquivas.' },
+  { id: 'assteroids-aim', label: 'Doble stick · apuntar', hint: 'Stick izquierdo te mueve; el derecho orienta la nave. RT dispara, LT reduce la velocidad de giro. LB impulsa; al soltar LB con dirección, esquivas.' },
 ]);
 export const PROFILE_STORAGE_KEY = 'orbit-hill-gamepad-profile';
 export function normalizeGamepadProfile(value) {
@@ -23,5 +23,5 @@ export function saveGamepadProfile(storage, value) {
 }
 export function profileControls(value) {
   const p = gamepadProfile(value);
-  return p.hint + (p.id === 'citadel' ? '' : ' A/✕ humo · B/○ rebote · X/□ cambia arma · Y/△ rescate · R1 dispara el sniper si tienes munición. Cruceta: ← automático, → siguiente, ↓ sniper, ↑ lanzador.');
+  return p.hint + ' Rifle táctico: mantén RT para cargar y suelta para disparar.' + (p.id === 'citadel' ? '' : ' A/✕ humo · B/○ rebote · X/□ cambia arma · Y/△ rescate · R1 dispara el sniper si tienes munición. Cruceta: ← automático, → siguiente, ↓ sniper, ↑ lanzador.');
 }

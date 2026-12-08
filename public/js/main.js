@@ -122,6 +122,7 @@ import {
   lerpAngle,
   lerpPos,
   muzzlePoint,
+  serverGuideAngle,
   torusDistance,
   SnapshotBuffer,
 } from './motion.js';
@@ -254,7 +255,8 @@ const shake = new Shake();
 const net = new Net({});
 // Local diagnostics: never changes room settings or gameplay.
 let debugFrames = 0, debugFps = 0, debugSnapshots = 0, debugSnapshotHz = 0, debugHttp = null, debugHttpBusy = false, debugHttpAt = 0;
-net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
+function debugRole() { return couch.tv ? 'tv' : padMode && padAvailable() ? 'controller' : 'player'; }
+net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, role: debugRole(), hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
 debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:#101827;color:white;padding:8px;font:12px monospace;max-width:85vw;max-height:65vh;overflow:auto;pointer-events:auto';
@@ -263,7 +265,7 @@ debugText.style.margin = '0';
 const debugExport = document.createElement('button');
 debugExport.textContent = 'Export JSON';
 debugExport.onclick = () => {
-  const blob = new Blob([JSON.stringify({ version: 2, device: navigator.userAgent, samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({ version: '2.1', exportedAt: new Date().toISOString(), device: navigator.userAgent, role: debugRole(), samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = 'orbit-hill-network.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -306,12 +308,14 @@ setInterval(() => {
   const rtts = samples.map(s => s.rtt);
   const jitter = rtts.length > 1 ? Math.round(rtts.slice(1).reduce((sum, v, i) => sum + Math.abs(v-rtts[i]), 0)/(rtts.length-1)) : 0;
   const d = net.serverDebug;
+  const incident = d?.incidents?.at(-1);
+  const correlated = samples.filter(s => s.nearbyIncidents?.length).at(-1);
 
   debugText.textContent = [
-    'NETWORK DEBUG v2 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
+    'NETWORK DEBUG v2.1 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
     'HTTP: '+(debugHttp ?? '—')+' ms | Snap: '+debugSnapshotHz.toFixed(1)+' Hz',
     'Tick Hz: '+(d?.tickHz?.toFixed(1) ?? '—')+' | Max delay: '+(d?.maxTimerDelayMs ?? '—')+' ms',
-    'Mode: '+state.mode+' | TV: '+!!couch.tv,
+    'Role: '+debugRole()+' | Mode: '+state.mode,
     'Graph: RTT blue / FPS green',
     'Min/max: '+(rtts.length ? Math.min(...rtts)+'/'+Math.max(...rtts) : '—'),
     'Jitter: '+jitter+' ms | FPS: '+debugFps,
@@ -320,7 +324,11 @@ setInterval(() => {
     'Timer delay: '+(d ? d.timerDelayMs+' ms' : '—'),
     'Server queue: '+(d?.buffered ?? '—')+' B',
     'Connections: '+(d?.connections ?? '—'),
-    'Timeouts: '+net.pingTimeouts
+    'CPU/RAM: '+(d?.resources?.cpuPercent ?? '—')+'% / '+(d?.resources ? Math.round(d.resources.rssBytes/1048576)+' MB' : '—'),
+    'GC: '+(d?.gc?.count ?? '—')+' | EL max: '+(d?.eventLoop?.maxMs ?? '—')+' ms',
+    'Incidents > '+(d?.budgetMs ?? 16.67)+' ms: '+(d?.incidents?.length ?? '—')+' | Timeouts: '+net.pingTimeouts,
+    'Last incident: '+(incident ? new Date(incident.at).toISOString()+' / '+incident.tickMs+' ms' : '—'),
+    'RTT overlap: '+(correlated ? correlated.rtt+' ms @ '+new Date(correlated.time).toISOString() : '—')
   ].join('\n');
 }, 1000);
 
@@ -434,7 +442,7 @@ function renderCouchPanel() {
   resolveJoinBase().then(({ base, note }) => {
     if (couchQrSig !== sig) return;
     panel.classList.toggle('no-url', !base);
-    $('couch-note').textContent = note || 'Mandos en esta pantalla (perfil Assteroids · Giro): ✕/A para unirte · stick izq. mueve, stick der. gira, LT apunta, RT dispara, LB propulsa · Share/View sale (en la sala).';
+    $('couch-note').textContent = note || 'Mandos en esta pantalla: ✕/A para unirte · stick izq. mueve, stick der. gira, LT reduce el giro, RT dispara, LB propulsa · Share/View sale (en la sala).';
     if (!base) { $('couch-url').textContent = ''; return; }
     const url = joinUrl(base, state.code);
     $('couch-url').textContent = url.replace(/^https?:\/\//, '');
@@ -1568,7 +1576,7 @@ function renderScoreboard() {
 function configHeader(snap) {
   const mode = state.mode;
   if (mode === 'stocks') return `Stocks · ${snap?.settings?.stocks ?? STOCKS_DEFAULT} vidas por piloto · último equipo en pie`;
-  if (mode === 'asteroids') return 'Francotiradores · apunta con clic derecho / LT · 110 con la mira fija · 3 vidas';
+  if (mode === 'asteroids') return 'Francotiradores · rifle de duelo · disparo inmediato · 3 vidas';
   if (mode === 'asteroids3') return 'Knockout · 3 vidas de 3 puntos · cada golpe te lanza más lejos';
   if (mode === 'stocks') return `Stocks · ${Math.floor(snap?.sc?.[0] ?? 0)} de ${Math.floor(snap?.sc?.[1] ?? 0)} pilotos en pie`;
   if (mode === 'arcade') {
@@ -3230,6 +3238,8 @@ function buildView(now, input = state.frameInput) {
 
   const players = [];
   const mapA = new Map(dataA.ps.map((p) => [p[0], p]));
+  const latestPlayers = new Map((state.latest?.ps ?? []).map(row => [row[0], row]));
+  const latestAge = state.snapB ? now - state.snapB.at : Infinity;
   for (const pB of dataB.ps) {
     let pA = mapA.get(pB[0]) ?? pB;
     // Reaparición (o muerte) entre los dos snapshots: no se mezcla el lugar y
@@ -3246,6 +3256,7 @@ function buildView(now, input = state.frameInput) {
       vx: pB[4],
       vy: pB[5],
       angle: lerpAngle(pA[6], pB[6], t),
+      guideAngle: serverGuideAngle(latestPlayers.get(pB[0]), latestAge, FLAG.ALIVE),
       hp: pB[7],
       alive: (pB[8] & FLAG.ALIVE) !== 0,
       protected: pB[10],
@@ -4216,7 +4227,7 @@ function frame(now) {
       shake: shake.offset(),
       selfId: state.selfId,
       // Mira guía: la nave propia y las de los gamepads de esta pantalla (TV).
-      isLocal: (id) => id === state.selfId || padPilots.has(id),
+      isLocal: (id) => id === state.selfId || padPilots.has(id) || (couch.tv && state.roster.get(id)?.bot === false),
       camera: { mode: cameraPrefs.mode, zoom: cameraPrefs.zoom },
       chrome: { touch: touchMode },
     });

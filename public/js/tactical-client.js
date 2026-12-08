@@ -146,7 +146,7 @@ export const WEAPON_INFO = Object.freeze({
     short: 'SNIPER',
     key: '3',
     cadence: Number(ARSENAL?.sniper?.cooldown) || 1.35,
-    hint: `${ARSENAL?.sniper?.damageHip ?? 60} de cadera · ${ARSENAL?.sniper?.damageAimed ?? 110} con puntería fija (${AIM_CONTRACT.steadySeconds}s). Se recoge en el mapa.`,
+    hint: 'Disparo de precisión letal; la carga aumenta el alcance. Se recoge en el mapa.',
   }),
   boomer: Object.freeze({
     label: 'Lanzador explosivo',
@@ -312,6 +312,8 @@ export function sanitizeInputIntent(raw = {}) {
     dash: source.dash === 1 ? 1 : source.dash === -1 ? -1 : 0,
     interact: source.interact === true,
     aim: source.aim === true,
+    ...(source.precision === true ? { precision: true } : {}),
+    ...(typeof source.sniperCharge === 'boolean' ? { sniperCharge: source.sniperCharge } : {}),
     aimAngle: sanitizeAimAngle(source.aimAngle),
     moveX: clampAxis(source.moveX),
     moveY: clampAxis(source.moveY),

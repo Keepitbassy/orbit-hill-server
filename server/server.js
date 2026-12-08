@@ -14,6 +14,7 @@ import { RoomManager, teamErrorES, settingsErrorES, battlefieldErrorES, listBatt
 import { RateLimiter, parseClientFrame, isKnownMessage } from './validate.js';
 import { createStaticHandler } from './static.js';
 import { sanitizeBattlefield } from '../shared/battlefield.js';
+import { ServerProfiler } from './profiler.js';
 import {
   TICK_RATE,
   NET,
@@ -71,6 +72,7 @@ export function createGameServer(options = {}) {
   } = options;
 
   const manager = new RoomManager({ rng });
+  const profiler = new ServerProfiler();
   const staticHandler = createStaticHandler({ publicDir, sharedDir });
 
   const httpServer = createHttpServer((req, res) => {
@@ -306,7 +308,7 @@ export function createGameServer(options = {}) {
       case 'join':
         return handleJoin(client, msg);
       case 'ping':
-        return client.send({ t: 'pong', ts: msg.ts, ...(msg.debug === true ? { debug: { tickMs: debugTickMs, timerDelayMs: debugTimerDelay, buffered: client.socket.bufferedAmount, connections: clients.size, tickHz: debugHz, maxTickMs: Math.max(debugPrevious.maxTickMs, debugMaxTick), maxTimerDelayMs: Math.max(debugPrevious.maxTimerDelayMs, debugMaxDelay) } } : {}) });
+        return client.send({ t: 'pong', ts: msg.ts, ...(msg.debug === true ? { debug: profiler.snapshot({ tickMs: debugTickMs, timerDelayMs: debugTimerDelay, buffered: client.socket.bufferedAmount, connections: clients.size, tickHz: debugHz, maxTickMs: Math.max(debugPrevious.maxTickMs, debugMaxTick), maxTimerDelayMs: Math.max(debugPrevious.maxTimerDelayMs, debugMaxDelay) }) } : {}) });
       case 'name': {
         const name = sanitizeName(msg.name);
         if (!name) {
@@ -403,6 +405,7 @@ export function createGameServer(options = {}) {
 
   function tickOnce(nowMs = Date.now()) {
     const debugStart = performance.now();
+    const timings = {};
     debugTimerDelay = Math.max(0, nowMs - last - Math.round(1000 / tickRate));
     const elapsed = Math.max(0, Math.min(0.25, (nowMs - last) / 1000));
     last = nowMs;
@@ -410,7 +413,7 @@ export function createGameServer(options = {}) {
     const step = 1 / tickRate;
     let safety = 0;
     while (accumulator >= step && safety < 12) {
-      manager.tickAll(step, (err, room) => log(`error tick sala ${room.code}: ${err.message}`));
+      manager.tickAll(step, (err, room) => log(`error tick sala ${room.code}: ${err.message}`), profiler, timings);
       accumulator -= step;
       safety += 1;
     }
@@ -419,6 +422,7 @@ export function createGameServer(options = {}) {
     debugSteps += safety;
     debugMaxTick = Math.max(debugMaxTick, debugTickMs);
     debugMaxDelay = Math.max(debugMaxDelay, debugTimerDelay);
+    profiler.finishTick({ tickMs: debugTickMs, timerDelayMs: debugTimerDelay, timings, rooms: manager.rooms.size, connections: clients.size });
     const duration = performance.now() - debugWindow;
     if (duration >= 1000) {
       debugHz = debugSteps * 1000 / duration;
@@ -473,6 +477,7 @@ export function createGameServer(options = {}) {
 
   function close() {
     stopLoop();
+    profiler.close();
     clearInterval(heartbeat);
     for (const socket of clients.keys()) {
       try {

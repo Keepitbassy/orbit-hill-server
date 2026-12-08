@@ -24,7 +24,7 @@ export const SHIP_CLASSES = Object.freeze({
     ability: 'smoke', dashIframes: true, look: 0.88,
   }),
   francotiradora: Object.freeze({
-    id: 'francotiradora', label: 'Francotiradora', short: 'Láser de lejos',
+    id: 'francotiradora', label: 'Artillera láser', short: 'Láser de carga',
     blurb: 'Dispara un láser que se carga: mantén el disparo para cargarlo (más largo y más daño) y suéltalo para disparar; cargada al máximo dispara sola. Mientras carga va más lenta. Poca vida.',
     turn: 0.92, speed: 0.97, hp: 90, damage: 1, fireCd: 1, dashCd: 1,
     ability: 'smoke', dashIframes: false, look: 0.96, charge: true,

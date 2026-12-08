@@ -441,7 +441,7 @@ export class Renderer {
       this.drawBullets(ctx, view);
       this.drawTrails(ctx, view);
       this.drawDecoys(ctx, view);
-      this.drawSniperSights(ctx, view, opts.selfId);
+      this.drawSniperSights(ctx, view, opts.selfId, opts.isLocal);
       this.drawGuideSights(ctx, view, opts);
       this.drawShips(ctx, view, opts);
       this.drawLightning(ctx, view);
@@ -1933,8 +1933,9 @@ export class Renderer {
     ctx.save();
     ctx.lineCap = 'round';
     for (const p of view.players ?? []) {
-      if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id)) continue;
-      const angle = Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle;
+      if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id) || view.mode === 'asteroids' || p.weapon === 'sniper') continue;
+      // null indica que el último dato del servidor es viejo o no está disponible.
+      const angle = p.guideAngle !== undefined ? p.guideAngle : (Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle);
       if (!Number.isFinite(angle)) continue;
       const ux = Math.cos(angle);
       const uy = Math.sin(angle);
@@ -1969,7 +1970,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  drawSniperSights(ctx, view, selfId) {
+  drawSniperSights(ctx, view, selfId, isLocal = (id) => id === selfId) {
     const rocks = view.asteroids ?? [];
     const covers = view.covers ?? [];
     ctx.save();
@@ -1977,13 +1978,36 @@ export class Renderer {
     for (const p of view.players ?? []) {
       // La mira existe mientras se apunta con el rifle (Francotiradores, o el
       // arma sniper): sale de la nave y se ALEJA; el tiro llega hasta ella.
-      if (!p.alive || !p.aiming) continue;
-      if (view.mode !== 'asteroids' && p.weapon !== 'sniper') continue;
+      if (!p.alive || (view.mode !== 'asteroids' && p.weapon !== 'sniper')) continue;
+      if (!p.aiming && !isLocal(p.id)) continue;
+      const angle = p.guideAngle === undefined ? p.angle : p.guideAngle;
+      if (!Number.isFinite(angle)) continue;
       const self = p.id === selfId;
+      // El rifle de duelo siempre alcanza su distancia máxima. Una marca breve
+      // solo para pilotos locales indica la dirección sin llenar el mapa de rayos.
+      if (view.mode === 'asteroids') {
+        if (!isLocal(p.id)) continue;
+        const k = 1 / Math.max(0.08, this.scale);
+        const ux = Math.cos(angle), uy = Math.sin(angle);
+        const dist = Math.max(SHIP.radius * 3, Math.min(90 * k, SHIP.radius * 7));
+        const x = ((p.x + ux * dist) % this.world.w + this.world.w) % this.world.w;
+        const y = ((p.y + uy * dist) % this.world.h + this.world.h) % this.world.h;
+        ctx.strokeStyle = hexA(p.color ?? TEAM_COLORS[p.team] ?? '#ffffff', 0.65);
+        ctx.lineWidth = 1.5 * k;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x - ux * 5 * k, y - uy * 5 * k);
+        ctx.lineTo(x + ux * 5 * k, y + uy * 5 * k);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 3 * k, 0, TAU);
+        ctx.stroke();
+        continue;
+      }
       const steady = (p.aimCharge ?? 0) >= 1;
-      const L = sniperSight(p.aimTime ?? 0, true);
-      const ux = Math.cos(p.angle);
-      const uy = Math.sin(p.angle);
+      const L = sniperSight(p.aimTime ?? 0, view.mode !== 'asteroids' && p.aiming);
+      const ux = Math.cos(angle);
+      const uy = Math.sin(angle);
       const ox = p.x + ux * SHIP.radius;
       const oy = p.y + uy * SHIP.radius;
       let len = L;
@@ -2343,7 +2367,8 @@ export class Renderer {
           ctx.stroke();
         }
       }
-      if (isSelf && !buster) {
+      const laserAngle = p.guideAngle === undefined ? p.angle : p.guideAngle;
+      if (isSelf && !buster && Number.isFinite(laserAngle)) {
         const len = 420 + (1350 - 420) * c; // = CHARGE_LASER.len
         ctx.shadowBlur = 0;
         ctx.globalAlpha = 0.22 + c * 0.25;
@@ -2351,8 +2376,10 @@ export class Renderer {
         ctx.lineWidth = Math.max(1, 1.2 / Math.max(this.scale, 0.08));
         ctx.setLineDash([10, 8]);
         ctx.beginPath();
-        ctx.moveTo(nx, ny);
-        ctx.lineTo(nx + Math.cos(p.angle) * len, ny + Math.sin(p.angle) * len);
+        const gx = p.x + Math.cos(laserAngle) * nose;
+        const gy = p.y + Math.sin(laserAngle) * nose;
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + Math.cos(laserAngle) * len, gy + Math.sin(laserAngle) * len);
         ctx.stroke();
       }
       ctx.restore();
