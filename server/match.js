@@ -1235,7 +1235,7 @@ export class Match {
   }
 
   /** Un paso de simulacion. dt en segundos. */
-  tick(dt = DT) {
+  tick(dt = DT, profiler = null, timings = null) {
     this.time += dt;
     this.tickCount += 1;
 
@@ -1265,10 +1265,10 @@ export class Match {
 
     if (this.rules.timeLimit != null) this.timeLeft = Math.max(0, this.timeLeft - dt);
 
-    this.stepPlayers(dt);
+    this.stepPlayers(dt, profiler, timings);
     this.stepRevives(dt);
-    this.stepBullets(dt);
-    this.stepAsteroids(dt);
+    if (profiler?.active) profiler.measure('collisions', () => { this.stepBullets(dt); this.stepAsteroids(dt); }, timings);
+    else { this.stepBullets(dt); this.stepAsteroids(dt); }
     this.stepSuperCore(dt);
     this.stepPickups(dt);
     if (this.chaosOn) {
@@ -1358,7 +1358,7 @@ export class Match {
     return 'draw';
   }
 
-  stepPlayers(dt) {
+  stepPlayers(dt, profiler = null, timings = null) {
     for (const p of this.list()) {
       p.fireCd = Math.max(0, p.fireCd - dt);
       p.boostCd = Math.max(0, p.boostCd - dt);
@@ -1394,7 +1394,8 @@ export class Match {
         continue;
       }
 
-      if (p.bot) this.botThink(p, dt);
+      if (p.bot && profiler?.active) profiler.measure('ai', () => this.botThink(p, dt), timings);
+      else if (p.bot) this.botThink(p, dt);
       const input = p.input;
       // Knockout: el tope abierto por un golpe cae al ritmo de la fricción
       // (la nave vuela libre) y se cierra al volver a velocidad normal.
