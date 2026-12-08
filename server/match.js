@@ -2221,8 +2221,20 @@ export class Match {
         }
       }
       if (b.kind === 'homing') {
-        const target = this.mode === 'arcade' ? this.nearestEnemy(b.x, b.y, 900) : this.list().filter((p) => this.canBulletHit(b, p) && p.alive)
-          .sort((a, c) => torusDistance(b.x, b.y, a.x, a.y, this.world) - torusDistance(b.x, b.y, c.x, c.y, this.world))[0];
+        let target = null;
+        if (this.mode === 'arcade') {
+          target = this.nearestEnemy(b.x, b.y, 900);
+        } else {
+          let best = Infinity;
+          for (const p of this.players.values()) {
+            if (!this.canBulletHit(b, p) || !p.alive) continue;
+            const distance = torusDistance(b.x, b.y, p.x, p.y, this.world);
+            if (distance < best) {
+              best = distance;
+              target = p;
+            }
+          }
+        }
         if (target) {
           const to = torusDelta(b.x, b.y, target.x, target.y, this.world);
           const angle = Math.atan2(to.dy, to.dx);
