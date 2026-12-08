@@ -9,7 +9,7 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin || url.pathname === '/health') return;
+  if (url.origin !== self.location.origin || url.pathname === '/health' || url.pathname === '/network-ping') return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
