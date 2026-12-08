@@ -3901,21 +3901,25 @@ export class Match {
     // Objetivos segun modo: enemigos reales (equipo o todos), nunca aliados, y
     // NUNCA a través del humo: lo que una nube tapa, la IA no lo ve ni lo
     // apunta (la autoridad aplica la misma LOS al disparar).
-    const enemies = this.list().filter(
-      (o) => o.alive && areEnemies(this.mode, p, o) && !this.smokeBlocked(p.x, p.y, o.x, o.y) && !this.hiddenInFog(p, o),
-    );
-    // Los señuelos engañan a la IA igual que a un humano.
-    for (const d of this.decoys ?? []) {
-      if (d.owner !== p.id) enemies.push({ id: `decoy-${d.id}`, x: d.x, y: d.y, vx: d.vx, vy: d.vy, alive: true, protectUntil: 0 });
-    }
     let target = null;
     let best = Infinity;
-    for (const e of enemies) {
+    for (const e of this.players.values()) {
+      if (!e.alive || !areEnemies(this.mode, p, e) || this.smokeBlocked(p.x, p.y, e.x, e.y) || this.hiddenInFog(p, e)) continue;
       const d = torusDistance(p.x, p.y, e.x, e.y, world);
       const bias = this.time < e.protectUntil ? 260 : 0;
       if (d + bias < best) {
         best = d + bias;
         target = e;
+      }
+    }
+    // Los señuelos engañan a la IA igual que a un humano.
+    for (const d of this.decoys ?? []) {
+      if (d.owner === p.id) continue;
+      const distance = torusDistance(p.x, p.y, d.x, d.y, world);
+      const bias = this.time < 0 ? 260 : 0;
+      if (distance + bias < best) {
+        best = distance + bias;
+        target = { id: `decoy-${d.id}`, x: d.x, y: d.y, vx: d.vx, vy: d.vy, alive: true, protectUntil: 0 };
       }
     }
 
