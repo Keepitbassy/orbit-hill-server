@@ -3148,18 +3148,21 @@ export class Match {
       this.score.coral = this.teamKills.coral;
       return;
     }
-    if (this.mode === 'ffa') {
-      const sorted = this.list().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      this.ffaLeader = sorted[0]?.id ?? null;
-      this.score.cyan = sorted[0]?.kills ?? 0;
-      this.score.coral = sorted[1]?.kills ?? 0;
-      return;
-    }
-    if (this.mode === 'chaos') {
-      const sorted = this.list().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      this.ffaLeader = sorted[0]?.id ?? null;
-      this.score.cyan = sorted[0]?.kills ?? 0;
-      this.score.coral = sorted[1]?.kills ?? 0;
+    if (this.mode === 'ffa' || this.mode === 'chaos') {
+      let first = null;
+      let second = null;
+      const ahead = (a, b) => !b || a.kills > b.kills || (a.kills === b.kills && a.deaths < b.deaths);
+      for (const p of this.players.values()) {
+        if (ahead(p, first)) {
+          second = first;
+          first = p;
+        } else if (ahead(p, second)) {
+          second = p;
+        }
+      }
+      this.ffaLeader = first?.id ?? null;
+      this.score.cyan = first?.kills ?? 0;
+      this.score.coral = second?.kills ?? 0;
       return;
     }
     if (this.mode === 'stocks') {
