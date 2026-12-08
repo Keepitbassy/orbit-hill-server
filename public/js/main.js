@@ -461,11 +461,17 @@ function updatePadBar(dt, view) {
   const meta = state.roster.get(state.selfId);
   const color = meta?.color ?? TEAM_COLORS[state.team] ?? '#3ff2ff';
   const controls = $('touch-controls');
-  document.documentElement.style.setProperty('--pad-color', color);
-  $('pad-name').textContent = meta?.name ?? state.name;
+  const rootStyle = document.documentElement.style;
+  if (rootStyle.getPropertyValue('--pad-color') !== color) rootStyle.setProperty('--pad-color', color);
+  const name = meta?.name ?? state.name;
+  const nameNode = $('pad-name');
+  if (nameNode.textContent !== name) nameNode.textContent = name;
   const hp = me ? clamp(me.hp, 0, 100) : 0;
-  $('pad-hp').style.width = `${me?.alive ? hp : 0}%`;
-  $('pad-status').textContent = !me ? '' : me.downed ? 'DERRIBADO' : !me.alive ? 'REAPARECIENDO' : `${me.kills ?? 0} bajas · ${net.ping || '—'} ms`;
+  const hpNode = $('pad-hp');
+  const hpWidth = `${me?.alive ? hp : 0}%`;
+  if (hpNode.style.width !== hpWidth) hpNode.style.width = hpWidth;
+  const statusNode = $('pad-status');
+  const status = !me ? '' : me.downed ? 'DERRIBADO' : !me.alive ? 'REAPARECIENDO' : `${me.kills ?? 0} bajas · ${net.ping || '—'} ms`;
   controls.classList.toggle('down', !!me && (!me.alive || me.downed));
   if (me && padLastHp !== null && me.hp < padLastHp - 0.5) {
     controls.classList.add('hit');
@@ -480,8 +486,10 @@ function updatePadBar(dt, view) {
     controls.classList.add('spawn');
     padSpawnUntil = performance.now() + 2200;
   }
-  if (performance.now() < padSpawnUntil) $('pad-status').textContent = '¡REAPARECISTE! Busca la flecha ▼';
-  else controls.classList.remove('spawn');
+  const spawning = performance.now() < padSpawnUntil;
+  const nextStatus = spawning ? '¡REAPARECISTE! Busca la flecha ▼' : status;
+  if (statusNode.textContent !== nextStatus) statusNode.textContent = nextStatus;
+  if (!spawning) controls.classList.remove('spawn');
   padLastAlive = me ? alive : null;
 }
 function flightBlocked() {
