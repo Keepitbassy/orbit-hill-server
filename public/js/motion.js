@@ -104,6 +104,12 @@ export function muzzlePoint(ship, world, offset = 0) {
   ];
 }
 
+/** Último ángulo confirmado: estimación retrasada, no predicción del futuro. */
+export function serverGuideAngle(row, ageMs, aliveFlag, maxAgeMs = 350) {
+  if (!row || !Number.isFinite(ageMs) || ageMs < 0 || ageMs > maxAgeMs || !(row[8] & aliveFlag) || !Number.isFinite(row[6])) return null;
+  return row[6];
+}
+
 /**
  * Búfer de snapshots con el RELOJ DEL SERVIDOR (tick `tk`), no con la hora de
  * llegada. Antes se interpolaba entre los dos últimos snapshots según cuándo

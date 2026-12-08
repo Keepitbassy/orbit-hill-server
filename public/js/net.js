@@ -90,7 +90,7 @@ export class Net {
         const capture = this.debugPending.get(msg.ts);
         this.debugPending.delete(msg.ts);
         if (this.debugEnabled && capture?.epoch === this.debugEpoch) {
-          this.samples.push({ time: Date.now(), rtt: this.ping, buffered: this.socket?.bufferedAmount ?? 0, server: this.serverDebug, ...capture.context, endPhase: this.debugContext().phase });
+          this.samples.push({ time: Date.now(), rtt: this.ping, buffered: this.socket?.bufferedAmount ?? 0, server: this.serverDebug, nearbyIncidents: nearbyIncidents(this.serverDebug, this.ping), ...capture.context, endPhase: this.debugContext().phase });
           if (this.samples.length > 600) this.samples.shift();
         }
         // Ping suavizado: la predicción lo usa como adelanto y un ping suelto
@@ -138,4 +138,10 @@ export class Net {
 export function defaultUrl() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}`;
+}
+
+// Comparación en el reloj del servidor; el RTT acota la ventana de interés.
+export function nearbyIncidents(debug, rtt) {
+  if (!Number.isFinite(debug?.serverTime) || !Number.isFinite(rtt) || rtt < 0) return [];
+  return (debug.incidents ?? []).filter(i => Number.isFinite(i.at) && i.at >= debug.serverTime - rtt && i.at <= debug.serverTime);
 }

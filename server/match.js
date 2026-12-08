@@ -881,6 +881,8 @@ export class Match {
     // Se guardan hasta que el tick las use.
     if (input.smoke === true) p.smokeLatch = true;
     if (input.bounce === true) p.bounceLatch = true;
+    if (p.input?.sniperCharge === true && input.sniperCharge === false && this.phase === 'playing' && this.tacticalActive && p.alive && !p.downed && p.weapon === 'sniper' && input.weapon === 'sniper') p.sniperChargeRelease = true;
+    if (input.sniperCharge === undefined || (input.weapon && input.weapon !== 'sniper')) p.sniperChargeRelease = false;
     p.input = input;
     p.ack = input.seq;
     return true;
@@ -1235,7 +1237,7 @@ export class Match {
   }
 
   /** Un paso de simulacion. dt en segundos. */
-  tick(dt = DT) {
+  tick(dt = DT, profiler = null, timings = null) {
     this.time += dt;
     this.tickCount += 1;
 
@@ -1265,10 +1267,10 @@ export class Match {
 
     if (this.rules.timeLimit != null) this.timeLeft = Math.max(0, this.timeLeft - dt);
 
-    this.stepPlayers(dt);
+    this.stepPlayers(dt, profiler, timings);
     this.stepRevives(dt);
-    this.stepBullets(dt);
-    this.stepAsteroids(dt);
+    if (profiler?.active) profiler.measure('collisions', () => { this.stepBullets(dt); this.stepAsteroids(dt); }, timings);
+    else { this.stepBullets(dt); this.stepAsteroids(dt); }
     this.stepSuperCore(dt);
     this.stepPickups(dt);
     if (this.chaosOn) {
@@ -1358,7 +1360,7 @@ export class Match {
     return 'draw';
   }
 
-  stepPlayers(dt) {
+  stepPlayers(dt, profiler = null, timings = null) {
     for (const p of this.list()) {
       p.fireCd = Math.max(0, p.fireCd - dt);
       p.boostCd = Math.max(0, p.boostCd - dt);
@@ -1394,7 +1396,8 @@ export class Match {
         continue;
       }
 
-      if (p.bot) this.botThink(p, dt);
+      if (p.bot && profiler?.active) profiler.measure('ai', () => this.botThink(p, dt), timings);
+      else if (p.bot) this.botThink(p, dt);
       const input = p.input;
       // Knockout: el tope abierto por un golpe cae al ritmo de la fricción
       // (la nave vuela libre) y se cierra al volver a velocidad normal.
@@ -1422,7 +1425,8 @@ export class Match {
       if (this.tacticalActive) this.applyWeaponSelection(p, input);
 
       // Apuntado (LT/L2): carga autoritativa y orientación por `aimAngle`.
-      this.setAiming(p, this.aimActive && input?.aim === true && Number.isFinite(input.aimAngle), dt);
+      const chargeShot = this.tacticalActive && p.weapon === 'sniper' && (input.sniperCharge === true || p.sniperChargeRelease === true);
+      this.setAiming(p, this.aimActive && (chargeShot || (input?.aim === true && Number.isFinite(input.aimAngle))), dt);
 
       // Esquiva lateral autoritativa. Con enfriamiento 0 (prototipo Zero Dash)
       // una NUEVA pulsación o un cambio de dirección reinicia el impulso aunque
@@ -1544,7 +1548,7 @@ export class Match {
         } else if (!input.fire && (p.charge ?? 0) > 0) {
           this.releaseCharge(p);
         }
-      } else if (input.fire && p.fireCd <= 0) {
+      } else if ((input.fire || p.sniperChargeRelease) && p.fireCd <= 0) {
         // Caos: disparar cancela la protección de aparición (nada de campear
         // invulnerable).
         if (this.chaosOn && p.protectUntil > this.time) p.protectUntil = this.time;
@@ -1552,6 +1556,7 @@ export class Match {
         if (this.mode === 'arcade' && p.upgrades?.rate) p.fireCd *= 1 - 0.15 * p.upgrades.rate;
         p.fireCd *= this.classOf(p).fireCd;
       }
+      p.sniperChargeRelease = false;
     }
   }
 
@@ -4389,6 +4394,7 @@ function legacyFlight(input) {
     brake: input?.brake === true,
     fire: input?.fire === true,
     boost: input?.boost === true,
+    ...(input?.precision === true ? { precision: true } : {}),
     // Movement profiles are independent of combat mode. Legacy inputs still
     // cannot enable aim/strafe without the explicit, validated flight intent.
     ...(sanitizeFlight(input?.flight) ? {
