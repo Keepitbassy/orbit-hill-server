@@ -258,7 +258,13 @@ function debugRole() { return couch.tv ? 'tv' : padMode && padAvailable() ? 'con
 net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, role: debugRole(), hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
-debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:rgba(16,24,39,.22);color:white;padding:4px;font:10px monospace;max-width:70vw;max-height:75vh;overflow:visible;pointer-events:none;text-shadow:0 1px 3px #000';
+debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:transparent;color:white;padding:4px;font:10px monospace;max-width:70vw;max-height:75vh;overflow:visible;pointer-events:none;text-shadow:0 1px 3px #000';
+const debugLauncher = document.createElement('button');
+debugLauncher.type = 'button';
+debugLauncher.textContent = 'NET';
+debugLauncher.hidden = true;
+debugLauncher.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 42px);right:env(safe-area-inset-right,0px);z-index:10000;background:transparent;color:white;text-shadow:0 1px 3px #000;border:1px solid #64748b;border-radius:4px;padding:6px;font:11px monospace;touch-action:manipulation';
+debugLauncher.addEventListener('click', () => toggleNetworkDebug(!net.debugEnabled));
 const debugText = document.createElement('pre');
 debugText.style.margin = '0';
 const debugExport = document.createElement('button');
@@ -274,7 +280,8 @@ debugClose.textContent = '×';
 function toggleNetworkDebug(enabled) {
   net.debugEnabled = enabled;
   debugPanel.hidden = !enabled;
-  if (enabled) resetDebug();
+  if (enabled) { resetDebug(); setDebugCompact(padModeActive()); }
+  debugLauncher.hidden = !padModeActive() || enabled;
 }
 debugClose.onclick = () => toggleNetworkDebug(false);
 function resetDebug() {
@@ -286,12 +293,13 @@ const debugGraph = document.createElement('canvas'); debugGraph.width = 260; deb
 const debugCompact = document.createElement('button');
 debugCompact.textContent = 'Compact';
 let compact = false;
-debugCompact.onclick = () => { compact = !compact; debugText.hidden = compact; debugGraph.hidden = compact; debugCompact.textContent = compact ? 'Expand' : 'Compact'; };
+function setDebugCompact(on) { compact = on; debugText.hidden = on; debugGraph.hidden = on; debugExport.hidden = on; debugReset.hidden = on; debugCompact.textContent = on ? 'NET · '+net.ping+' ms' : 'Compact'; }
+debugCompact.onclick = () => setDebugCompact(!compact);
 for (const button of [debugExport, debugReset, debugClose, debugCompact]) {
   button.style.cssText = 'pointer-events:auto;font:10px monospace;padding:3px;margin:1px;background:rgba(16,24,39,.75);color:white;border:1px solid #64748b;border-radius:4px';
 }
 debugPanel.append(debugCompact, debugClose, debugText, debugGraph, debugExport, debugReset);
-document.body.append(debugPanel);
+document.body.append(debugPanel, debugLauncher);
 let debugLast = performance.now();
 setInterval(() => {
   const now = performance.now();
@@ -306,6 +314,7 @@ setInterval(() => {
     const abort = new AbortController(); const timer = setTimeout(() => abort.abort(), 4000);
     fetch('/network-ping', {cache:'no-store', signal:abort.signal}).then(r => { if (r.status === 204 && epoch === net.debugEpoch) debugHttp = Math.round(performance.now()-now); }).catch(() => {}).finally(() => {clearTimeout(timer); debugHttpBusy = false;});
   }
+  if (compact) { debugCompact.textContent = 'NET · '+net.ping+' ms'; return; }
   const ctx = debugGraph.getContext('2d'); ctx.clearRect(0,0,260,70);
   const recent = samples.slice(-60);
   for (const [key, color, scale] of [['rtt','#60a5fa',Math.max(200,...recent.map(s=>s.rtt))],['fps','#4ade80',65]]) {
@@ -419,6 +428,7 @@ function updateTouchLayout() {
   root.classList.toggle('pad-mode', padMode && padAvailable());
   show($('touch-controls'), touchMode && state.screen === 'playing' && !state.spectator);
   show($('pad-view-toggle'), padAvailable() && !padMode && state.screen === 'playing');
+  debugLauncher.hidden = !padModeActive() || net.debugEnabled;
   keepAwake(padModeActive());
   renderCouchPanel();
   renderer.resize();
