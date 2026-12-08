@@ -81,7 +81,6 @@
             <label class="audio-level" title="Volumen de efectos">FX <input id="fx-volume" type="range" min="0" max="100" value="72" aria-label="Volumen de efectos" /></label>
             <label class="audio-level" title="Volumen de música">♫ <input id="music-volume" type="range" min="0" max="100" value="30" aria-label="Volumen de música" /></label>
             <label class="audio-level" title="Volumen del motor de la nave (0 = sin motor)">⟿ <input id="engine-volume" type="range" min="0" max="150" value="60" aria-label="Volumen del motor" /></label>
-            <button id="sound-pack-btn" class="ghost" title="Personalizar sonidos">♫+</button>
             <button id="mute-btn" class="ghost" title="Silenciar (M)">🔊</button>
             <button id="touch-table" class="ghost touch-only" aria-label="Mostrar tabla">≡</button>
             <button id="help-btn" class="ghost" title="Instrucciones (H)">?</button>
@@ -260,7 +259,6 @@
             </div>
             <div class="guide-row">
               <label class="touch-setting"><input type="checkbox" id="touch-toggle" /> Controles táctiles</label>
-              <button id="sound-pack-menu-btn" class="ghost">♫+ Paquete de sonidos</button>
             </div>
             <p class="touch-only mobile-tip">El campo llena la pantalla; la cámara sigue tu nave y el minimapa muestra la arena. Recomendado en horizontal.</p>
             <p class="touch-only mobile-tip">Para jugar sin las barras de Safari: Compartir → Añadir a pantalla de inicio → activa «Abrir como app» si aparece. Después abre Orbit Hill desde ese icono.</p>
@@ -459,6 +457,11 @@
           </div>
           <p class="dim">Cierra con H, Esc o el botón.</p>
           <div class="help-audio">
+            <h3>Gráficos</h3>
+            <label>Calidad <select id="graphics-quality" aria-label="Calidad gráfica"><option value="auto">Automática</option><option value="0">Alta</option><option value="1">Media</option><option value="2">Reducida</option></select></label>
+            <p class="dim">Para comparar, juega la misma escena con calidad alta y reducida.</p>
+          </div>
+          <div class="help-audio">
             <h3>Sonido</h3>
             <label>Efectos <input id="help-fx" type="range" min="0" max="100" data-mirror="fx-volume" /></label>
             <label>Música <input id="help-music" type="range" min="0" max="100" data-mirror="music-volume" /></label>
@@ -473,14 +476,6 @@
         </div>
       </div>
 
-      <div id="sound-pack" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sound-pack-title">
-        <div class="panel wide sound-pack-panel">
-          <h2 id="sound-pack-title">PAQUETE DE SONIDOS</h2>
-          <p class="dim">Carga .wav, .mp3 u .ogg de hasta 8 MB. Se guardan solo en este navegador y sustituyen el sonido sintetizado asignado.</p>
-          <div id="sound-pack-list" class="sound-pack-list"></div>
-          <p class="dim">En partidas LAN, cada piloto usa su propio paquete. Para compartirlo con todos haría falta una futura opción de paquete del anfitrión.</p>
-          <button id="sound-pack-close" class="primary">Listo</button>
-        </div>
       </div>
 
       <!-- Modo TV: QR para unirse y lista de mandos -->

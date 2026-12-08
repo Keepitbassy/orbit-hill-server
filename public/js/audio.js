@@ -39,9 +39,6 @@ export class Sfx {
     this.lastEngine = 0;
     this.engineNodes = null;
     this.engineTimer = null;
-    this.customSounds = new Map();
-    this.customMusic = null;
-    this.soundDb = null;
     this.listener = null;      // { x, y, w, h } de tu nave para el sonido posicional
     this.gates = new Map();    // antirrebote por tipo de sonido
     try {
@@ -158,11 +155,9 @@ export class Sfx {
     this.musicVolume = Math.max(0, Math.min(1, Number(value) || 0));
     try { localStorage.setItem(MUSIC_KEY, String(this.musicVolume)); } catch { /* private mode */ }
     if (this.music) this.music.gain.setTargetAtTime(this.musicVolume, this.ctx.currentTime, 0.02);
-    this.syncCustomMusicVolume();
   }
 
   setMuted(value) {
-    const wasMuted = this.muted;
     this.muted = !!value;
     try {
       localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
@@ -170,10 +165,6 @@ export class Sfx {
       /* modo privado */
     }
     if (this.muted) this.silenceEngine();
-    this.syncCustomMusicVolume();
-    // Si se silenció antes de empezar, la pista propia nunca llegó a crearse:
-    // al reactivar el sonido se arranca la correcta en lugar de la sintetizada.
-    if (wasMuted && !this.muted && this.musicMode && !this.customMusic && this.customSounds.has('music')) this.restartMusic();
     return this.muted;
   }
 
@@ -181,99 +172,12 @@ export class Sfx {
     return this.setMuted(!this.muted);
   }
 
-  /** Sound packs stay in this browser only; nothing is uploaded to the game server. */
-  async openSoundDb() {
-    if (this.soundDb) return this.soundDb;
-    if (!window.indexedDB) return null;
-    this.soundDb = await new Promise((resolve) => {
-      const request = indexedDB.open('orbit-hill-sound-pack', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('sounds', { keyPath: 'key' });
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
-    });
-    return this.soundDb;
-  }
-
-  async loadSoundPack() {
-    const db = await this.openSoundDb();
-    if (!db) return [];
-    const rows = await new Promise((resolve) => {
-      const request = db.transaction('sounds').objectStore('sounds').getAll();
-      request.onsuccess = () => resolve(request.result ?? []);
-      request.onerror = () => resolve([]);
-    });
-    // Solo se instalan los que faltan: reinstalar revocaría la URL de la
-    // música personalizada que puede estar sonando en ese momento.
-    for (const row of rows) if (!this.customSounds.has(row.key)) this.installCustomSound(row.key, row.blob, row.name);
-    return this.soundPackList();
-  }
-
-  installCustomSound(key, blob, name = 'Custom audio') {
-    const previous = this.customSounds.get(key);
-    if (previous?.url) URL.revokeObjectURL(previous.url);
-    this.customSounds.set(key, { blob, name, url: URL.createObjectURL(blob) });
-  }
-
-  soundPackList() { return [...this.customSounds.entries()].map(([key, value]) => ({ key, name: value.name })); }
-
-  async setCustomSound(key, file) {
-    const audioExt = /\.(wav|mp3|ogg|oga|m4a|aac|flac|webm)$/i.test(file?.name ?? '');
-    if (!file || !(file.type.startsWith('audio/') || (!file.type && audioExt))) throw new Error('Elige un archivo de audio (WAV, MP3 u OGG).');
-    if (file.size > 8 * 1024 * 1024) throw new Error('El archivo supera los 8 MB.');
-    this.installCustomSound(key, file, file.name);
-    const db = await this.openSoundDb();
-    if (db) db.transaction('sounds', 'readwrite').objectStore('sounds').put({ key, blob: file, name: file.name });
-    if (key === 'music') this.restartMusic();
-    return { key, name: file.name };
-  }
-
-  async removeCustomSound(key) {
-    const previous = this.customSounds.get(key);
-    if (previous?.url) URL.revokeObjectURL(previous.url);
-    this.customSounds.delete(key);
-    const db = await this.openSoundDb();
-    if (db) db.transaction('sounds', 'readwrite').objectStore('sounds').delete(key);
-    // Quitar la música propia vuelve a la banda sintetizada (no al silencio).
-    if (key === 'music') this.restartMusic();
-  }
-
-  /** Reinicia la música del modo en curso (p. ej. al cambiar la pista propia). */
+  /** Reinicia la música del modo en curso. */
   restartMusic() {
     const mode = this.musicMode;
     if (!mode) return;
     this.stopMusic();
     this.startMusic(mode);
-  }
-
-  previewCustomSound(key) { return this.playCustom(key, 0.85); }
-
-  playCustom(keys, gain = 1, at = null) {
-    if (this.muted) return false;
-    const key = Array.isArray(keys) ? keys.find((item) => this.customSounds.has(item)) : keys;
-    const item = this.customSounds.get(key);
-    if (!item) return false;
-    // Mismo presupuesto que la síntesis: con 8 naves disparando no se crean
-    // decenas de <audio> por segundo. Devuelve true igualmente para no
-    // superponer el sonido sintetizado.
-    if (key !== 'menu' && !this.spend()) return true;
-    const audio = new Audio(item.url);
-    audio.volume = Math.max(0, Math.min(1, this.fxVolume * gain * this.spatial(at).gain));
-    audio.play().catch(() => {});
-    return true;
-  }
-
-  playCustomMusic() {
-    const item = this.customSounds.get('music');
-    if (!item || this.muted) return false;
-    this.customMusic = new Audio(item.url);
-    this.customMusic.loop = true;
-    this.syncCustomMusicVolume();
-    this.customMusic.play().catch(() => {});
-    return true;
-  }
-
-  syncCustomMusicVolume() {
-    if (this.customMusic) this.customMusic.volume = this.muted ? 0 : this.musicVolume;
   }
 
   // ───────────────────────────────────────────────────── núcleo de síntesis
@@ -461,7 +365,6 @@ export class Sfx {
     this.stopMusic();
     this.musicMode = mode;
     this.musicStep = 0;
-    if (this.playCustomMusic()) return;
     this.musicPulse();
     const tempo = mode === 'chaos' ? (this.final ? 165 : 220) : mode === 'arcade' ? 240 : 310;
     this.musicTimer = window.setInterval(() => this.musicPulse(), tempo);
@@ -471,8 +374,7 @@ export class Sfx {
   setFinal(on) {
     if (this.final === !!on) return;
     this.final = !!on;
-    if (this.customMusic) this.customMusic.playbackRate = this.final ? 1.12 : 1;
-    else if (this.musicTimer) this.restartMusic();
+    if (this.musicTimer) this.restartMusic();
   }
 
   stopMusic() {
@@ -480,7 +382,6 @@ export class Sfx {
     if (this.musicTimer) window.clearInterval(this.musicTimer);
     this.musicTimer = null;
     this.musicMode = null;
-    if (this.customMusic) { this.customMusic.pause(); this.customMusic.currentTime = 0; this.customMusic = null; }
     this.silenceEngine();
   }
 
@@ -534,8 +435,6 @@ export class Sfx {
   }
 
   shoot(kind = 'auto', { n = 1, rapid = false, at = null, remote = false } = {}) {
-    const custom = remote ? 0.5 : 1;
-    if (this.playCustom([`shoot-${kind}`, 'shoot'], custom, at)) return;
     if (remote && !this.gate(`rshot-${kind}`, 45)) return;
     // Lanzallamas: 20 llamas/s → un "rugido" continuo, no 20 disparos.
     if (kind === 'flame' && !this.gate(remote ? 'rflame' : 'flame', 85)) return;
@@ -670,7 +569,6 @@ export class Sfx {
    * `at` + `remote` para cápsulas que recoge otro piloto.
    */
   pickup(kind = 'repair', { gold = false, at = null, remote = false } = {}) {
-    if (!remote && this.playCustom([`pickup-${kind}`, 'pickup'])) return;
     if (remote && !this.gate('rpickup', 90)) return;
     const v = this.voice({ at, gain: remote ? 0.45 : 1, send: 0.22, prio: remote ? 0 : 1, cost: 2 });
     if (!v) return;
@@ -883,7 +781,6 @@ export class Sfx {
   // ───────────────────────────────────────────────────────── combate y mundo
 
   blink(at = null) {
-    if (this.playCustom('blink', 1, at)) return;
     const v = this.voice({ at, send: 0.3, prio: at ? 0 : 1 });
     this.osc(v, { type: 'sine', f: 280, to: 1680, dur: 0.16, gain: 0.08 });
     this.noise(v, { dur: 0.16, gain: 0.05, filter: { type: 'bandpass', f: 600, to: 5000, q: 3 } });
@@ -893,13 +790,6 @@ export class Sfx {
   /** Motor continuo: se llama cada frame con empuje; se apaga solo al soltar. */
   engine(boosting = false) {
     if (this.muted || this.engineLevel <= 0) return;
-    if (this.customSounds.has('engine')) {
-      const now = performance.now();
-      if (now - this.lastEngine < 145) return;
-      this.lastEngine = now;
-      this.playCustom('engine', 0.45);
-      return;
-    }
     const ctx = this.ensure();
     if (!ctx) return;
     if (!this.engineNodes) {
@@ -986,7 +876,6 @@ export class Sfx {
 
   /** Explosión de área (lanzador, vórtice, bomba). */
   blast(at = null, size = 1) {
-    if (this.playCustom('explosion', 1, at)) return;
     this.explosion(at, 0.75 * size);
   }
 
@@ -1003,7 +892,6 @@ export class Sfx {
   }
 
   hit(at = null, self = !at) {
-    if (this.playCustom('hit', self ? 1 : 0.5, at)) return;
     if (!this.gate(self ? 'hit-self' : 'hit', self ? 40 : 30)) return;
     const v = this.voice({ at, send: 0.08, prio: self ? 1 : 0 });
     if (!v) return;
@@ -1021,7 +909,6 @@ export class Sfx {
 
   /** Impacto bloqueado por escudo: tañido de energía. */
   shield(at = null) {
-    if (this.playCustom('shield', 1, at)) return;
     if (!this.gate('shieldhit', 50)) return;
     const v = this.voice({ at, send: 0.2 });
     this.ping(v, vary(1500), { dur: 0.2, gain: 0.04 });
@@ -1042,7 +929,6 @@ export class Sfx {
   boom(scale = 1, at = null) { this.explosion(at, scale); }
 
   death(at = null, self = !at) {
-    if (this.playCustom('death', self ? 1 : 0.6, at)) return;
     this.explosion(at, self ? 1.6 : 1.2, self ? 1 : 0);
     const v = this.voice({ at, send: 0.35, prio: self ? 1 : 0 });
     this.osc(v, { type: 'sawtooth', f: 520, to: 50, dur: 0.6, gain: 0.07, filter: { type: 'lowpass', f: 2600, to: 300, q: 2 } });
@@ -1050,7 +936,6 @@ export class Sfx {
   }
 
   boost(at = null) {
-    if (this.playCustom('boost', 1, at)) return;
     const v = this.voice({ at, send: 0.15, prio: at ? 0 : 1 });
     this.noise(v, { dur: 0.32, gain: 0.1, attack: 0.03, filter: { type: 'bandpass', f: 400, to: 2600, q: 1.6 } });
     this.osc(v, { type: 'sawtooth', f: 120, to: 480, dur: 0.26, gain: 0.04, filter: { type: 'lowpass', f: 600, to: 2400, q: 3 } });
@@ -1088,7 +973,6 @@ export class Sfx {
   }
 
   win() {
-    if (this.playCustom('win')) return;
     const v = this.voice({ send: 0.4, prio: 1, cost: 3 });
     this.notes(v, [523, 659, 784], { type: 'triangle', step: 0.12, dur: 0.22, gain: 0.08, detune: 7 });
     for (const f of [523, 659, 784, 1046]) {
@@ -1099,7 +983,6 @@ export class Sfx {
   }
 
   lose() {
-    if (this.playCustom('lose')) return;
     const v = this.voice({ send: 0.45, prio: 1, cost: 3 });
     this.notes(v, [440, 392, 349], { type: 'triangle', step: 0.2, dur: 0.3, gain: 0.07 });
     for (const f of [262, 311, 392]) this.osc(v, { type: 'triangle', f, dur: 1.1, gain: 0.04, delay: 0.6, attack: 0.05 });
@@ -1320,7 +1203,6 @@ export class Sfx {
   // ─────────────────────────────────────────────────────────────── UI
 
   ui() {
-    if (this.playCustom('menu', 0.55)) return;
     if (!this.gate('ui', 30)) return;
     const v = this.voice({ send: 0.05, prio: 1 });
     this.osc(v, { type: 'sine', f: 1250, to: 1500, dur: 0.045, gain: 0.05 });

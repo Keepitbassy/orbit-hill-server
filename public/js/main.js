@@ -199,11 +199,6 @@ const el = {
   fxVolume: $('fx-volume'),
   musicVolume: $('music-volume'),
   engineVolume: $('engine-volume'),
-  soundPackBtn: $('sound-pack-btn'),
-  soundPackMenuBtn: $('sound-pack-menu-btn'),
-  soundPack: $('sound-pack'),
-  soundPackList: $('sound-pack-list'),
-  soundPackClose: $('sound-pack-close'),
   netStats: $('net-stats'),
   selfName: $('self-name'),
   selfTeam: $('self-team'),
@@ -2914,61 +2909,6 @@ function toggleMute() {
   if (!muted) sfx.ui();
 }
 
-const SOUND_PACK_SLOTS = [
-  ['shoot', 'Disparo'], ['shoot-nova', 'Disparo Nova'], ['explosion', 'Explosión'], ['pickup', 'Recoger cápsula'],
-  ['blink', 'Motor de Salto'], ['engine', 'Motor'], ['boost', 'Boost'], ['hit', 'Impacto en el casco'],
-  ['shield', 'Escudo'], ['death', 'Nave destruida'], ['win', 'Victoria'], ['lose', 'Derrota'],
-  ['menu', 'Clic de menú'], ['music', 'Música de fondo'],
-];
-
-function renderSoundPack() {
-  const saved = new Map(sfx.soundPackList().map((item) => [item.key, item.name]));
-  el.soundPackList.innerHTML = '';
-  for (const [key, label] of SOUND_PACK_SLOTS) {
-    const row = document.createElement('div');
-    row.className = 'sound-pack-row';
-    const name = document.createElement('div');
-    name.innerHTML = `<b>${escapeHtml(label)}</b><small>${escapeHtml(saved.get(key) ?? 'Sintetizado (por defecto)')}</small>`;
-    const choose = document.createElement('label');
-    choose.className = 'ghost';
-    choose.textContent = 'ELEGIR';
-    const input = document.createElement('input');
-    input.type = 'file'; input.accept = 'audio/wav,audio/mpeg,audio/ogg,audio/*';
-    input.addEventListener('change', async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        await sfx.setCustomSound(key, file);
-        sfx.unlock();
-        renderSoundPack();
-        toast(`${label}: sonido actualizado`, 1400);
-      } catch (error) { toast(error?.message ?? 'No se pudo cargar ese audio', 2200); }
-    });
-    choose.append(input);
-    const actions = document.createElement('button');
-    actions.type = 'button';
-    actions.className = 'ghost';
-    actions.textContent = saved.has(key) ? 'PROBAR' : 'POR DEFECTO';
-    actions.disabled = !saved.has(key);
-    actions.addEventListener('click', () => { sfx.unlock(); sfx.previewCustomSound(key); });
-    row.append(name, choose, actions);
-    if (saved.has(key)) {
-      const clear = document.createElement('button');
-      clear.type = 'button'; clear.className = 'ghost'; clear.textContent = '×'; clear.title = 'Volver al sonido sintetizado'; clear.setAttribute('aria-label', `Quitar sonido propio de ${label}`);
-      clear.addEventListener('click', async () => { await sfx.removeCustomSound(key); renderSoundPack(); });
-      row.append(clear);
-    }
-    el.soundPackList.append(row);
-  }
-}
-
-async function openSoundPack() {
-  sfx.unlock();
-  await sfx.loadSoundPack();
-  renderSoundPack();
-  show(el.soundPack, true);
-}
-
 // ───────────────────────────────────────────────── LAB CIUDADELA (armas y flancos)
 /** Selección ABSOLUTA de arma (1/2/3/4, □/X cicla, rueda del ratón). */
 function selectWeapon(next, { announce = true } = {}) {
@@ -4176,6 +4116,20 @@ function autoQuality(fps) {
   }
 }
 
+const graphicsQuality = $('graphics-quality');
+graphicsQuality.value = quality.forced === null ? 'auto' : String(quality.forced);
+graphicsQuality.addEventListener('change', () => {
+  const value = graphicsQuality.value;
+  quality.forced = value === 'auto' ? null : Number(value);
+  try {
+    if (quality.forced === null) localStorage.removeItem('orbit-hill-quality');
+    else localStorage.setItem('orbit-hill-quality', value);
+  } catch { /* almacenamiento no disponible */ }
+  quality.low = 0;
+  quality.high = 0;
+  applyQuality(quality.forced ?? 0);
+});
+
 let lastFrame = performance.now();
 function frame(now) {
   if (net.debugEnabled) debugFrames++;
@@ -4370,7 +4324,6 @@ el.muteBtn.addEventListener('click', toggleMute);
 el.fxVolume.addEventListener('input', () => sfx.setEffectsVolume(Number(el.fxVolume.value) / 100));
 el.musicVolume.addEventListener('input', () => sfx.setMusicVolume(Number(el.musicVolume.value) / 100));
 el.engineVolume?.addEventListener('input', () => sfx.setEngineLevel(Number(el.engineVolume.value) / 100));
-el.soundPackBtn.addEventListener('click', openSoundPack);
 $('chaos-mix-toggle')?.addEventListener('change', (event) => {
   net.send({ t: 'chaos_mix', on: event.target.checked });
   sfx.ui();
@@ -4378,9 +4331,6 @@ $('chaos-mix-toggle')?.addEventListener('change', (event) => {
 $('endless-toggle')?.addEventListener('change', (event) => {
   net.send({ t: 'arcade_endless', on: event.target.checked });
 });
-el.soundPackMenuBtn.addEventListener('click', openSoundPack);
-el.soundPackClose.addEventListener('click', () => show(el.soundPack, false));
-el.soundPack.addEventListener('click', (event) => { if (event.target === el.soundPack) show(el.soundPack, false); });
 $('help-btn').addEventListener('click', () => show(el.help, el.help.classList.contains('hidden')));
 $('help-close').addEventListener('click', () => show(el.help, false));
 
@@ -4430,7 +4380,6 @@ el.muteBtn.textContent = sfx.muted ? '🔇' : '🔊';
 el.fxVolume.value = String(Math.round(sfx.fxVolume * 100));
 el.musicVolume.value = String(Math.round(sfx.musicVolume * 100));
 if (el.engineVolume) el.engineVolume.value = String(Math.round(sfx.engineLevel * 100));
-sfx.loadSoundPack().catch(() => {});
 buildCameraUi();
 buildWorldSettings();
 buildCreateOptions();

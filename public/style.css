@@ -150,14 +150,6 @@ button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 .hud-buttons { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 .audio-level { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; height: 34px; border: 1px solid var(--line); border-radius: 8px; color: var(--dim); font: 700 10px var(--font); letter-spacing: 1px; background: rgba(20, 34, 60, 0.75); }
 .audio-level input { width: 52px; accent-color: #3ff2ff; cursor: pointer; }
-.sound-pack-panel { width: min(860px, 100%); }
-.sound-pack-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; }
-.sound-pack-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: rgba(10, 20, 40, .58); }
-.sound-pack-row b { display: block; font-size: 11px; letter-spacing: 1px; }
-.sound-pack-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 10px; margin-top: 3px; }
-.sound-pack-row input { display: none; }
-.sound-pack-row label, .sound-pack-row button { padding: 6px 8px; font-size: 10px; }
-@media (max-width: 620px) { .sound-pack-list { grid-template-columns: 1fr; } }
 
 button {
   font-family: var(--font);
