@@ -260,8 +260,18 @@ setInterval(() => {
   if (net.debugEnabled && !document.hidden) debugLoopMax = Math.max(debugLoopMax, now - debugLoopAt - 100);
   debugLoopAt = now;
 }, 100);
+let debugMatchSequence = 0, debugMatchId = null, debugMatchLive = false, debugMatchRoom = null;
+function debugMatchContext() {
+  const live = state.screen !== 'menu' && (state.phase === 'countdown' || state.phase === 'playing');
+  if (live && (!debugMatchLive || debugMatchRoom !== state.code)) {
+    debugMatchId = ++debugMatchSequence;
+    debugMatchRoom = state.code;
+  }
+  debugMatchLive = live;
+  return debugMatchId;
+}
 function debugRole() { return couch.tv ? 'tv' : padMode && padAvailable() ? 'controller' : 'player'; }
-net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, role: debugRole(), hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, httpSampleAt: debugHttpSampleAt, clientLoopMaxMs: Math.round(debugLoopMax), players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
+net.debugContext = () => ({ matchId: debugMatchContext(), phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, role: debugRole(), hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, httpSampleAt: debugHttpSampleAt, clientLoopMaxMs: Math.round(debugLoopMax), players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
 debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:transparent;color:white;padding:4px;font:10px monospace;max-width:70vw;max-height:75vh;overflow:visible;pointer-events:none;text-shadow:0 1px 3px #000';
@@ -276,7 +286,7 @@ debugText.style.margin = '0';
 const debugExport = document.createElement('button');
 debugExport.textContent = 'Export JSON';
 debugExport.onclick = () => {
-  const blob = new Blob([JSON.stringify({ version: '2.3', exportedAt: new Date().toISOString(), device: navigator.userAgent, role: debugRole(), samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({ version: '2.3', exportedAt: new Date().toISOString(), device: navigator.userAgent, role: debugRole(), samples: net.samples, matches: [...new Set(net.samples.filter(s => s.matchId != null).map(s => s.matchId))].map(id => ({ id, samples: net.samples.filter(s => s.matchId === id).length })), spikes: net.samples.filter(s => s.rtt >= 200).map(s => ({ time: s.time, matchId: s.matchId, rtt: s.rtt, clientLoopMaxMs: s.clientLoopMaxMs, httpRtt: s.httpRtt, httpSampleAt: s.httpSampleAt, clientMetrics: s.clientMetrics, nearbyIncidents: s.nearbyIncidents })), timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = 'orbit-hill-network.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -314,7 +324,7 @@ setInterval(() => {
   debugSnapshots = 0; debugFrames = 0; debugLast = now;
   if (!net.debugEnabled) return;
   const phase = net.debugContext().phase;
-  const samples = net.samples.filter(s => s.phase === phase && s.endPhase === phase && !s.hidden);
+  const samples = net.samples.filter(s => s.matchId === debugMatchId && s.phase === phase && s.endPhase === phase && !s.hidden);
   if (!debugHttpBusy && now - debugHttpAt >= 5000) {
     debugHttpBusy = true; debugHttpAt = now; const epoch = net.debugEpoch;
     const abort = new AbortController(); const timer = setTimeout(() => abort.abort(), 4000);
@@ -1010,6 +1020,7 @@ function show(node, on = true) {
 
 function setScreen(name) {
   state.screen = name;
+  if (net.debugEnabled) debugMatchContext();
   if (name !== 'playing') show($('respawn-class'), false);
   if (name === 'menu' || name === 'lobby' || name === 'ended') sfx.stopMusic();
   touchTable = false; touch.clear(); show(el.scoreboard, false);
@@ -1387,6 +1398,7 @@ function applyRoster(msg) {
   state.roster = new Map(msg.players.map((p) => [p.id, p]));
   state.host = msg.host;
   state.phase = msg.phase;
+  if (net.debugEnabled) debugMatchContext();
   if (msg.mode) state.mode = msg.mode;
   if (Array.isArray(msg.modes) && msg.modes.length) state.modes = msg.modes;
   if (msg.code) state.code = msg.code;
@@ -1803,6 +1815,7 @@ net.on('snap', (snap) => {
   // de si estamos en partida o entre partidas.
   const phaseChanged = !!snap.ph && snap.ph !== state.phase;
   if (snap.ph) state.phase = snap.ph;
+  if (net.debugEnabled && phaseChanged) debugMatchContext();
   updateIntro(snap, phaseChanged);
   // El mapa de la partida es autoridad del servidor: si cambia, se limpia todo.
   applySnapshotBattlefield(snap.tac?.map);
