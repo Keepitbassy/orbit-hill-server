@@ -472,10 +472,12 @@ export class Room {
       if (exceptId && client.playerId === exceptId) continue;
       // Mandos ligeros (gamepads de la pantalla TV) no necesitan snapshots.
       if (snapshot && client.lite) continue;
+      if (snapshot && client.socket?.bufferedAmount > NET.maxBufferedBytes) continue;
       client.sendRaw(payload);
     }
     for (const client of this.spectators.values()) {
       if (exceptId && client.playerId === exceptId) continue;
+      if (snapshot && client.socket?.bufferedAmount > NET.maxBufferedBytes) continue;
       client.sendRaw(payload);
     }
   }
