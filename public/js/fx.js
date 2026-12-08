@@ -122,6 +122,7 @@ export class Particles {
    * `cull` = rectángulo visible de la copia toroidal actual (o null).
    */
   draw(ctx, cull = null, quality = 0) {
+    if (this.list.length === 0) return;
     const groups = new Map();
     for (const p of this.list) {
       if (cull) {
