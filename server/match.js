@@ -4177,11 +4177,11 @@ export class Match {
     if (!this.tacticalActive) return null;
     let best = null;
     let bestD = Infinity;
-    for (const o of this.list()) {
+    for (const o of this.players.values()) {
       if (!o.downed || o.id === p.id || o.team !== p.team) continue;
       let nearest = null;
       let nd = Infinity;
-      for (const a of this.list()) {
+      for (const a of this.players.values()) {
         if (!a.alive || a.downed || a.team !== o.team) continue;
         const da = torusDistance(a.x, a.y, o.x, o.y, this.world);
         if (da < nd) {
