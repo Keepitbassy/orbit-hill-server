@@ -3982,12 +3982,18 @@ function updateChaosHud(snap) {
 /** Efectos efímeros dibujados por el renderer (rayos y textos flotantes). */
 const fxState = { lightning: [], floaters: [], rails: [] };
 function stepFx(dt) {
-  for (const r of fxState.rails) r.t -= dt;
-  fxState.rails = fxState.rails.filter((r) => r.t > 0);
-  for (const l of fxState.lightning) l.t -= dt;
-  fxState.lightning = fxState.lightning.filter((l) => l.t > 0);
-  for (const f of fxState.floaters) f.t += dt;
-  fxState.floaters = fxState.floaters.filter((f) => f.t < f.life);
+  if (fxState.rails.length) {
+    for (const r of fxState.rails) r.t -= dt;
+    fxState.rails = fxState.rails.filter((r) => r.t > 0);
+  }
+  if (fxState.lightning.length) {
+    for (const l of fxState.lightning) l.t -= dt;
+    fxState.lightning = fxState.lightning.filter((l) => l.t > 0);
+  }
+  if (fxState.floaters.length) {
+    for (const f of fxState.floaters) f.t += dt;
+    fxState.floaters = fxState.floaters.filter((f) => f.t < f.life);
+  }
 }
 
 /** ¿Pasa (x,y) cerca de mi nave? (para destellos y sacudidas locales). */
