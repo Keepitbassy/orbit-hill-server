@@ -1576,7 +1576,7 @@ function renderScoreboard() {
 function configHeader(snap) {
   const mode = state.mode;
   if (mode === 'stocks') return `Stocks · ${snap?.settings?.stocks ?? STOCKS_DEFAULT} vidas por piloto · último equipo en pie`;
-  if (mode === 'asteroids') return 'Francotiradores · apunta con clic derecho / LT · 110 con la mira fija · 3 vidas';
+  if (mode === 'asteroids') return 'Francotiradores · rifle de duelo · disparo inmediato · 3 vidas';
   if (mode === 'asteroids3') return 'Knockout · 3 vidas de 3 puntos · cada golpe te lanza más lejos';
   if (mode === 'stocks') return `Stocks · ${Math.floor(snap?.sc?.[0] ?? 0)} de ${Math.floor(snap?.sc?.[1] ?? 0)} pilotos en pie`;
   if (mode === 'arcade') {
