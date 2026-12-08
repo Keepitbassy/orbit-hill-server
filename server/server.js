@@ -445,6 +445,8 @@ export function createGameServer(options = {}) {
     for (const [socket, client] of clients) {
       if (socket.isAlive === false) {
         if (client.room) client.room.removeClient(client.playerId);
+        client.room = null;
+        client.roomCode = null;
         clients.delete(socket);
         socket.terminate();
         continue;
