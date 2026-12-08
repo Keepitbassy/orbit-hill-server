@@ -4211,8 +4211,9 @@ export class Match {
    * quede dentro de NET.maxSnapshotBytes.
    */
   snapshot() {
+    const players = this.list();
     const ps = [];
-    for (const p of this.list()) {
+    for (const p of players) {
       let flags = 0;
       if (p.alive) flags |= FLAG.ALIVE;
       if (this.time < p.protectUntil) flags |= FLAG.PROTECTED;
@@ -4248,7 +4249,7 @@ export class Match {
 
     // Buffs activos: solo los jugadores que tienen alguno (compacto).
     const bf = [];
-    for (const p of this.list()) {
+    for (const p of players) {
       if (BUFF_TYPES.some((type) => p.buffs[type] > 0)) {
         bf.push([p.id, r1(p.buffs.shield), r1(p.buffs.rapid), r1(p.buffs.spread), r1(p.buffs.laser), r1(p.buffs.heavy), r1(p.buffs.homing), r1(p.buffs.mine), r1(p.buffs.barrage), r1(p.buffs.overdrive), r1(p.buffs.magnet), r1(p.buffs.leech), r1(p.buffs.jam), r1(p.buffs.nova), r1(p.buffs.ricochet), r1(p.buffs.vortex), r1(p.buffs.chain), r1(p.buffs.blades), r1(p.buffs.ram), r1(p.buffs.gravity), r1(p.buffs.inverted), ...MAYHEM_BUFFS.map((t) => r1(p.buffs[t] ?? 0))]);
       }
@@ -4298,8 +4299,8 @@ export class Match {
         r1(this.chaosSurge),
         r1(this.chaosSurge > 0 ? 0 : Math.max(0, CHAOS.surgeEvery - this.chaosSurgeClock)),
         this.chaosBountyId(),
-        this.list().filter((p) => (p.streak ?? 0) > 0).map((p) => [p.id, p.streak]),
-        this.list().filter((p) => p.potato).map((p) => [p.id, r1(p.potato.fuse)]),
+        players.filter((p) => (p.streak ?? 0) > 0).map((p) => [p.id, p.streak]),
+        players.filter((p) => p.potato).map((p) => [p.id, r1(p.potato.fuse)]),
         this.chaosFinal ? 1 : 0,
       ] : null,
       dc: this.fullArsenal ? this.decoys.map((d) => [r2(d.x), r2(d.y), r2(d.angle), d.owner]) : [],
