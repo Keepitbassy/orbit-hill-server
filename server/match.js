@@ -1235,7 +1235,7 @@ export class Match {
   }
 
   /** Un paso de simulacion. dt en segundos. */
-  tick(dt = DT) {
+  tick(dt = DT, profiler = null, timings = null) {
     this.time += dt;
     this.tickCount += 1;
 
@@ -1265,10 +1265,10 @@ export class Match {
 
     if (this.rules.timeLimit != null) this.timeLeft = Math.max(0, this.timeLeft - dt);
 
-    this.stepPlayers(dt);
+    this.stepPlayers(dt, profiler, timings);
     this.stepRevives(dt);
-    this.stepBullets(dt);
-    this.stepAsteroids(dt);
+    if (profiler?.active) profiler.measure('collisions', () => { this.stepBullets(dt); this.stepAsteroids(dt); }, timings);
+    else { this.stepBullets(dt); this.stepAsteroids(dt); }
     this.stepSuperCore(dt);
     this.stepPickups(dt);
     if (this.chaosOn) {
@@ -1358,7 +1358,7 @@ export class Match {
     return 'draw';
   }
 
-  stepPlayers(dt) {
+  stepPlayers(dt, profiler = null, timings = null) {
     for (const p of this.list()) {
       p.fireCd = Math.max(0, p.fireCd - dt);
       p.boostCd = Math.max(0, p.boostCd - dt);
@@ -1394,7 +1394,8 @@ export class Match {
         continue;
       }
 
-      if (p.bot) this.botThink(p, dt);
+      if (p.bot && profiler?.active) profiler.measure('ai', () => this.botThink(p, dt), timings);
+      else if (p.bot) this.botThink(p, dt);
       const input = p.input;
       // Knockout: el tope abierto por un golpe cae al ritmo de la fricción
       // (la nave vuela libre) y se cierra al volver a velocidad normal.
@@ -2167,6 +2168,7 @@ export class Match {
   }
 
   stepBullets(dt) {
+    if (this.bullets.length === 0) return;
     const survivors = [];
     for (const b of this.bullets) {
       const kind = b.kind ?? 'auto';
@@ -2220,8 +2222,20 @@ export class Match {
         }
       }
       if (b.kind === 'homing') {
-        const target = this.mode === 'arcade' ? this.nearestEnemy(b.x, b.y, 900) : this.list().filter((p) => this.canBulletHit(b, p) && p.alive)
-          .sort((a, c) => torusDistance(b.x, b.y, a.x, a.y, this.world) - torusDistance(b.x, b.y, c.x, c.y, this.world))[0];
+        let target = null;
+        if (this.mode === 'arcade') {
+          target = this.nearestEnemy(b.x, b.y, 900);
+        } else {
+          let best = Infinity;
+          for (const p of this.players.values()) {
+            if (!this.canBulletHit(b, p) || !p.alive) continue;
+            const distance = torusDistance(b.x, b.y, p.x, p.y, this.world);
+            if (distance < best) {
+              best = distance;
+              target = p;
+            }
+          }
+        }
         if (target) {
           const to = torusDelta(b.x, b.y, target.x, target.y, this.world);
           const angle = Math.atan2(to.dy, to.dx);
@@ -3055,6 +3069,7 @@ export class Match {
   }
 
   stepAsteroids(dt) {
+    if (this.asteroids.length === 0) return;
     const world = this.world;
     for (const a of this.asteroids) {
       a.x = wrap(a.x + a.vx * dt, world.w);
@@ -3099,9 +3114,10 @@ export class Match {
 
   stepHill(dt) {
     // La colina de ESTA partida (posición y radio propios), nunca la global.
-    const counts = countInHill(this.list(), this.hill);
+    const players = this.list();
+    const counts = countInHill(players, this.hill);
     // Tiempo de cada piloto dentro de la colina (premio «Rey de la colina»).
-    for (const p of this.list()) {
+    for (const p of players) {
       if (p.alive && !p.downed && torusDistance(p.x, p.y, this.hill.x, this.hill.y, this.world) <= this.hill.radius) {
         this.statsFor(p.id).hill += dt;
       }
@@ -3133,18 +3149,21 @@ export class Match {
       this.score.coral = this.teamKills.coral;
       return;
     }
-    if (this.mode === 'ffa') {
-      const sorted = this.list().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      this.ffaLeader = sorted[0]?.id ?? null;
-      this.score.cyan = sorted[0]?.kills ?? 0;
-      this.score.coral = sorted[1]?.kills ?? 0;
-      return;
-    }
-    if (this.mode === 'chaos') {
-      const sorted = this.list().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      this.ffaLeader = sorted[0]?.id ?? null;
-      this.score.cyan = sorted[0]?.kills ?? 0;
-      this.score.coral = sorted[1]?.kills ?? 0;
+    if (this.mode === 'ffa' || this.mode === 'chaos') {
+      let first = null;
+      let second = null;
+      const ahead = (a, b) => !b || a.kills > b.kills || (a.kills === b.kills && a.deaths < b.deaths);
+      for (const p of this.players.values()) {
+        if (ahead(p, first)) {
+          second = first;
+          first = p;
+        } else if (ahead(p, second)) {
+          second = p;
+        }
+      }
+      this.ffaLeader = first?.id ?? null;
+      this.score.cyan = first?.kills ?? 0;
+      this.score.coral = second?.kills ?? 0;
       return;
     }
     if (this.mode === 'stocks') {
@@ -3898,21 +3917,25 @@ export class Match {
     // Objetivos segun modo: enemigos reales (equipo o todos), nunca aliados, y
     // NUNCA a través del humo: lo que una nube tapa, la IA no lo ve ni lo
     // apunta (la autoridad aplica la misma LOS al disparar).
-    const enemies = this.list().filter(
-      (o) => o.alive && areEnemies(this.mode, p, o) && !this.smokeBlocked(p.x, p.y, o.x, o.y) && !this.hiddenInFog(p, o),
-    );
-    // Los señuelos engañan a la IA igual que a un humano.
-    for (const d of this.decoys ?? []) {
-      if (d.owner !== p.id) enemies.push({ id: `decoy-${d.id}`, x: d.x, y: d.y, vx: d.vx, vy: d.vy, alive: true, protectUntil: 0 });
-    }
     let target = null;
     let best = Infinity;
-    for (const e of enemies) {
+    for (const e of this.players.values()) {
+      if (!e.alive || !areEnemies(this.mode, p, e) || this.smokeBlocked(p.x, p.y, e.x, e.y) || this.hiddenInFog(p, e)) continue;
       const d = torusDistance(p.x, p.y, e.x, e.y, world);
       const bias = this.time < e.protectUntil ? 260 : 0;
       if (d + bias < best) {
         best = d + bias;
         target = e;
+      }
+    }
+    // Los señuelos engañan a la IA igual que a un humano.
+    for (const d of this.decoys ?? []) {
+      if (d.owner === p.id) continue;
+      const distance = torusDistance(p.x, p.y, d.x, d.y, world);
+      const bias = this.time < 0 ? 260 : 0;
+      if (distance + bias < best) {
+        best = distance + bias;
+        target = { id: `decoy-${d.id}`, x: d.x, y: d.y, vx: d.vx, vy: d.vy, alive: true, protectUntil: 0 };
       }
     }
 
@@ -4170,11 +4193,11 @@ export class Match {
     if (!this.tacticalActive) return null;
     let best = null;
     let bestD = Infinity;
-    for (const o of this.list()) {
+    for (const o of this.players.values()) {
       if (!o.downed || o.id === p.id || o.team !== p.team) continue;
       let nearest = null;
       let nd = Infinity;
-      for (const a of this.list()) {
+      for (const a of this.players.values()) {
         if (!a.alive || a.downed || a.team !== o.team) continue;
         const da = torusDistance(a.x, a.y, o.x, o.y, this.world);
         if (da < nd) {
@@ -4211,8 +4234,9 @@ export class Match {
    * quede dentro de NET.maxSnapshotBytes.
    */
   snapshot() {
+    const players = this.list();
     const ps = [];
-    for (const p of this.list()) {
+    for (const p of players) {
       let flags = 0;
       if (p.alive) flags |= FLAG.ALIVE;
       if (this.time < p.protectUntil) flags |= FLAG.PROTECTED;
@@ -4248,7 +4272,7 @@ export class Match {
 
     // Buffs activos: solo los jugadores que tienen alguno (compacto).
     const bf = [];
-    for (const p of this.list()) {
+    for (const p of players) {
       if (BUFF_TYPES.some((type) => p.buffs[type] > 0)) {
         bf.push([p.id, r1(p.buffs.shield), r1(p.buffs.rapid), r1(p.buffs.spread), r1(p.buffs.laser), r1(p.buffs.heavy), r1(p.buffs.homing), r1(p.buffs.mine), r1(p.buffs.barrage), r1(p.buffs.overdrive), r1(p.buffs.magnet), r1(p.buffs.leech), r1(p.buffs.jam), r1(p.buffs.nova), r1(p.buffs.ricochet), r1(p.buffs.vortex), r1(p.buffs.chain), r1(p.buffs.blades), r1(p.buffs.ram), r1(p.buffs.gravity), r1(p.buffs.inverted), ...MAYHEM_BUFFS.map((t) => r1(p.buffs[t] ?? 0))]);
       }
@@ -4298,8 +4322,8 @@ export class Match {
         r1(this.chaosSurge),
         r1(this.chaosSurge > 0 ? 0 : Math.max(0, CHAOS.surgeEvery - this.chaosSurgeClock)),
         this.chaosBountyId(),
-        this.list().filter((p) => (p.streak ?? 0) > 0).map((p) => [p.id, p.streak]),
-        this.list().filter((p) => p.potato).map((p) => [p.id, r1(p.potato.fuse)]),
+        players.filter((p) => (p.streak ?? 0) > 0).map((p) => [p.id, p.streak]),
+        players.filter((p) => p.potato).map((p) => [p.id, r1(p.potato.fuse)]),
         this.chaosFinal ? 1 : 0,
       ] : null,
       dc: this.fullArsenal ? this.decoys.map((d) => [r2(d.x), r2(d.y), r2(d.angle), d.owner]) : [],

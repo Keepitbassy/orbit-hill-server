@@ -254,16 +254,39 @@ const shake = new Shake();
 const net = new Net({});
 // Local diagnostics: never changes room settings or gameplay.
 let debugFrames = 0, debugFps = 0, debugSnapshots = 0, debugSnapshotHz = 0, debugHttp = null, debugHttpBusy = false, debugHttpAt = 0;
-net.debugContext = () => ({ phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
+let debugLoopMax = 0, debugLoopAt = performance.now(), debugHttpSampleAt = null;
+setInterval(() => {
+  const now = performance.now();
+  if (net.debugEnabled && !document.hidden) debugLoopMax = Math.max(debugLoopMax, now - debugLoopAt - 100);
+  debugLoopAt = now;
+}, 100);
+let debugMatchSequence = 0, debugMatchId = null, debugMatchLive = false, debugMatchRoom = null;
+function debugMatchContext() {
+  const live = state.screen !== 'menu' && (state.phase === 'countdown' || state.phase === 'playing');
+  if (live && (!debugMatchLive || debugMatchRoom !== state.code)) {
+    debugMatchId = ++debugMatchSequence;
+    debugMatchRoom = state.code;
+  }
+  debugMatchLive = live;
+  return debugMatchId;
+}
+function debugRole() { return couch.tv ? 'tv' : padMode && padAvailable() ? 'controller' : 'player'; }
+net.debugContext = () => ({ matchId: debugMatchContext(), phase: state.screen === 'menu' ? 'menu' : state.phase, mode: state.mode, map: state.battlefield, tv: !!couch.tv, role: debugRole(), hidden: document.hidden, fps: debugFps, snapshotHz: debugSnapshotHz, httpRtt: debugHttp, httpSampleAt: debugHttpSampleAt, clientLoopMaxMs: Math.round(debugLoopMax), players: [...state.roster.values()].filter(p => !p.bot).length, bots: [...state.roster.values()].filter(p => p.bot).length });
 const debugPanel = document.createElement('aside');
 debugPanel.hidden = true;
-debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:#101827;color:white;padding:8px;font:12px monospace;max-width:85vw;max-height:65vh;overflow:auto;pointer-events:auto';
+debugPanel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:9999;background:transparent;color:white;padding:4px;font:10px monospace;max-width:70vw;max-height:75vh;overflow:visible;pointer-events:none;text-shadow:0 1px 3px #000';
+const debugLauncher = document.createElement('button');
+debugLauncher.type = 'button';
+debugLauncher.textContent = 'NET';
+debugLauncher.hidden = true;
+debugLauncher.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 42px);right:env(safe-area-inset-right,0px);z-index:10000;background:transparent;color:white;text-shadow:0 1px 3px #000;border:1px solid #64748b;border-radius:4px;padding:6px;font:11px monospace;touch-action:manipulation';
+debugLauncher.addEventListener('click', () => toggleNetworkDebug(!net.debugEnabled));
 const debugText = document.createElement('pre');
 debugText.style.margin = '0';
 const debugExport = document.createElement('button');
 debugExport.textContent = 'Export JSON';
 debugExport.onclick = () => {
-  const blob = new Blob([JSON.stringify({ version: 2, device: navigator.userAgent, samples: net.samples, timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({ version: '2.3', exportedAt: new Date().toISOString(), device: navigator.userAgent, role: debugRole(), samples: net.samples, matches: [...new Set(net.samples.filter(s => s.matchId != null).map(s => s.matchId))].map(id => ({ id, samples: net.samples.filter(s => s.matchId === id).length })), spikes: net.samples.filter(s => s.rtt >= 200).map(s => ({ time: s.time, matchId: s.matchId, rtt: s.rtt, clientLoopMaxMs: s.clientLoopMaxMs, httpRtt: s.httpRtt, httpSampleAt: s.httpSampleAt, clientMetrics: s.clientMetrics, nearbyIncidents: s.nearbyIncidents })), timeouts: net.pingTimeouts }, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = 'orbit-hill-network.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -273,18 +296,27 @@ debugClose.textContent = '×';
 function toggleNetworkDebug(enabled) {
   net.debugEnabled = enabled;
   debugPanel.hidden = !enabled;
-  if (enabled) resetDebug();
+  if (enabled) { resetDebug(); setDebugCompact(padModeActive()); }
+  debugLauncher.hidden = !padModeActive() || enabled;
 }
 debugClose.onclick = () => toggleNetworkDebug(false);
 function resetDebug() {
-  net.debugEpoch++; net.samples = []; net.debugPending.clear(); net.pingTimeouts = 0;
+  net.debugEpoch++; net.clientMetrics = net.newClientMetrics(); debugLoopMax = 0; debugLoopAt = performance.now(); debugHttpSampleAt = null; net.samples = []; net.debugPending.clear(); net.pingTimeouts = 0;
   debugFrames = debugSnapshots = debugFps = debugSnapshotHz = 0; debugHttp = null; debugLast = performance.now(); debugText.textContent = 'Waiting for samples…';
 }
 const debugReset = document.createElement('button'); debugReset.textContent = 'Reset Statistics'; debugReset.onclick = resetDebug;
 const debugGraph = document.createElement('canvas'); debugGraph.width = 260; debugGraph.height = 70; debugGraph.style.maxWidth = '100%';
-debugPanel.append(debugText, debugGraph, debugExport, debugReset, debugClose);
-document.body.append(debugPanel);
-let debugLast = performance.now();
+const debugCompact = document.createElement('button');
+debugCompact.textContent = 'Compact';
+let compact = false;
+function setDebugCompact(on) { compact = on; debugText.hidden = on; debugGraph.hidden = on; debugExport.hidden = on; debugReset.hidden = on; debugCompact.textContent = on ? 'NET · '+net.ping+' ms' : 'Compact'; }
+debugCompact.onclick = () => setDebugCompact(!compact);
+for (const button of [debugExport, debugReset, debugClose, debugCompact]) {
+  button.style.cssText = 'pointer-events:auto;font:10px monospace;padding:3px;margin:1px;background:rgba(16,24,39,.75);color:white;border:1px solid #64748b;border-radius:4px';
+}
+debugPanel.append(debugCompact, debugClose, debugText, debugGraph, debugExport, debugReset);
+document.body.append(debugPanel, debugLauncher);
+let debugLast = performance.now(), lastLoopSample = null;
 setInterval(() => {
   const now = performance.now();
   debugFps = Math.round(debugFrames * 1000 / Math.max(1, now - debugLast));
@@ -292,12 +324,15 @@ setInterval(() => {
   debugSnapshots = 0; debugFrames = 0; debugLast = now;
   if (!net.debugEnabled) return;
   const phase = net.debugContext().phase;
-  const samples = net.samples.filter(s => s.phase === phase && s.endPhase === phase && !s.hidden);
+  const samples = net.samples.filter(s => s.matchId === debugMatchId && s.phase === phase && s.endPhase === phase && !s.hidden);
   if (!debugHttpBusy && now - debugHttpAt >= 5000) {
     debugHttpBusy = true; debugHttpAt = now; const epoch = net.debugEpoch;
     const abort = new AbortController(); const timer = setTimeout(() => abort.abort(), 4000);
-    fetch('/network-ping', {cache:'no-store', signal:abort.signal}).then(r => { if (r.status === 204 && epoch === net.debugEpoch) debugHttp = Math.round(performance.now()-now); }).catch(() => {}).finally(() => {clearTimeout(timer); debugHttpBusy = false;});
+    fetch('/network-ping', {cache:'no-store', signal:abort.signal}).then(r => { if (r.status === 204 && epoch === net.debugEpoch) { debugHttp = Math.round(performance.now()-now); debugHttpSampleAt = Date.now(); } }).catch(() => {}).finally(() => {clearTimeout(timer); debugHttpBusy = false;});
   }
+  const latest = net.samples.at(-1);
+  if (latest && latest.time !== lastLoopSample) { lastLoopSample = latest.time; debugLoopMax = 0; }
+  if (compact) { debugCompact.textContent = 'NET · '+net.ping+' ms'; return; }
   const ctx = debugGraph.getContext('2d'); ctx.clearRect(0,0,260,70);
   const recent = samples.slice(-60);
   for (const [key, color, scale] of [['rtt','#60a5fa',Math.max(200,...recent.map(s=>s.rtt))],['fps','#4ade80',65]]) {
@@ -306,21 +341,30 @@ setInterval(() => {
   const rtts = samples.map(s => s.rtt);
   const jitter = rtts.length > 1 ? Math.round(rtts.slice(1).reduce((sum, v, i) => sum + Math.abs(v-rtts[i]), 0)/(rtts.length-1)) : 0;
   const d = net.serverDebug;
+  const incident = d?.incidents?.at(-1);
+  const correlated = samples.filter(s => s.nearbyIncidents?.length).at(-1);
 
   debugText.textContent = [
-    'NETWORK DEBUG v2 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
+    'NETWORK DEBUG v2.3 | '+phase, 'RTT: '+net.ping+' ms | phase avg: '+(rtts.length ? Math.round(rtts.reduce((a,b)=>a+b,0)/rtts.length) : '—'),
     'HTTP: '+(debugHttp ?? '—')+' ms | Snap: '+debugSnapshotHz.toFixed(1)+' Hz',
     'Tick Hz: '+(d?.tickHz?.toFixed(1) ?? '—')+' | Max delay: '+(d?.maxTimerDelayMs ?? '—')+' ms',
-    'Mode: '+state.mode+' | TV: '+!!couch.tv,
+    'Role: '+debugRole()+' | Mode: '+state.mode,
     'Graph: RTT blue / FPS green',
     'Min/max: '+(rtts.length ? Math.min(...rtts)+'/'+Math.max(...rtts) : '—'),
     'Jitter: '+jitter+' ms | FPS: '+debugFps,
+    'Client loop max: '+(latest?.clientLoopMaxMs ?? '—')+' ms',
+    'Parse/dispatch max: '+(latest?.clientMetrics?.maxParseMs?.toFixed(2) ?? '—')+'/'+(latest?.clientMetrics?.maxDispatchMs?.toFixed(2) ?? '—')+' ms',
+    'RX chars/s: '+(latest?.clientMetrics ? Math.round(latest.clientMetrics.textChars*1000/latest.clientMetrics.windowMs) : '—'),
     'Client queue: '+(net.socket?.bufferedAmount ?? 0)+' B',
     'Server tick: '+(Number.isFinite(d?.tickMs) ? d.tickMs.toFixed(1)+' ms' : '—'),
     'Timer delay: '+(d ? d.timerDelayMs+' ms' : '—'),
     'Server queue: '+(d?.buffered ?? '—')+' B',
     'Connections: '+(d?.connections ?? '—'),
-    'Timeouts: '+net.pingTimeouts
+    'CPU/RAM: '+(d?.resources?.cpuPercent ?? '—')+'% / '+(d?.resources ? Math.round(d.resources.rssBytes/1048576)+' MB' : '—'),
+    'GC: '+(d?.gc?.count ?? '—')+' | EL max: '+(d?.eventLoop?.maxMs ?? '—')+' ms',
+    'Incidents > '+(d?.budgetMs ?? 16.67)+' ms: '+(d?.incidents?.length ?? '—')+' | Timeouts: '+net.pingTimeouts,
+    'Last incident: '+(incident ? new Date(incident.at).toISOString()+' / '+incident.tickMs+' ms' : '—'),
+    'RTT overlap: '+(correlated ? correlated.rtt+' ms @ '+new Date(correlated.time).toISOString() : '—')
   ].join('\n');
 }, 1000);
 
@@ -405,6 +449,7 @@ function updateTouchLayout() {
   root.classList.toggle('pad-mode', padMode && padAvailable());
   show($('touch-controls'), touchMode && state.screen === 'playing' && !state.spectator);
   show($('pad-view-toggle'), padAvailable() && !padMode && state.screen === 'playing');
+  debugLauncher.hidden = !padModeActive() || net.debugEnabled;
   keepAwake(padModeActive());
   renderCouchPanel();
   renderer.resize();
@@ -461,11 +506,17 @@ function updatePadBar(dt, view) {
   const meta = state.roster.get(state.selfId);
   const color = meta?.color ?? TEAM_COLORS[state.team] ?? '#3ff2ff';
   const controls = $('touch-controls');
-  document.documentElement.style.setProperty('--pad-color', color);
-  $('pad-name').textContent = meta?.name ?? state.name;
+  const rootStyle = document.documentElement.style;
+  if (rootStyle.getPropertyValue('--pad-color') !== color) rootStyle.setProperty('--pad-color', color);
+  const name = meta?.name ?? state.name;
+  const nameNode = $('pad-name');
+  if (nameNode.textContent !== name) nameNode.textContent = name;
   const hp = me ? clamp(me.hp, 0, 100) : 0;
-  $('pad-hp').style.width = `${me?.alive ? hp : 0}%`;
-  $('pad-status').textContent = !me ? '' : me.downed ? 'DERRIBADO' : !me.alive ? 'REAPARECIENDO' : `${me.kills ?? 0} bajas · ${net.ping || '—'} ms`;
+  const hpNode = $('pad-hp');
+  const hpWidth = `${me?.alive ? hp : 0}%`;
+  if (hpNode.style.width !== hpWidth) hpNode.style.width = hpWidth;
+  const statusNode = $('pad-status');
+  const status = !me ? '' : me.downed ? 'DERRIBADO' : !me.alive ? 'REAPARECIENDO' : `${me.kills ?? 0} bajas · ${net.ping || '—'} ms`;
   controls.classList.toggle('down', !!me && (!me.alive || me.downed));
   if (me && padLastHp !== null && me.hp < padLastHp - 0.5) {
     controls.classList.add('hit');
@@ -480,8 +531,10 @@ function updatePadBar(dt, view) {
     controls.classList.add('spawn');
     padSpawnUntil = performance.now() + 2200;
   }
-  if (performance.now() < padSpawnUntil) $('pad-status').textContent = '¡REAPARECISTE! Busca la flecha ▼';
-  else controls.classList.remove('spawn');
+  const spawning = performance.now() < padSpawnUntil;
+  const nextStatus = spawning ? '¡REAPARECISTE! Busca la flecha ▼' : status;
+  if (statusNode.textContent !== nextStatus) statusNode.textContent = nextStatus;
+  if (!spawning) controls.classList.remove('spawn');
   padLastAlive = me ? alive : null;
 }
 function flightBlocked() {
@@ -967,6 +1020,7 @@ function show(node, on = true) {
 
 function setScreen(name) {
   state.screen = name;
+  if (net.debugEnabled) debugMatchContext();
   if (name !== 'playing') show($('respawn-class'), false);
   if (name === 'menu' || name === 'lobby' || name === 'ended') sfx.stopMusic();
   touchTable = false; touch.clear(); show(el.scoreboard, false);
@@ -1344,6 +1398,7 @@ function applyRoster(msg) {
   state.roster = new Map(msg.players.map((p) => [p.id, p]));
   state.host = msg.host;
   state.phase = msg.phase;
+  if (net.debugEnabled) debugMatchContext();
   if (msg.mode) state.mode = msg.mode;
   if (Array.isArray(msg.modes) && msg.modes.length) state.modes = msg.modes;
   if (msg.code) state.code = msg.code;
@@ -1760,6 +1815,7 @@ net.on('snap', (snap) => {
   // de si estamos en partida o entre partidas.
   const phaseChanged = !!snap.ph && snap.ph !== state.phase;
   if (snap.ph) state.phase = snap.ph;
+  if (net.debugEnabled && phaseChanged) debugMatchContext();
   updateIntro(snap, phaseChanged);
   // El mapa de la partida es autoridad del servidor: si cambia, se limpia todo.
   applySnapshotBattlefield(snap.tac?.map);
@@ -3982,12 +4038,18 @@ function updateChaosHud(snap) {
 /** Efectos efímeros dibujados por el renderer (rayos y textos flotantes). */
 const fxState = { lightning: [], floaters: [], rails: [] };
 function stepFx(dt) {
-  for (const r of fxState.rails) r.t -= dt;
-  fxState.rails = fxState.rails.filter((r) => r.t > 0);
-  for (const l of fxState.lightning) l.t -= dt;
-  fxState.lightning = fxState.lightning.filter((l) => l.t > 0);
-  for (const f of fxState.floaters) f.t += dt;
-  fxState.floaters = fxState.floaters.filter((f) => f.t < f.life);
+  if (fxState.rails.length) {
+    for (const r of fxState.rails) r.t -= dt;
+    fxState.rails = fxState.rails.filter((r) => r.t > 0);
+  }
+  if (fxState.lightning.length) {
+    for (const l of fxState.lightning) l.t -= dt;
+    fxState.lightning = fxState.lightning.filter((l) => l.t > 0);
+  }
+  if (fxState.floaters.length) {
+    for (const f of fxState.floaters) f.t += dt;
+    fxState.floaters = fxState.floaters.filter((f) => f.t < f.life);
+  }
 }
 
 /** ¿Pasa (x,y) cerca de mi nave? (para destellos y sacudidas locales). */

@@ -472,10 +472,12 @@ export class Room {
       if (exceptId && client.playerId === exceptId) continue;
       // Mandos ligeros (gamepads de la pantalla TV) no necesitan snapshots.
       if (snapshot && client.lite) continue;
+      if (snapshot && client.socket?.bufferedAmount > NET.maxBufferedBytes) continue;
       client.sendRaw(payload);
     }
     for (const client of this.spectators.values()) {
       if (exceptId && client.playerId === exceptId) continue;
+      if (snapshot && client.socket?.bufferedAmount > NET.maxBufferedBytes) continue;
       client.sendRaw(payload);
     }
   }
@@ -688,21 +690,26 @@ export class Room {
   }
 
   // ------------------------------------------------------------------- loop
-  tick(dt) {
+  tick(dt, profiler = null, timings = null) {
     const before = this.match.phase;
-    this.match.tick(dt);
-    if (this.match.rosterDirty) { this.match.rosterDirty = false; this.broadcastRoster(); }
+    if (profiler?.active) profiler.measure('physics', () => this.match.tick(dt, profiler, timings), timings);
+    else this.match.tick(dt);
+    // Una sola actualización incluso si el fin de partida marca rosterDirty.
     // Los mandos ligeros (sin snapshots) se enteran del fin por el roster.
-    if (before !== 'ended' && this.match.phase === 'ended') this.broadcastRoster();
+    if (this.match.rosterDirty || (before !== 'ended' && this.match.phase === 'ended')) {
+      this.match.rosterDirty = false;
+      this.broadcastRoster();
+    }
     this.tickAcc += 1;
     // En lobby no hace falta estado a 20 Hz: bajamos a ~2 Hz para no inundar.
     const period = this.match.phase === 'lobby' ? TICKS_PER_SNAPSHOT * 10 : TICKS_PER_SNAPSHOT;
     if (this.tickAcc >= period) {
       this.tickAcc = 0;
-      const snap = this.match.snapshot();
+      const snap = profiler?.active ? profiler.measure('serialization', () => this.match.snapshot(), timings) : this.match.snapshot();
       const events = this.match.drainEvents();
       const payload = { ...snap, ev: events };
-      this.broadcast(payload, null, { snapshot: true });
+      const encoded = profiler?.active ? profiler.measure('serialization', () => JSON.stringify(payload), timings) : JSON.stringify(payload);
+      this.broadcast(encoded, null, { snapshot: true });
       if (this.match.phase === 'ended' && this.match.endedTimer <= 0) {
         // Fin de la pausa final: la sala se queda en lobby esperando revancha.
         this.match.phase = 'lobby';
@@ -755,10 +762,10 @@ export class RoomManager {
   }
 
   /** Tick global de todas las salas a 60 Hz. */
-  tickAll(dt, onError) {
+  tickAll(dt, onError, profiler = null, timings = null) {
     for (const room of this.rooms.values()) {
       try {
-        room.tick(dt);
+        room.tick(dt, profiler, timings);
       } catch (err) {
         if (onError) onError(err, room);
         else throw err;

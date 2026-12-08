@@ -18,10 +18,21 @@ export class Net {
     this.debugContext = () => ({});
     this.debugEpoch = 0;
     this.debugPending = new Map();
+    this.clientMetrics = this.newClientMetrics();
     this.serverDebug = null;
     this.pingTimer = null;
     this.onChange = onChange ?? (() => {});
     this.stats = { sent: 0, received: 0, bytes: 0 };
+  }
+
+  newClientMetrics() {
+    return { started: performance.now(), messages: 0, textChars: 0, parseMs: 0, maxParseMs: 0, dispatchMs: 0, maxDispatchMs: 0 };
+  }
+
+  takeClientMetrics() {
+    const m = this.clientMetrics;
+    this.clientMetrics = this.newClientMetrics();
+    return { ...m, windowMs: Math.max(1, performance.now() - m.started) };
   }
 
   on(type, fn) {
@@ -63,7 +74,12 @@ export class Net {
       this.pingTimer = setInterval(() => {
         const now = performance.now();
         for (const [id, sent] of this.pendingPings) {
-          if (now - sent > 10000) { this.pendingPings.delete(id); this.debugPending.delete(id); this.pingTimeouts++; }
+          if (now - sent > 10000) {
+            const capture = this.debugPending.get(id);
+            this.pendingPings.delete(id);
+            this.debugPending.delete(id);
+            if (this.debugEnabled && capture?.epoch === this.debugEpoch) this.pingTimeouts++;
+          }
         }
         const ts = this.lastPingId = Math.max(Date.now(), this.lastPingId + 1);
         if (this.send({ t: 'ping', ts, ...(this.debugEnabled ? { debug: true } : {}) })) { this.pendingPings.set(ts, now); if (this.debugEnabled) this.debugPending.set(ts, { epoch: this.debugEpoch, context: this.debugContext() }); }
@@ -72,6 +88,8 @@ export class Net {
 
     this.socket.addEventListener('message', (ev) => {
       if (this.socket !== socket) return;
+      const measure = this.debugEnabled;
+      const parseStart = measure ? performance.now() : 0;
       let msg;
       try {
         msg = JSON.parse(ev.data);
@@ -79,6 +97,14 @@ export class Net {
         return; // el servidor es de fiar, pero no rompemos si llega basura
       }
       if (!msg || typeof msg.t !== 'string') return;
+      if (measure) {
+        const elapsed = performance.now() - parseStart;
+        const m = this.clientMetrics;
+        m.messages++;
+        m.textChars += typeof ev.data === 'string' ? ev.data.length : 0;
+        m.parseMs += elapsed;
+        m.maxParseMs = Math.max(m.maxParseMs, elapsed);
+      }
       this.stats.received += 1;
       this.stats.bytes += typeof ev.data === 'string' ? ev.data.length : 0;
       if (msg.t === 'pong') {
@@ -90,7 +116,7 @@ export class Net {
         const capture = this.debugPending.get(msg.ts);
         this.debugPending.delete(msg.ts);
         if (this.debugEnabled && capture?.epoch === this.debugEpoch) {
-          this.samples.push({ time: Date.now(), rtt: this.ping, buffered: this.socket?.bufferedAmount ?? 0, server: this.serverDebug, ...capture.context, endPhase: this.debugContext().phase });
+          this.samples.push({ time: Date.now(), rtt: this.ping, buffered: this.socket?.bufferedAmount ?? 0, server: this.serverDebug, clientMetrics: this.takeClientMetrics(), nearbyIncidents: nearbyIncidents(this.serverDebug, this.ping), ...capture.context, endPhase: this.debugContext().phase });
           if (this.samples.length > 600) this.samples.shift();
         }
         // Ping suavizado: la predicción lo usa como adelanto y un ping suelto
@@ -98,8 +124,14 @@ export class Net {
         this.pingAvg = this.pingAvg ? this.pingAvg * 0.75 + this.ping * 0.25 : this.ping;
         return;
       }
+      const dispatchStart = measure ? performance.now() : 0;
       this.emit(msg.t, msg);
       this.emit('*', msg);
+      if (measure) {
+        const elapsed = performance.now() - dispatchStart;
+        this.clientMetrics.dispatchMs += elapsed;
+        this.clientMetrics.maxDispatchMs = Math.max(this.clientMetrics.maxDispatchMs, elapsed);
+      }
     });
 
     this.socket.addEventListener('close', () => {
@@ -138,4 +170,10 @@ export class Net {
 export function defaultUrl() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}`;
+}
+
+// Comparación en el reloj del servidor; el RTT acota la ventana de interés.
+export function nearbyIncidents(debug, rtt) {
+  if (!Number.isFinite(debug?.serverTime) || !Number.isFinite(rtt) || rtt < 0) return [];
+  return (debug.incidents ?? []).filter(i => Number.isFinite(i.at) && i.at >= debug.serverTime - rtt && i.at <= debug.serverTime);
 }
