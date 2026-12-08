@@ -691,9 +691,12 @@ export class Room {
   tick(dt) {
     const before = this.match.phase;
     this.match.tick(dt);
-    if (this.match.rosterDirty) { this.match.rosterDirty = false; this.broadcastRoster(); }
+    // Una sola actualización incluso si el fin de partida marca rosterDirty.
     // Los mandos ligeros (sin snapshots) se enteran del fin por el roster.
-    if (before !== 'ended' && this.match.phase === 'ended') this.broadcastRoster();
+    if (this.match.rosterDirty || (before !== 'ended' && this.match.phase === 'ended')) {
+      this.match.rosterDirty = false;
+      this.broadcastRoster();
+    }
     this.tickAcc += 1;
     // En lobby no hace falta estado a 20 Hz: bajamos a ~2 Hz para no inundar.
     const period = this.match.phase === 'lobby' ? TICKS_PER_SNAPSHOT * 10 : TICKS_PER_SNAPSHOT;
