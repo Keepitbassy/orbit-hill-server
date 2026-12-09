@@ -348,6 +348,16 @@
           <label id="chaos-mix-row" class="endless-row chaos-mix-row hidden"><input type="checkbox" id="chaos-mix-toggle" /><span>🔥 <b>+ Caos</b>: armas desmedidas, cápsulas, Picos de Energía y eventos de Caos Orbital. El objetivo y el marcador siguen siendo los de este modo (lo decide el anfitrión).</span></label>
           <label id="endless-row" class="endless-row hidden"><input type="checkbox" id="endless-toggle" /> Modo infinito tras el jefe final (lo decide el anfitrión)</label>
           <div class="world-settings-block">
+            <h3>Gráficos (solo este dispositivo)</h3>
+            <label class="field">Calidad
+              <select id="graphics-quality"><option value="auto">Automática</option><option value="0">Alta</option><option value="1">Media</option><option value="2">Baja</option></select>
+            </label>
+            <label class="field">Límite de imágenes por segundo
+              <select id="graphics-fps"><option value="0">Sin límite</option><option value="60">60 FPS</option><option value="30">30 FPS</option></select>
+            </label>
+            <p class="dim">El límite afecta al dibujo; los controles y la conexión siguen funcionando independientemente.</p>
+          </div>
+          <div class="world-settings-block">
             <h3>Arena y colina</h3>
             <div id="lobby-settings"></div>
           </div>

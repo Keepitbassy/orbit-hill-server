@@ -1939,32 +1939,16 @@ export class Renderer {
       if (!Number.isFinite(angle)) continue;
       const ux = Math.cos(angle);
       const uy = Math.sin(angle);
-      // Con zoom: ~118 px por delante. En mapa completo (TV) se queda pegada a
-      // la nave (tope en el mundo) para no barrer media pantalla al girar.
-      const dist = Math.max(SHIP.radius * 4, Math.min(118 * k, SHIP.radius * 9));
-      const wide = this.scale < 0.55;
-      const cx = p.x + ux * dist;
-      const cy = p.y + uy * dist;
       const color = p.color ?? TEAM_COLORS[p.team] ?? '#ffffff';
-      // Tres puntitos desde la nariz hasta la mira: marcan la dirección
-      // (en mapa completo no caben: solo queda el circulito).
-      ctx.fillStyle = hexA(color, 0.28);
-      for (const f of wide ? [] : [0.38, 0.55, 0.72]) {
-        const d = SHIP.radius + (dist - SHIP.radius) * f;
-        ctx.beginPath();
-        ctx.arc(((p.x + ux * d) % W + W) % W, ((p.y + uy * d) % H + H) % H, 1.6 * k, 0, TAU);
-        ctx.fill();
-      }
-      const x = (cx % W + W) % W;
-      const y = (cy % H + H) % H;
-      ctx.strokeStyle = hexA(color, wide ? 0.34 : 0.42);
-      ctx.lineWidth = 1.5 * k;
+      const ring = Math.max(SHIP.radius * shipScale(p.buffs) * (p.classLook ?? 1) + 19, 26 * k);
+      const x = ((p.x % W) + W) % W;
+      const y = ((p.y % H) + H) % H;
+      ctx.fillStyle = hexA(color, 0.9);
       ctx.beginPath();
-      ctx.arc(x, y, (wide ? 5 : 7) * k, 0, TAU);
-      ctx.stroke();
-      ctx.fillStyle = hexA('#ffffff', 0.55);
-      ctx.beginPath();
-      ctx.arc(x, y, 1.7 * k, 0, TAU);
+      ctx.moveTo(x + ux * (ring + 9 * k), y + uy * (ring + 9 * k));
+      ctx.lineTo(x + ux * ring - uy * 5 * k, y + uy * ring + ux * 5 * k);
+      ctx.lineTo(x + ux * ring + uy * 5 * k, y + uy * ring - ux * 5 * k);
+      ctx.closePath();
       ctx.fill();
     }
     ctx.restore();

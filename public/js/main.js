@@ -4200,6 +4200,23 @@ function renderBuffBar() {
 // no oscilar. localStorage 'orbit-hill-quality' = '0' | '1' | '2' la fija.
 const QUALITY_NAMES = ['alta', 'media', 'baja'];
 const quality = { forced: readForcedQuality(), level: 0, low: 0, high: 0, upWait: 12 };
+const qualitySelect = $('graphics-quality');
+const fpsSelect = $('graphics-fps');
+let fpsLimit = 0;
+try { fpsLimit = [30, 60].includes(Number(localStorage.getItem('orbit-hill-fps'))) ? Number(localStorage.getItem('orbit-hill-fps')) : 0; } catch {}
+qualitySelect.value = quality.forced === null ? 'auto' : String(quality.forced);
+fpsSelect.value = String(fpsLimit);
+qualitySelect.addEventListener('change', () => {
+  quality.forced = ['0', '1', '2'].includes(qualitySelect.value) ? Number(qualitySelect.value) : null;
+  quality.low = quality.high = 0;
+  try { if (quality.forced === null) localStorage.removeItem('orbit-hill-quality'); else localStorage.setItem('orbit-hill-quality', String(quality.forced)); } catch {}
+  if (quality.forced !== null) applyQuality(quality.forced);
+});
+fpsSelect.addEventListener('change', () => {
+  fpsLimit = [30, 60].includes(Number(fpsSelect.value)) ? Number(fpsSelect.value) : 0;
+  quality.low = quality.high = 0;
+  try { localStorage.setItem('orbit-hill-fps', String(fpsLimit)); } catch {}
+});
 function readForcedQuality() {
   try {
     const v = localStorage.getItem('orbit-hill-quality');
@@ -4222,8 +4239,9 @@ function autoQuality(fps) {
     quality.high = 0;
     return;
   }
-  if (fps < 48) { quality.low += 1; quality.high = 0; }
-  else if (fps >= 57) { quality.high += 1; quality.low = 0; }
+  const target = fpsLimit || 60;
+  if (fps < target * 0.8) { quality.low += 1; quality.high = 0; }
+  else if (fps >= target * 0.95) { quality.high += 1; quality.low = 0; }
   else { quality.low = 0; quality.high = 0; }
   if (quality.low >= 2 && quality.level < 2) {
     applyQuality(quality.level + 1);
@@ -4236,12 +4254,12 @@ function autoQuality(fps) {
 }
 
 let lastFrame = performance.now();
+let lastDraw = -Infinity;
 function frame(now) {
   if (net.debugEnabled) debugFrames++;
   const dt = Math.min(0.05, (now - lastFrame) / 1000) || 1 / 60;
   lastFrame = now;
   state.lastDt = dt;
-  state.frames += 1;
   if (now - state.fpsAt > 1000) {
     state.fps = state.frames;
     state.frames = 0;
@@ -4279,9 +4297,14 @@ function frame(now) {
   if (padView) {
     // Modo mando: el juego se ve en la pantalla grande; aquí no se dibuja nada.
     updatePadBar(dt, view);
+  } else if (fpsLimit && now - lastDraw < 1000 / fpsLimit - 1) {
+    // Mantener input, red y simulación de efectos al ritmo normal del navegador.
   } else if (view) {
+    const drawDt = Number.isFinite(lastDraw) ? Math.min(0.1, (now - lastDraw) / 1000) : dt;
+    lastDraw = now;
+    state.frames += 1;
     renderer.draw(view, {
-      dt,
+      dt: drawDt,
       particles,
       shake: shake.offset(),
       selfId: state.selfId,
@@ -4292,7 +4315,10 @@ function frame(now) {
     });
     renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
   } else {
-    renderer.drawIdleHome(dt);
+    const drawDt = Number.isFinite(lastDraw) ? Math.min(0.1, (now - lastDraw) / 1000) : dt;
+    lastDraw = now;
+    state.frames += 1;
+    renderer.drawIdleHome(drawDt);
   }
 
   updateHud(dt, view);
