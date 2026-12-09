@@ -881,7 +881,12 @@ export class Match {
     // Se guardan hasta que el tick las use.
     if (input.smoke === true) p.smokeLatch = true;
     if (input.bounce === true) p.bounceLatch = true;
+    if (p.input?.sniperCharge === true && input.sniperCharge === false && this.phase === 'playing' && this.tacticalActive && p.alive && !p.downed && p.weapon === 'sniper' && input.weapon === 'sniper') p.sniperChargeRelease = true;
+    if (input.sniperCharge === undefined || (input.weapon && input.weapon !== 'sniper')) p.sniperChargeRelease = false;
+    if (input.interact !== true) p.surrenderHold = 0;
+    if (p.downed && input.interact !== true) p.surrenderArmed = true;
     p.input = input;
+    p.lastInputAt = this.time;
     p.ack = input.seq;
     return true;
   }
@@ -1267,6 +1272,14 @@ export class Match {
 
     this.stepPlayers(dt, profiler, timings);
     this.stepRevives(dt);
+    for (const p of this.players.values()) {
+      if (!p.downed || p.bot || this.mode !== 'koth') continue;
+      if (p.input?.interact !== true) { p.surrenderArmed = true; p.surrenderHold = 0; continue; }
+      if (this.time - (p.lastInputAt ?? -Infinity) > 0.5) { p.surrenderHold = 0; p.surrenderArmed = false; continue; }
+      if (!p.surrenderArmed) continue;
+      p.surrenderHold = (p.surrenderHold ?? 0) + dt;
+      if (p.surrenderHold >= 2) this.finalDeath(p, p.reserveKiller ?? null);
+    }
     if (profiler?.active) profiler.measure('collisions', () => { this.stepBullets(dt); this.stepAsteroids(dt); }, timings);
     else { this.stepBullets(dt); this.stepAsteroids(dt); }
     this.stepSuperCore(dt);
@@ -1423,7 +1436,8 @@ export class Match {
       if (this.tacticalActive) this.applyWeaponSelection(p, input);
 
       // Apuntado (LT/L2): carga autoritativa y orientación por `aimAngle`.
-      this.setAiming(p, this.aimActive && input?.aim === true && Number.isFinite(input.aimAngle), dt);
+      const chargeShot = this.tacticalActive && p.weapon === 'sniper' && (input.sniperCharge === true || p.sniperChargeRelease === true);
+      this.setAiming(p, this.aimActive && (chargeShot || (input?.aim === true && Number.isFinite(input.aimAngle))), dt);
 
       // Esquiva lateral autoritativa. Con enfriamiento 0 (prototipo Zero Dash)
       // una NUEVA pulsación o un cambio de dirección reinicia el impulso aunque
@@ -1545,7 +1559,7 @@ export class Match {
         } else if (!input.fire && (p.charge ?? 0) > 0) {
           this.releaseCharge(p);
         }
-      } else if (input.fire && p.fireCd <= 0) {
+      } else if ((input.fire || p.sniperChargeRelease) && p.fireCd <= 0) {
         // Caos: disparar cancela la protección de aparición (nada de campear
         // invulnerable).
         if (this.chaosOn && p.protectUntil > this.time) p.protectUntil = this.time;
@@ -1553,6 +1567,7 @@ export class Match {
         if (this.mode === 'arcade' && p.upgrades?.rate) p.fireCd *= 1 - 0.15 * p.upgrades.rate;
         p.fireCd *= this.classOf(p).fireCd;
       }
+      p.sniperChargeRelease = false;
     }
   }
 
@@ -2206,12 +2221,16 @@ export class Match {
 
   /**
    * Bala táctica por SUBPASOS: el desplazamiento se parte en tramos de <=6 px
-   * para que ningún perdigón rápido (840 px/s) atraviese una cobertura fina ni
-   * una nave. Orden: cobertura -> roca -> nave (la cobertura intercepta).
+   * para que ningún perdigón rápido atraviese una cobertura fina, una roca o
+   * una nave. El último tick usa solo la vida restante: conserva el alcance
+   * nominal y aun prueba colisiones en el punto final. Orden: cobertura ->
+   * roca -> nave (la cobertura intercepta).
    */
   stepBulletTactical(b, dt) {
-    const steps = this.substeps(b, dt);
-    const sub = dt / steps;
+    const activeDt = Math.min(dt, Math.max(0, b.life ?? 0));
+    if (activeDt <= 0) return false;
+    const steps = this.substeps(b, activeDt);
+    const sub = activeDt / steps;
     for (let s = 0; s < steps; s++) {
       if (b.kind === 'mine') {
         const target = this.list().find((p) => this.canBulletHit(b, p) && p.alive && torusDistance(b.x, b.y, p.x, p.y, this.world) < 72)
@@ -2244,14 +2263,17 @@ export class Match {
           b.vy += (Math.sin(angle) * speed - b.vy) * 0.18;
         }
       }
-      if (!stepBullet(b, sub, this.world)) return false;
+      // No se sale antes de comprobar el último punto: un perdigón que llega
+      // exactamente a su alcance aún puede tocar una nave, roca o cobertura.
+      const alive = stepBullet(b, sub, this.world);
       if (b.kind === 'ricochet' && this.ricochetOffCover(b)) continue;
       if (this.bulletHitsCover(b)) return false;
       if (this.bulletHitsRock(b)) return false;
       if (this.mode === 'arcade' && this.bulletHitsEnemy(b)) return false;
       if (this.bulletHitsPlayer(b)) return false;
+      if (!alive) return false;
     }
-    return true;
+    return (b.life ?? 0) > 0;
   }
 
   /**
@@ -3661,6 +3683,8 @@ export class Match {
     const D = TACTICAL.downed;
     p.alive = false;
     p.downed = true;
+    p.surrenderHold = 0;
+    p.surrenderArmed = p.input?.interact !== true;
     p.downedUsed = true;
     p.downedHp = D.hp;
     p.downedUntil = this.time + D.seconds;
@@ -4377,6 +4401,8 @@ export class Match {
       r2(p.abilityCd ?? 0),
       // 15: carga (0-1): láser de la Francotiradora o bola del Cañón.
       r2(this.usesBuster(p) ? Math.min(1, (p.charge ?? 0) / BUSTER.levels[1]) : chargeFraction(p.charge ?? 0)),
+      // 16: progreso autoritativo de rendición, opcional para clientes antiguos.
+      ...(this.mode === 'koth' ? [p.downed ? r2(Math.min(1, (p.surrenderHold ?? 0) / 2)) : 0] : []),
     ]);
     const cs = on
       ? this.covers.map((c) => [
@@ -4413,6 +4439,7 @@ function legacyFlight(input) {
     brake: input?.brake === true,
     fire: input?.fire === true,
     boost: input?.boost === true,
+    ...(input?.precision === true ? { precision: true } : {}),
     // Movement profiles are independent of combat mode. Legacy inputs still
     // cannot enable aim/strafe without the explicit, validated flight intent.
     ...(sanitizeFlight(input?.flight) ? {

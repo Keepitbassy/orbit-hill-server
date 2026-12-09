@@ -122,6 +122,7 @@ import {
   lerpAngle,
   lerpPos,
   muzzlePoint,
+  serverGuideAngle,
   torusDistance,
   SnapshotBuffer,
 } from './motion.js';
@@ -479,7 +480,7 @@ function renderCouchPanel() {
   resolveJoinBase().then(({ base, note }) => {
     if (couchQrSig !== sig) return;
     panel.classList.toggle('no-url', !base);
-    $('couch-note').textContent = note || 'Mandos en esta pantalla (perfil Assteroids · Giro): ✕/A para unirte · stick izq. mueve, stick der. gira, LT apunta, RT dispara, LB propulsa · Share/View sale (en la sala).';
+    $('couch-note').textContent = note || 'Mandos en esta pantalla: ✕/A para unirte · stick izq. mueve, stick der. gira, LT reduce el giro, RT dispara, LB propulsa · Share/View sale (en la sala).';
     if (!base) { $('couch-url').textContent = ''; return; }
     const url = joinUrl(base, state.code);
     $('couch-url').textContent = url.replace(/^https?:\/\//, '');
@@ -1088,6 +1089,7 @@ function classOfId(id) {
 
 /** Elegir clase en la sala: se guarda y se avisa al servidor. */
 function chooseShipClass(id) {
+  if (state.screen === 'playing' && !respawnClassOpen()) return;
   state.shipClass = sanitizeShipClass(id);
   try { localStorage.setItem('orbit-hill-class', state.shipClass); } catch { /* sin almacenamiento */ }
   if (state.code) net.send({ t: 'class', shipClass: state.shipClass });
@@ -1099,7 +1101,9 @@ function respawnClassOpen() {
   if (state.screen !== 'playing' || state.phase !== 'playing' || state.spectator || couch.tv) return false;
   if (!classesActive(state.mode, true) || !state.tactical) return false;
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
-  return !!me && (me[8] & FLAG.ALIVE) === 0 && (me[8] & FLAG.ELIMINATED) === 0 && !state.selfDowned;
+  const latestTac = parseTactical(state.latest?.tac, { mode: state.latest?.gm ?? state.mode });
+  const latestSelf = latestTac.players.get(state.selfId);
+  return !!me && !!latestSelf && !latestSelf.downed && (me[8] & FLAG.ALIVE) === 0 && (me[8] & FLAG.ELIMINATED) === 0 && !state.selfDowned;
 }
 
 function cycleRespawnClass(dir) {
@@ -1623,7 +1627,7 @@ function renderScoreboard() {
 function configHeader(snap) {
   const mode = state.mode;
   if (mode === 'stocks') return `Stocks · ${snap?.settings?.stocks ?? STOCKS_DEFAULT} vidas por piloto · último equipo en pie`;
-  if (mode === 'asteroids') return 'Francotiradores · apunta con clic derecho / LT · 110 con la mira fija · 3 vidas';
+  if (mode === 'asteroids') return 'Francotiradores · rifle de duelo · disparo inmediato · 3 vidas';
   if (mode === 'asteroids3') return 'Knockout · 3 vidas de 3 puntos · cada golpe te lanza más lejos';
   if (mode === 'stocks') return `Stocks · ${Math.floor(snap?.sc?.[0] ?? 0)} de ${Math.floor(snap?.sc?.[1] ?? 0)} pilotos en pie`;
   if (mode === 'arcade') {
@@ -1718,6 +1722,7 @@ function addKillFeed(text, team) {
 
 // ───────────────────────────────────────────────────────── red: mensajes
 let pendingAction = null;
+let soloStartPending = false;
 
 function whenConnected(fn) {
   if (net.connected) {
@@ -1753,6 +1758,7 @@ net.on('closed', ({ manual }) => {
 });
 
 net.on('error', (msg) => {
+  soloStartPending = false;
   if (state.screen === 'menu' && couch.joinCode) showError($('couch-error'), msg.message ?? 'Error');
   if (state.screen === 'menu') showError(el.menuError, msg.message ?? 'Error');
   else if (state.screen === 'lobby') showError(el.lobbyError, msg.message ?? 'Error');
@@ -1779,6 +1785,10 @@ net.on('welcome', (msg) => {
   clearError(el.menuError);
   sfx.unlock();
   setScreen('lobby');
+  if (soloStartPending && msg.host === msg.id && !state.spectator) {
+    soloStartPending = false;
+    net.send({ t: 'start' });
+  }
   const where = state.spectator ? 'pantalla TV' : msg.teamBased ? `equipo ${TEAM_LABEL[msg.team] ?? msg.team}` : TEAM_LABEL[msg.team] ?? msg.team;
   toast(`Sala ${msg.code} · ${MODE_LABEL[state.mode] ?? state.mode} · ${where} · ${state.mode === 'asteroids' ? 'Nebulosa' : battlefieldMeta(state.battlefield).label}`);
 });
@@ -2875,7 +2885,12 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
     else if (state.screen === 'ended' && !$('rematch-force-btn').classList.contains('hidden')) $('rematch-force-btn').click();
     else if (state.screen === 'playing' || helpOpen) show(el.help, !helpOpen);
   }
-  if (pad.pressed.back && helpOpen) show(el.help, false);
+  if (pad.pressed.back && helpOpen) {
+    if (!$('quit-confirm').classList.contains('hidden')) show($('quit-confirm'), false);
+    else show(el.help, false);
+  } else if (pad.pressed.back && state.screen === 'menu' && el.menu.dataset.setupStep !== 'home') {
+    $('setup-back').click();
+  }
   const overlay = !el.help.classList.contains('hidden') ? el.help :
     state.screen === 'menu' ? el.menu : state.screen === 'lobby' ? el.lobby :
     state.screen === 'ended' ? el.endgame : null;
@@ -3286,6 +3301,8 @@ function buildView(now, input = state.frameInput) {
 
   const players = [];
   const mapA = new Map(dataA.ps.map((p) => [p[0], p]));
+  const latestPlayers = new Map((state.latest?.ps ?? []).map(row => [row[0], row]));
+  const latestAge = state.snapB ? now - state.snapB.at : Infinity;
   for (const pB of dataB.ps) {
     let pA = mapA.get(pB[0]) ?? pB;
     // Reaparición (o muerte) entre los dos snapshots: no se mezcla el lugar y
@@ -3302,6 +3319,7 @@ function buildView(now, input = state.frameInput) {
       vx: pB[4],
       vy: pB[5],
       angle: lerpAngle(pA[6], pB[6], t),
+      guideAngle: serverGuideAngle(latestPlayers.get(pB[0]), latestAge, FLAG.ALIVE),
       hp: pB[7],
       alive: (pB[8] & FLAG.ALIVE) !== 0,
       protected: pB[10],
@@ -3329,6 +3347,7 @@ function buildView(now, input = state.frameInput) {
       downed: tac.downed,
       downedRemaining: tac.downedRemaining,
       reviveProgress: tac.reviveProgress,
+      surrenderProgress: tac.surrenderProgress,
       downedHp: tac.downedHp,
       // v0.2 (aditivo): casco cosmético, puntería y munición de pad.
       // El roster lleva la nave elegida en TODOS los modos (las filas tácticas
@@ -4192,6 +4211,23 @@ function renderBuffBar() {
 // no oscilar. localStorage 'orbit-hill-quality' = '0' | '1' | '2' la fija.
 const QUALITY_NAMES = ['alta', 'media', 'baja'];
 const quality = { forced: readForcedQuality(), level: 0, low: 0, high: 0, upWait: 12 };
+const qualitySelect = $('graphics-quality');
+const fpsSelect = $('graphics-fps');
+let fpsLimit = 0;
+try { fpsLimit = [30, 60].includes(Number(localStorage.getItem('orbit-hill-fps'))) ? Number(localStorage.getItem('orbit-hill-fps')) : 0; } catch {}
+qualitySelect.value = quality.forced === null ? 'auto' : String(quality.forced);
+fpsSelect.value = String(fpsLimit);
+qualitySelect.addEventListener('change', () => {
+  quality.forced = ['0', '1', '2'].includes(qualitySelect.value) ? Number(qualitySelect.value) : null;
+  quality.low = quality.high = 0;
+  try { if (quality.forced === null) localStorage.removeItem('orbit-hill-quality'); else localStorage.setItem('orbit-hill-quality', String(quality.forced)); } catch {}
+  if (quality.forced !== null) applyQuality(quality.forced);
+});
+fpsSelect.addEventListener('change', () => {
+  fpsLimit = [30, 60].includes(Number(fpsSelect.value)) ? Number(fpsSelect.value) : 0;
+  quality.low = quality.high = 0;
+  try { localStorage.setItem('orbit-hill-fps', String(fpsLimit)); } catch {}
+});
 function readForcedQuality() {
   try {
     const v = localStorage.getItem('orbit-hill-quality');
@@ -4214,8 +4250,9 @@ function autoQuality(fps) {
     quality.high = 0;
     return;
   }
-  if (fps < 48) { quality.low += 1; quality.high = 0; }
-  else if (fps >= 57) { quality.high += 1; quality.low = 0; }
+  const target = fpsLimit || 60;
+  if (fps < target * 0.8) { quality.low += 1; quality.high = 0; }
+  else if (fps >= target * 0.95) { quality.high += 1; quality.low = 0; }
   else { quality.low = 0; quality.high = 0; }
   if (quality.low >= 2 && quality.level < 2) {
     applyQuality(quality.level + 1);
@@ -4228,12 +4265,12 @@ function autoQuality(fps) {
 }
 
 let lastFrame = performance.now();
+let lastDraw = -Infinity;
 function frame(now) {
   if (net.debugEnabled) debugFrames++;
   const dt = Math.min(0.05, (now - lastFrame) / 1000) || 1 / 60;
   lastFrame = now;
   state.lastDt = dt;
-  state.frames += 1;
   if (now - state.fpsAt > 1000) {
     state.fps = state.frames;
     state.frames = 0;
@@ -4271,20 +4308,28 @@ function frame(now) {
   if (padView) {
     // Modo mando: el juego se ve en la pantalla grande; aquí no se dibuja nada.
     updatePadBar(dt, view);
+  } else if (fpsLimit && now - lastDraw < 1000 / fpsLimit - 1) {
+    // Mantener input, red y simulación de efectos al ritmo normal del navegador.
   } else if (view) {
+    const drawDt = Number.isFinite(lastDraw) ? Math.min(0.1, (now - lastDraw) / 1000) : dt;
+    lastDraw = now;
+    state.frames += 1;
     renderer.draw(view, {
-      dt,
+      dt: drawDt,
       particles,
       shake: shake.offset(),
       selfId: state.selfId,
       // Mira guía: la nave propia y las de los gamepads de esta pantalla (TV).
-      isLocal: (id) => id === state.selfId || padPilots.has(id),
+      isLocal: (id) => id === state.selfId || padPilots.has(id) || (couch.tv && state.roster.get(id)?.bot === false),
       camera: { mode: cameraPrefs.mode, zoom: cameraPrefs.zoom },
       chrome: { touch: touchMode },
     });
     renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
   } else {
-    renderer.drawIdleHome(dt);
+    const drawDt = Number.isFinite(lastDraw) ? Math.min(0.1, (now - lastDraw) / 1000) : dt;
+    lastDraw = now;
+    state.frames += 1;
+    renderer.drawIdleHome(drawDt);
   }
 
   updateHud(dt, view);
@@ -4305,6 +4350,7 @@ $('create-btn').addEventListener('click', () => {
   // hecha no puede perderse si el render del menú ocurrió en el mismo frame.
   const selectedMode = el.modeButtons.querySelector('button.selected')?.dataset.mode ?? state.createMode;
   state.createMode = selectedMode;
+  soloStartPending = setupPath === 'solo';
   whenConnected(() => net.send({
     t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass,
     battlefield, model: state.model, ...room, ...(couch.tv ? { spectate: true } : {}),
@@ -4398,6 +4444,9 @@ $('rematch-btn').addEventListener('click', () => {
 });
 
 function leaveRoom() {
+  soloStartPending = false;
+  show(el.help, false);
+  show($('quit-confirm'), false);
   padPilots.closeAll();
   state.spectator = false;
   document.documentElement.classList.remove('tv-playing');
@@ -4411,6 +4460,7 @@ function leaveRoom() {
   state.roster = new Map();
   state.latest = null;
   resetMatchState();
+  setSetupStep('home', false);
   setScreen('menu');
   setTimeout(() => net.connect(), 250);
 }
@@ -4434,6 +4484,64 @@ el.soundPackClose.addEventListener('click', () => show(el.soundPack, false));
 el.soundPack.addEventListener('click', (event) => { if (event.target === el.soundPack) show(el.soundPack, false); });
 $('help-btn').addEventListener('click', () => show(el.help, el.help.classList.contains('hidden')));
 $('help-close').addEventListener('click', () => show(el.help, false));
+$('help-resume').addEventListener('click', () => { show($('quit-confirm'), false); show(el.help, false); });
+$('quit-game').addEventListener('click', () => { show($('quit-confirm'), true); $('quit-confirm-no').focus(); });
+$('quit-confirm-no').addEventListener('click', () => { show($('quit-confirm'), false); $('quit-game').focus(); });
+$('quit-confirm-yes').addEventListener('click', leaveRoom);
+
+// Guided setup reuses the existing room, mode and map controls.
+let setupPath = 'friends';
+const setupSteps = ['home', 'pilot', 'mode', 'map', 'review'];
+function setSetupStep(step, focus = true) {
+  el.menu.dataset.setupStep = step;
+  const title = document.querySelector('.match-card > .card-title');
+  title.textContent = ({ mode: 'Elige un modo', map: 'Elige un mapa', review: 'Preparar sala', join: 'Unirse a una sala' })[step] ?? 'Partida';
+  $('menu-advanced').open = step === 'map';
+  $('setup-progress').textContent = ({ pilot: `Tu piloto · 1 de ${setupPath === 'solo' ? 3 : 4}`, mode: `Modo · 2 de ${setupPath === 'solo' ? 3 : 4}`, map: `Mapa · 3 de ${setupPath === 'solo' ? 3 : 4}`, review: 'Preparar sala · 4 de 4', join: 'Introduce el código de la sala' })[step] ?? '';
+  $('setup-next').textContent = step === 'map' && setupPath === 'solo' ? 'Jugar' : 'Continuar';
+  if (focus) {
+    const target = step === 'home' ? document.querySelector('[data-setup-path="solo"]')
+      : step === 'pilot' ? $('hangar-prev') : step === 'mode' ? el.modeButtons.querySelector('button.selected')
+      : step === 'map' ? el.mapCards.querySelector('button.selected') || el.mapCards.querySelector('button')
+      : step === 'join' ? $('join-btn') : $('create-btn');
+    target?.focus();
+  }
+}
+for (const button of document.querySelectorAll('[data-setup-path]')) {
+  button.addEventListener('click', () => {
+    setupPath = button.dataset.setupPath;
+    if (setupPath === 'solo') el.modeButtons.querySelector('[data-mode="ffa"]')?.click();
+    setSetupStep('pilot');
+  });
+}
+el.modeButtons.addEventListener('click', (event) => {
+  if (event.target.closest('button[data-mode]')) $('setup-next').focus();
+});
+el.mapCards.addEventListener('click', (event) => {
+  if (event.target.closest('button[data-map]')) $('setup-next').focus();
+});
+$('setup-next').addEventListener('click', () => {
+  const step = el.menu.dataset.setupStep;
+  if (step === 'map' && setupPath === 'solo') { $('create-btn').click(); return; }
+  setSetupStep(step === 'pilot' && setupPath === 'join' ? 'join' : setupSteps[Math.min(setupSteps.indexOf(step) + 1, setupSteps.length - 1)]);
+});
+$('setup-back').addEventListener('click', () => {
+  const step = el.menu.dataset.setupStep;
+  setSetupStep(step === 'join' ? 'pilot' : setupSteps[Math.max(0, setupSteps.indexOf(step) - 1)]);
+});
+for (const [containerId, input] of [['pilot-keyboard', el.nameInput], ['code-keyboard', el.codeInput]]) {
+  for (const character of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+    const key = document.createElement('button');
+    key.type = 'button'; key.textContent = character; key.setAttribute('aria-label', `Añadir ${character}`);
+    key.addEventListener('click', () => { if (input.value.length < input.maxLength) input.value += character; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    $(containerId).append(key);
+  }
+  const erase = document.createElement('button'); erase.type = 'button'; erase.textContent = 'Borrar';
+  erase.addEventListener('click', () => { input.value = input.value.slice(0, -1); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  $(containerId).append(erase);
+}
+setSetupStep('home', false);
+$('help-close').before($('graphics-quality').closest('.world-settings-block'));
 
 window.addEventListener('resize', () => { touch.clear(); renderer.resize(); });
 new ResizeObserver(() => renderer.resize()).observe(el.screen);

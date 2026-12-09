@@ -217,19 +217,19 @@ function makePad({ buttons = [], axes = [0, 0, 0, 0] } = {}) {
   };
 }
 
-test('readPad/resolveFlightIntent: LB soltar sigue siendo UNA esquiva con dirección de stick', () => {
-  const pad = makePad({ buttons: [4], axes: [0.8, 0, 0, 0] });
+test('readPad/resolveFlightIntent: LB presionar produce UNA esquiva con dirección de stick', () => {
+  const pad = makePad({ buttons: [5], axes: [0.8, 0, 0, 0] });
   const controller = new Controller(() => [pad]);
   controller.setProfile('assteroids-turn');
 
   const held = controller.poll(0);
-  assert.equal(held.assteroids.thrust, true, 'LB propulsa mientras se mantiene');
-  assert.equal(held.assteroids.dashReleased, false, 'mantener LB no dispara la evasión');
+  assert.equal(held.assteroids.thrust, true, 'RB propulsa mientras se mantiene');
+  assert.equal(held.assteroids.dashReleased, false, 'RB no dispara la evasión');
   assert.equal(held.assteroids.fire, false, 'LB no dispara');
 
-  pad.buttons[4] = { pressed: false, value: 0 };
+  pad.buttons[4] = { pressed: true, value: 1 };
   const released = controller.poll(16);
-  assert.equal(released.assteroids.dashReleased, true, 'soltar LB con dirección = una esquiva');
+  assert.equal(released.assteroids.dashReleased, true, 'presionar LB con dirección = una esquiva');
   const intent = resolveFlightIntent({
     pad: released,
     tacticalProfile: true,
@@ -248,7 +248,7 @@ test('readPad/resolveFlightIntent: LB soltar sigue siendo UNA esquiva con direcc
     dashKeys: 0,
     model: 'viper',
   });
-  assert.equal(after.intent.dash, 0, 'soltar una vez no deja la esquiva emitiéndose 60 Hz');
+  assert.equal(after.intent.dash, 0, 'presionar una vez no deja la esquiva emitiéndose 60 Hz');
 });
 
 test('readPad conserva la esquiva clásica del stick derecho sin apuntar', () => {

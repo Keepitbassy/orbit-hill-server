@@ -441,9 +441,9 @@ export class Renderer {
       this.drawBullets(ctx, view);
       this.drawTrails(ctx, view);
       this.drawDecoys(ctx, view);
-      this.drawSniperSights(ctx, view, opts.selfId);
-      this.drawGuideSights(ctx, view, opts);
+      this.drawSniperSights(ctx, view, opts.selfId, opts.isLocal);
       this.drawShips(ctx, view, opts);
+      this.drawGuideSights(ctx, view, opts);
       this.drawLightning(ctx, view);
       opts.particles?.draw(ctx, this.cull, this.quality);
       this.drawFloaters(ctx, view);
@@ -1918,11 +1918,8 @@ export class Renderer {
    * igual que corta la bala.
    */
   /**
-   * Mira guía (como el punto de un FPS): un círculo tenue con punto, siempre
-   * delante de las naves que se juegan en esta pantalla, para saber hacia
-   * dónde apunta la nariz sin mirar el casco. Al apuntar desaparece y manda la
-   * mira de verdad (retícula o francotirador). Tamaño y distancia constantes
-   * en pantalla, con cualquier zoom.
+   * Indicador de dirección del servidor: triángulo sobre el borde del aro.
+   * Se dibuja sobre las etiquetas para que no lo oculten al girar.
    */
   drawGuideSights(ctx, view, opts = {}) {
     if (opts.guideSight === false) return;
@@ -1933,43 +1930,31 @@ export class Renderer {
     ctx.save();
     ctx.lineCap = 'round';
     for (const p of view.players ?? []) {
-      if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id)) continue;
-      const angle = Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle;
+      if (!p.alive || p.downed === true || p.aiming || !isLocal(p.id) || view.mode === 'asteroids' || p.weapon === 'sniper') continue;
+      // null indica que el último dato del servidor es viejo o no está disponible.
+      const angle = p.guideAngle !== undefined ? p.guideAngle : (Number.isFinite(p.aimAngle) ? p.aimAngle : p.angle);
       if (!Number.isFinite(angle)) continue;
       const ux = Math.cos(angle);
       const uy = Math.sin(angle);
-      // Con zoom: ~118 px por delante. En mapa completo (TV) se queda pegada a
-      // la nave (tope en el mundo) para no barrer media pantalla al girar.
-      const dist = Math.max(SHIP.radius * 4, Math.min(118 * k, SHIP.radius * 9));
-      const wide = this.scale < 0.55;
-      const cx = p.x + ux * dist;
-      const cy = p.y + uy * dist;
-      const color = p.color ?? TEAM_COLORS[p.team] ?? '#ffffff';
-      // Tres puntitos desde la nariz hasta la mira: marcan la dirección
-      // (en mapa completo no caben: solo queda el circulito).
-      ctx.fillStyle = hexA(color, 0.28);
-      for (const f of wide ? [] : [0.38, 0.55, 0.72]) {
-        const d = SHIP.radius + (dist - SHIP.radius) * f;
-        ctx.beginPath();
-        ctx.arc(((p.x + ux * d) % W + W) % W, ((p.y + uy * d) % H + H) % H, 1.6 * k, 0, TAU);
-        ctx.fill();
-      }
-      const x = (cx % W + W) % W;
-      const y = (cy % H + H) % H;
-      ctx.strokeStyle = hexA(color, wide ? 0.34 : 0.42);
-      ctx.lineWidth = 1.5 * k;
+      const ring = Math.max(SHIP.radius * shipScale(p.buffs) * (p.classLook ?? 1) + 19, 26 * k);
+      const x = ((p.x % W) + W) % W;
+      const y = ((p.y % H) + H) % H;
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#071018';
+      ctx.lineWidth = 3 * k;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.arc(x, y, (wide ? 5 : 7) * k, 0, TAU);
+      ctx.moveTo(x + ux * (ring + 18 * k), y + uy * (ring + 18 * k));
+      ctx.lineTo(x + ux * (ring - 2 * k) - uy * 9 * k, y + uy * (ring - 2 * k) + ux * 9 * k);
+      ctx.lineTo(x + ux * (ring - 2 * k) + uy * 9 * k, y + uy * (ring - 2 * k) - ux * 9 * k);
+      ctx.closePath();
       ctx.stroke();
-      ctx.fillStyle = hexA('#ffffff', 0.55);
-      ctx.beginPath();
-      ctx.arc(x, y, 1.7 * k, 0, TAU);
       ctx.fill();
     }
     ctx.restore();
   }
 
-  drawSniperSights(ctx, view, selfId) {
+  drawSniperSights(ctx, view, selfId, isLocal = (id) => id === selfId) {
     const rocks = view.asteroids ?? [];
     const covers = view.covers ?? [];
     ctx.save();
@@ -1977,13 +1962,36 @@ export class Renderer {
     for (const p of view.players ?? []) {
       // La mira existe mientras se apunta con el rifle (Francotiradores, o el
       // arma sniper): sale de la nave y se ALEJA; el tiro llega hasta ella.
-      if (!p.alive || !p.aiming) continue;
-      if (view.mode !== 'asteroids' && p.weapon !== 'sniper') continue;
+      if (!p.alive || (view.mode !== 'asteroids' && p.weapon !== 'sniper')) continue;
+      if (!p.aiming && !isLocal(p.id)) continue;
+      const angle = p.guideAngle === undefined ? p.angle : p.guideAngle;
+      if (!Number.isFinite(angle)) continue;
       const self = p.id === selfId;
+      // El rifle de duelo siempre alcanza su distancia máxima. Una marca breve
+      // solo para pilotos locales indica la dirección sin llenar el mapa de rayos.
+      if (view.mode === 'asteroids') {
+        if (!isLocal(p.id)) continue;
+        const k = 1 / Math.max(0.08, this.scale);
+        const ux = Math.cos(angle), uy = Math.sin(angle);
+        const dist = Math.max(SHIP.radius * 3, Math.min(90 * k, SHIP.radius * 7));
+        const x = ((p.x + ux * dist) % this.world.w + this.world.w) % this.world.w;
+        const y = ((p.y + uy * dist) % this.world.h + this.world.h) % this.world.h;
+        ctx.strokeStyle = hexA(p.color ?? TEAM_COLORS[p.team] ?? '#ffffff', 0.65);
+        ctx.lineWidth = 1.5 * k;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x - ux * 5 * k, y - uy * 5 * k);
+        ctx.lineTo(x + ux * 5 * k, y + uy * 5 * k);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 3 * k, 0, TAU);
+        ctx.stroke();
+        continue;
+      }
       const steady = (p.aimCharge ?? 0) >= 1;
-      const L = sniperSight(p.aimTime ?? 0, true);
-      const ux = Math.cos(p.angle);
-      const uy = Math.sin(p.angle);
+      const L = sniperSight(p.aimTime ?? 0, view.mode !== 'asteroids' && p.aiming);
+      const ux = Math.cos(angle);
+      const uy = Math.sin(angle);
       const ox = p.x + ux * SHIP.radius;
       const oy = p.y + uy * SHIP.radius;
       let len = L;
@@ -2343,7 +2351,8 @@ export class Renderer {
           ctx.stroke();
         }
       }
-      if (isSelf && !buster) {
+      const laserAngle = p.guideAngle === undefined ? p.angle : p.guideAngle;
+      if (isSelf && !buster && Number.isFinite(laserAngle)) {
         const len = 420 + (1350 - 420) * c; // = CHARGE_LASER.len
         ctx.shadowBlur = 0;
         ctx.globalAlpha = 0.22 + c * 0.25;
@@ -2351,8 +2360,10 @@ export class Renderer {
         ctx.lineWidth = Math.max(1, 1.2 / Math.max(this.scale, 0.08));
         ctx.setLineDash([10, 8]);
         ctx.beginPath();
-        ctx.moveTo(nx, ny);
-        ctx.lineTo(nx + Math.cos(p.angle) * len, ny + Math.sin(p.angle) * len);
+        const gx = p.x + Math.cos(laserAngle) * nose;
+        const gy = p.y + Math.sin(laserAngle) * nose;
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + Math.cos(laserAngle) * len, gy + Math.sin(laserAngle) * len);
         ctx.stroke();
       }
       ctx.restore();

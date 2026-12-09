@@ -223,7 +223,11 @@ export function resolveFlightIntent({
   // Apuntado: perfil táctico o modos que lo usan solo (Francotiradores).
   const canAim = tactical || aimProfile === true;
   const pointerAim = canAim && mouse?.inside === true && mouse?.aiming === true;
-  const nextAiming = canAim && !downed && (pointerAim || v2?.aim === true);
+  // En doble stick, LT y R3 llegan por rutas distintas: LT vive en `v2.aim`
+  // y R3 en `assteroids.aim`. Los dos activan el giro preciso validado.
+  const precision = !downed && !pointerAim && !!pad?.assteroids && (v2?.aim === true || pad.assteroids.aim === true);
+  const sniperPad = !downed && tactical && weapon === 'sniper' && !!pad && !pointerAim;
+  const nextAiming = canAim && !downed && (pointerAim || (!pad?.assteroids && v2?.aim === true));
 
   const intent = {
     rot: 0, thrust: false, brake: false, fire: false, boost: false,
@@ -233,6 +237,8 @@ export function resolveFlightIntent({
     moveX: 0, moveY: 0,
     smoke: false, bounce: false,
     model: sanitizeModelChoice(model),
+    ...(precision ? { precision: true } : {}),
+    ...(sniperPad ? { sniperCharge: pad?.assteroids ? pad.assteroids.fire === true : v2?.thrust === true } : {}),
   };
 
   // Assteroids: movement is independent of both the nose and the LT aim
@@ -240,7 +246,7 @@ export function resolveFlightIntent({
   if (pad?.assteroids && !downed) {
     const a = pad.assteroids;
     const pointer = mouse?.inside === true && mouse?.aiming === true;
-    const aim = pointer || a.aim === true;
+    const aim = pointer;
     const rotKeys = (hold(keys, 'KeyD', 'ArrowRight') ? 1 : 0) - (hold(keys, 'KeyA', 'ArrowLeft') ? 1 : 0)
       || touch?.rot || 0;
     const direction = pointer ? mouse.angle : Number.isFinite(a.aimAngle) ? a.aimAngle : lastAimAngle;
@@ -252,10 +258,11 @@ export function resolveFlightIntent({
       moveX: movement.x, moveY: movement.y,
       thrust: a.thrust || (!pointer && hold(keys, 'KeyW', 'ArrowUp')) || touch?.thrust === true,
       brake: !pointer && (hold(keys, 'KeyS', 'ArrowDown') || touch?.brake === true),
-      fire: a.fire || (a.sniper && weapon === 'sniper' && tactical) || mouse?.fire === true || hold(keys, 'Space')
+      fire: (!sniperPad && a.fire) || (a.sniper && weapon === 'sniper' && tactical) || mouse?.fire === true || hold(keys, 'Space')
         || touch?.fire === true,
       boost: !aim && (hold(keys, 'ShiftLeft', 'ShiftRight') || touch?.boost === true),
       dash: canDash && (a.dashReleased || dashKeys) ? (dashKeys || 1) : 0,
+      ...(canDash && a.dashReleased && !dashKeys && Math.hypot(a.moveX, a.moveY) > 0.3 ? { dashX: a.moveX, dashY: a.moveY } : {}),
       smoke: tactical && smoke === true, bounce: tactical && bounce === true,
       interact: tactical && (hold(keys, 'KeyF') || pad.tactical?.interact === true || touch?.interact === true),
     });
@@ -265,6 +272,7 @@ export function resolveFlightIntent({
   }
 
   if (downed) {
+    intent.interact = hold(keys, 'KeyF') || pad?.tactical?.interact === true || touch?.interact === true;
     if (pad?.assteroids) {
       const a = pad.assteroids;
       const moving = Math.hypot(a.moveX, a.moveY) > 0.15;
@@ -315,8 +323,8 @@ export function resolveFlightIntent({
   // Vuelo clásico (sin apuntado).
   const rotKeys = (hold(keys, 'KeyD', 'ArrowRight') ? 1 : 0) - (hold(keys, 'KeyA', 'ArrowLeft') ? 1 : 0);
   intent.rot = rotKeys || touch?.rot || padInput?.rot || 0;
-  intent.thrust = hold(keys, 'KeyW', 'ArrowUp') || touch?.thrust === true || padInput?.thrust === true;
-  intent.brake = hold(keys, 'KeyS', 'ArrowDown') || touch?.brake === true || padInput?.brake === true;
+  intent.thrust = hold(keys, 'KeyW', 'ArrowUp') || touch?.thrust === true || (!sniperPad && padInput?.thrust === true);
+  intent.brake = hold(keys, 'KeyS', 'ArrowDown') || touch?.brake === true || (!precision && padInput?.brake === true);
   // Disparo del mando:
   //   · en el perfil táctico A/✕ REBOTA (nunca dispara), así que la fuente es
   //     R1/RB del bloque v2 — no el `fire` legacy, que incluye A/✕;
@@ -333,7 +341,7 @@ export function resolveFlightIntent({
       intent.dashY = pad.tactical.dashY;
     }
   }
-  return { intent, aiming: false, aimAngle: lastAimAngle, aimSource: 'none' };
+  return { intent, aiming: nextAiming, aimAngle: lastAimAngle, aimSource: 'none' };
 }
 
 /** Teclas de FLANCO: se piden una vez por pulsación (auto-repeat no repite). */
@@ -407,7 +415,7 @@ export function createActionLatch(names = FLANK_ACTIONS) {
 /** Pista compacta de controles en partida (mando o teclado+ratón). */
 export function flightHint({ padActive = false, tactical = false, downed = false, profile = 'citadel' } = {}) {
   if (downed) return 'DERRIBADO · un compañero debe mantener RESCATE (△/Y o F) a tu lado';
-  if (padActive && profile !== 'citadel') return 'LS mueve · RS ' + (profile === 'assteroids-aim' ? 'orienta' : 'gira') + ' · RT dispara · LT apunta · LB propulsa / soltar esquiva · A humo · B rebote';
+  if (padActive && profile !== 'citadel') return 'LS mueve · RS ' + (profile === 'assteroids-aim' ? 'orienta' : 'gira') + ' · RT dispara · LT apunta · RB propulsa · LB esquiva · A humo · B rebote';
   if (!tactical) return padActive ? 'Mando · stick izq. gira · R2 acelera · R1 dispara' : 'Teclado · A/D giran · W acelera · Espacio dispara';
   return padActive
     ? 'LT apunta · stick dcho. apunta · RT dispara · A/✕ rebote en cobertura · R3 humo · □ arma · △ rescate'
@@ -433,7 +441,7 @@ export const INPUT_MAX_PER_SECOND = 60;
 export const CONTINUOUS_FIELDS = Object.freeze(['aimAngle', 'moveX', 'moveY']);
 /** Campos de acción: cualquier cambio de estos sale ya. */
 export const ACTION_FIELDS = Object.freeze(
-  INPUT_INTENT_KEYS.filter((key) => !CONTINUOUS_FIELDS.includes(key)),
+  [...INPUT_INTENT_KEYS.filter((key) => !CONTINUOUS_FIELDS.includes(key)), 'precision', 'sniperCharge'],
 );
 
 /** Huella estable de una intención para detectar cambios (sin redondear nada). */
