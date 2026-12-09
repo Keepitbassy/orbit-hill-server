@@ -122,6 +122,7 @@ import {
   lerpAngle,
   lerpPos,
   muzzlePoint,
+  serverGuideAngle,
   torusDistance,
   SnapshotBuffer,
 } from './motion.js';
@@ -479,7 +480,7 @@ function renderCouchPanel() {
   resolveJoinBase().then(({ base, note }) => {
     if (couchQrSig !== sig) return;
     panel.classList.toggle('no-url', !base);
-    $('couch-note').textContent = note || 'Mandos en esta pantalla (perfil Assteroids · Giro): ✕/A para unirte · stick izq. mueve, stick der. gira, LT apunta, RT dispara, LB propulsa · Share/View sale (en la sala).';
+    $('couch-note').textContent = note || 'Mandos en esta pantalla: ✕/A para unirte · stick izq. mueve, stick der. gira, LT reduce el giro, RT dispara, LB propulsa · Share/View sale (en la sala).';
     if (!base) { $('couch-url').textContent = ''; return; }
     const url = joinUrl(base, state.code);
     $('couch-url').textContent = url.replace(/^https?:\/\//, '');
@@ -1623,7 +1624,7 @@ function renderScoreboard() {
 function configHeader(snap) {
   const mode = state.mode;
   if (mode === 'stocks') return `Stocks · ${snap?.settings?.stocks ?? STOCKS_DEFAULT} vidas por piloto · último equipo en pie`;
-  if (mode === 'asteroids') return 'Francotiradores · apunta con clic derecho / LT · 110 con la mira fija · 3 vidas';
+  if (mode === 'asteroids') return 'Francotiradores · rifle de duelo · disparo inmediato · 3 vidas';
   if (mode === 'asteroids3') return 'Knockout · 3 vidas de 3 puntos · cada golpe te lanza más lejos';
   if (mode === 'stocks') return `Stocks · ${Math.floor(snap?.sc?.[0] ?? 0)} de ${Math.floor(snap?.sc?.[1] ?? 0)} pilotos en pie`;
   if (mode === 'arcade') {
@@ -3286,6 +3287,8 @@ function buildView(now, input = state.frameInput) {
 
   const players = [];
   const mapA = new Map(dataA.ps.map((p) => [p[0], p]));
+  const latestPlayers = new Map((state.latest?.ps ?? []).map(row => [row[0], row]));
+  const latestAge = state.snapB ? now - state.snapB.at : Infinity;
   for (const pB of dataB.ps) {
     let pA = mapA.get(pB[0]) ?? pB;
     // Reaparición (o muerte) entre los dos snapshots: no se mezcla el lugar y
@@ -3302,6 +3305,7 @@ function buildView(now, input = state.frameInput) {
       vx: pB[4],
       vy: pB[5],
       angle: lerpAngle(pA[6], pB[6], t),
+      guideAngle: serverGuideAngle(latestPlayers.get(pB[0]), latestAge, FLAG.ALIVE),
       hp: pB[7],
       alive: (pB[8] & FLAG.ALIVE) !== 0,
       protected: pB[10],
@@ -4278,7 +4282,7 @@ function frame(now) {
       shake: shake.offset(),
       selfId: state.selfId,
       // Mira guía: la nave propia y las de los gamepads de esta pantalla (TV).
-      isLocal: (id) => id === state.selfId || padPilots.has(id),
+      isLocal: (id) => id === state.selfId || padPilots.has(id) || (couch.tv && state.roster.get(id)?.bot === false),
       camera: { mode: cameraPrefs.mode, zoom: cameraPrefs.zoom },
       chrome: { touch: touchMode },
     });
