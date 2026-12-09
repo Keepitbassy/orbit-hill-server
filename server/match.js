@@ -4392,6 +4392,8 @@ export class Match {
       r2(p.abilityCd ?? 0),
       // 15: carga (0-1): láser de la Francotiradora o bola del Cañón.
       r2(this.usesBuster(p) ? Math.min(1, (p.charge ?? 0) / BUSTER.levels[1]) : chargeFraction(p.charge ?? 0)),
+      // 16: progreso autoritativo de rendición, opcional para clientes antiguos.
+      p.downed && this.mode === 'koth' ? r2(Math.min(1, (p.surrenderHold ?? 0) / 2)) : 0,
     ]);
     const cs = on
       ? this.covers.map((c) => [
