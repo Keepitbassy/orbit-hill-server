@@ -212,7 +212,7 @@ test('derribado: sin arma, sin humo, sin rebote y sin apuntado (arrastre lento)'
   assert.equal(intent.fire, false);
   assert.equal(intent.smoke, false);
   assert.equal(intent.bounce, false);
-  assert.equal(intent.interact, false);
+  assert.equal(intent.interact, true, 'Y permite rendición sin habilitar combate');
   assert.equal(intent.dash, 0);
   assert.equal(intent.rot, 1, 'se puede girar');
   assert.equal(intent.thrust, true, 'y arrastrarse hacia delante');
