@@ -1722,6 +1722,7 @@ function addKillFeed(text, team) {
 
 // ───────────────────────────────────────────────────────── red: mensajes
 let pendingAction = null;
+let soloStartPending = false;
 
 function whenConnected(fn) {
   if (net.connected) {
@@ -1757,6 +1758,7 @@ net.on('closed', ({ manual }) => {
 });
 
 net.on('error', (msg) => {
+  soloStartPending = false;
   if (state.screen === 'menu' && couch.joinCode) showError($('couch-error'), msg.message ?? 'Error');
   if (state.screen === 'menu') showError(el.menuError, msg.message ?? 'Error');
   else if (state.screen === 'lobby') showError(el.lobbyError, msg.message ?? 'Error');
@@ -1783,6 +1785,10 @@ net.on('welcome', (msg) => {
   clearError(el.menuError);
   sfx.unlock();
   setScreen('lobby');
+  if (soloStartPending && msg.host === msg.id && !state.spectator) {
+    soloStartPending = false;
+    net.send({ t: 'start' });
+  }
   const where = state.spectator ? 'pantalla TV' : msg.teamBased ? `equipo ${TEAM_LABEL[msg.team] ?? msg.team}` : TEAM_LABEL[msg.team] ?? msg.team;
   toast(`Sala ${msg.code} · ${MODE_LABEL[state.mode] ?? state.mode} · ${where} · ${state.mode === 'asteroids' ? 'Nebulosa' : battlefieldMeta(state.battlefield).label}`);
 });
@@ -4344,6 +4350,7 @@ $('create-btn').addEventListener('click', () => {
   // hecha no puede perderse si el render del menú ocurrió en el mismo frame.
   const selectedMode = el.modeButtons.querySelector('button.selected')?.dataset.mode ?? state.createMode;
   state.createMode = selectedMode;
+  soloStartPending = setupPath === 'solo';
   whenConnected(() => net.send({
     t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass,
     battlefield, model: state.model, ...room, ...(couch.tv ? { spectate: true } : {}),
@@ -4437,6 +4444,7 @@ $('rematch-btn').addEventListener('click', () => {
 });
 
 function leaveRoom() {
+  soloStartPending = false;
   show(el.help, false);
   show($('quit-confirm'), false);
   padPilots.closeAll();
@@ -4489,7 +4497,8 @@ function setSetupStep(step, focus = true) {
   const title = document.querySelector('.match-card > .card-title');
   title.textContent = ({ mode: 'Elige un modo', map: 'Elige un mapa', review: 'Preparar sala', join: 'Unirse a una sala' })[step] ?? 'Partida';
   $('menu-advanced').open = step === 'map';
-  $('setup-progress').textContent = ({ pilot: 'Tu piloto · 1 de 4', mode: 'Modo · 2 de 4', map: 'Mapa · 3 de 4', review: 'Preparar sala · 4 de 4', join: 'Introduce el código de la sala' })[step] ?? '';
+  $('setup-progress').textContent = ({ pilot: `Tu piloto · 1 de ${setupPath === 'solo' ? 3 : 4}`, mode: `Modo · 2 de ${setupPath === 'solo' ? 3 : 4}`, map: `Mapa · 3 de ${setupPath === 'solo' ? 3 : 4}`, review: 'Preparar sala · 4 de 4', join: 'Introduce el código de la sala' })[step] ?? '';
+  $('setup-next').textContent = step === 'map' && setupPath === 'solo' ? 'Jugar' : 'Continuar';
   if (focus) {
     const target = step === 'home' ? document.querySelector('[data-setup-path="solo"]')
       : step === 'pilot' ? $('hangar-prev') : step === 'mode' ? el.modeButtons.querySelector('button.selected')
@@ -4513,6 +4522,7 @@ el.mapCards.addEventListener('click', (event) => {
 });
 $('setup-next').addEventListener('click', () => {
   const step = el.menu.dataset.setupStep;
+  if (step === 'map' && setupPath === 'solo') { $('create-btn').click(); return; }
   setSetupStep(step === 'pilot' && setupPath === 'join' ? 'join' : setupSteps[Math.min(setupSteps.indexOf(step) + 1, setupSteps.length - 1)]);
 });
 $('setup-back').addEventListener('click', () => {

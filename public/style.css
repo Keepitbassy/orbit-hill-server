@@ -970,8 +970,10 @@ html.slowmo #app::before {
 /* ═══════════════════════ v0.9 · menú principal pulido ═══════════════════════
    Dos columnas (piloto | partida), tarjetas con numeración, modos por
    categoría, mapas con vista previa y hangar animado. Debajo, la guía. */
-#menu.overlay { align-items: flex-start; padding: 26px 22px 40px; }
-.menu-shell { width: min(1120px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+#menu.overlay { align-items: safe center; padding: 26px 22px; }
+.menu-shell { width: min(1120px, 100%); margin: auto; display: flex; flex-direction: column; gap: 16px; }
+.lobby-actions { position: sticky; top: -24px; z-index: 3; padding: 10px 0; background: #091122; }
+.lobby-mode-options > summary { cursor: pointer; color: var(--dim); margin: 8px 0; }
 .setup-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 20px 0; }
 .setup-choices button { min-height: 100px; text-align: left; padding: 18px; }
 .setup-choices b, .setup-choices small { display: block; }

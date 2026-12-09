@@ -325,6 +325,15 @@
             <input id="share-url" class="hidden" readonly aria-label="Enlace de la sala" />
             <small id="share-note" class="dim"></small>
           </div>
+          <p class="dim">Comparte el código, espera a tus amigos y pulsa Iniciar partida. El anfitrión puede ajustar la sala.</p>
+          <div class="lobby-actions">
+            <button id="start-btn" class="primary">Iniciar partida</button>
+            <button id="leave-btn" class="ghost">Salir de la sala</button>
+            <button id="switch-cyan" class="team-btn cyan small">Pasar a Cyan</button>
+            <button id="switch-coral" class="team-btn coral small">Pasar a Coral</button>
+          </div>
+          <p class="dim" id="lobby-hint">Solo el anfitrión puede iniciar.</p>
+          <div id="lobby-error" class="error hidden"></div>
 
           <div class="mode-row">
             <div class="mode-current">
@@ -332,10 +341,15 @@
               <b id="lobby-mode">Rey de la colina</b>
               <small id="lobby-objective"></small>
             </div>
-            <div class="mode-buttons" id="lobby-modes"></div>
+            <details class="lobby-mode-options"><summary>Cambiar modo</summary><div class="mode-buttons" id="lobby-modes"></div></details>
           </div>
 
           <p class="dim" id="lobby-rules"></p>
+          <div class="teams-grid" id="lobby-teams-grid">
+            <div class="team-column cyan"><h3>Cyan <small id="lobby-cyan-count"></small></h3><div id="lobby-cyan-list" class="slot-list"></div></div>
+            <div class="team-column coral"><h3>Coral <small id="lobby-coral-count"></small></h3><div id="lobby-coral-list" class="slot-list"></div></div>
+          </div>
+          <div id="lobby-flat" class="slot-list flat-list hidden"></div>
           <div id="class-row" class="class-row hidden" role="group" aria-label="Clase de nave">
             <span class="class-row-label">TU CLASE</span>
             <div class="class-buttons">
@@ -380,27 +394,6 @@
             <div id="lobby-settings"></div>
           </div>
 
-          <div class="teams-grid" id="lobby-teams-grid">
-            <div class="team-column cyan">
-              <h3>Cyan <small id="lobby-cyan-count"></small></h3>
-              <div id="lobby-cyan-list" class="slot-list"></div>
-            </div>
-            <div class="team-column coral">
-              <h3>Coral <small id="lobby-coral-count"></small></h3>
-              <div id="lobby-coral-list" class="slot-list"></div>
-            </div>
-          </div>
-
-          <div id="lobby-flat" class="slot-list flat-list hidden"></div>
-
-          <div class="lobby-actions">
-            <button id="switch-cyan" class="team-btn cyan small">Pasar a Cyan</button>
-            <button id="switch-coral" class="team-btn coral small">Pasar a Coral</button>
-            <button id="start-btn" class="primary">Iniciar partida</button>
-            <button id="leave-btn" class="ghost">Salir de la sala</button>
-          </div>
-          <div id="lobby-error" class="error hidden"></div>
-          <p class="dim" id="lobby-hint">Solo el anfitrión puede iniciar.</p>
         </div>
       </div>
 
