@@ -76,17 +76,17 @@ export function stepShip(ship, input, dt, world = WORLD) {
   // `aim`, el morro persigue `aimAngle` con un límite de giro y el
   // desplazamiento lo manda `moveX/moveY` (relativo a pantalla) con tope de
   // velocidad. Al vivir aquí, la predicción del cliente coincide tick a tick.
-  if (!omni && input?.aim === true && Number.isFinite(input.aimAngle)) {
+  if (!omni && input?.aim === true && input?.precision !== true && Number.isFinite(input.aimAngle)) {
     return stepShipAimed(ship, input, dt, world ?? WORLD);
   }
   const rot = clamp(input?.rot | 0, -1, 1);
   if (omni === 'omni-aim' && Number.isFinite(input.aimAngle)) {
-    const limit = (input.aim ? AIM.turnSpeed : SHIP.turnSpeed * (ship.classTurn ?? 1)) * dt;
+    const limit = (input.precision ? AIM.preciseTurn : input.aim ? AIM.turnSpeed : SHIP.turnSpeed * (ship.classTurn ?? 1)) * dt;
     ship.angle += clamp(angleDelta(ship.angle, input.aimAngle), -limit, limit);
   } else {
     // Apuntando (LT/R3), el giro con stick o teclas es lento y preciso.
     // `classTurn`: giro de la clase de nave (Pesada más lento, Ligera más rápido).
-    ship.angle += rot * (input?.aim === true ? AIM.preciseTurn : SHIP.turnSpeed * (ship.classTurn ?? 1)) * dt;
+    ship.angle += rot * (input?.precision === true || input?.aim === true ? AIM.preciseTurn : SHIP.turnSpeed * (ship.classTurn ?? 1)) * dt;
   }
   if (ship.angle > Math.PI) ship.angle -= Math.PI * 2;
   if (ship.angle < -Math.PI) ship.angle += Math.PI * 2;
