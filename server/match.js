@@ -886,6 +886,7 @@ export class Match {
     if (input.interact !== true) p.surrenderHold = 0;
     if (p.downed && input.interact !== true) p.surrenderArmed = true;
     p.input = input;
+    p.lastInputAt = this.time;
     p.ack = input.seq;
     return true;
   }
@@ -1274,6 +1275,7 @@ export class Match {
     for (const p of this.players.values()) {
       if (!p.downed || p.bot || this.mode !== 'koth') continue;
       if (p.input?.interact !== true) { p.surrenderArmed = true; p.surrenderHold = 0; continue; }
+      if (this.time - (p.lastInputAt ?? -Infinity) > 0.5) { p.surrenderHold = 0; p.surrenderArmed = false; continue; }
       if (!p.surrenderArmed) continue;
       p.surrenderHold = (p.surrenderHold ?? 0) + dt;
       if (p.surrenderHold >= 2) this.finalDeath(p, p.reserveKiller ?? null);
@@ -4393,7 +4395,7 @@ export class Match {
       // 15: carga (0-1): láser de la Francotiradora o bola del Cañón.
       r2(this.usesBuster(p) ? Math.min(1, (p.charge ?? 0) / BUSTER.levels[1]) : chargeFraction(p.charge ?? 0)),
       // 16: progreso autoritativo de rendición, opcional para clientes antiguos.
-      p.downed && this.mode === 'koth' ? r2(Math.min(1, (p.surrenderHold ?? 0) / 2)) : 0,
+      ...(this.mode === 'koth' ? [p.downed ? r2(Math.min(1, (p.surrenderHold ?? 0) / 2)) : 0] : []),
     ]);
     const cs = on
       ? this.covers.map((c) => [
