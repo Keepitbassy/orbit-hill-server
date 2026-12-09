@@ -1089,6 +1089,7 @@ function classOfId(id) {
 
 /** Elegir clase en la sala: se guarda y se avisa al servidor. */
 function chooseShipClass(id) {
+  if (state.screen === 'playing' && !respawnClassOpen()) return;
   state.shipClass = sanitizeShipClass(id);
   try { localStorage.setItem('orbit-hill-class', state.shipClass); } catch { /* sin almacenamiento */ }
   if (state.code) net.send({ t: 'class', shipClass: state.shipClass });
@@ -1100,7 +1101,9 @@ function respawnClassOpen() {
   if (state.screen !== 'playing' || state.phase !== 'playing' || state.spectator || couch.tv) return false;
   if (!classesActive(state.mode, true) || !state.tactical) return false;
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
-  return !!me && (me[8] & FLAG.ALIVE) === 0 && (me[8] & FLAG.ELIMINATED) === 0 && !state.selfDowned;
+  const latestTac = parseTactical(state.latest?.tac, { mode: state.latest?.gm ?? state.mode });
+  const latestSelf = latestTac.players.get(state.selfId);
+  return !!me && !!latestSelf && !latestSelf.downed && (me[8] & FLAG.ALIVE) === 0 && (me[8] & FLAG.ELIMINATED) === 0 && !state.selfDowned;
 }
 
 function cycleRespawnClass(dir) {
