@@ -442,8 +442,8 @@ export class Renderer {
       this.drawTrails(ctx, view);
       this.drawDecoys(ctx, view);
       this.drawSniperSights(ctx, view, opts.selfId, opts.isLocal);
-      this.drawGuideSights(ctx, view, opts);
       this.drawShips(ctx, view, opts);
+      this.drawGuideSights(ctx, view, opts);
       this.drawLightning(ctx, view);
       opts.particles?.draw(ctx, this.cull, this.quality);
       this.drawFloaters(ctx, view);
@@ -1918,11 +1918,8 @@ export class Renderer {
    * igual que corta la bala.
    */
   /**
-   * Mira guía (como el punto de un FPS): un círculo tenue con punto, siempre
-   * delante de las naves que se juegan en esta pantalla, para saber hacia
-   * dónde apunta la nariz sin mirar el casco. Al apuntar desaparece y manda la
-   * mira de verdad (retícula o francotirador). Tamaño y distancia constantes
-   * en pantalla, con cualquier zoom.
+   * Indicador de dirección del servidor: triángulo sobre el borde del aro.
+   * Se dibuja sobre las etiquetas para que no lo oculten al girar.
    */
   drawGuideSights(ctx, view, opts = {}) {
     if (opts.guideSight === false) return;
@@ -1939,16 +1936,19 @@ export class Renderer {
       if (!Number.isFinite(angle)) continue;
       const ux = Math.cos(angle);
       const uy = Math.sin(angle);
-      const color = p.color ?? TEAM_COLORS[p.team] ?? '#ffffff';
       const ring = Math.max(SHIP.radius * shipScale(p.buffs) * (p.classLook ?? 1) + 19, 26 * k);
       const x = ((p.x % W) + W) % W;
       const y = ((p.y % H) + H) % H;
-      ctx.fillStyle = hexA(color, 0.9);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#071018';
+      ctx.lineWidth = 3 * k;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(x + ux * (ring + 9 * k), y + uy * (ring + 9 * k));
-      ctx.lineTo(x + ux * ring - uy * 5 * k, y + uy * ring + ux * 5 * k);
-      ctx.lineTo(x + ux * ring + uy * 5 * k, y + uy * ring - ux * 5 * k);
+      ctx.moveTo(x + ux * (ring + 18 * k), y + uy * (ring + 18 * k));
+      ctx.lineTo(x + ux * (ring - 2 * k) - uy * 9 * k, y + uy * (ring - 2 * k) + ux * 9 * k);
+      ctx.lineTo(x + ux * (ring - 2 * k) + uy * 9 * k, y + uy * (ring - 2 * k) - ux * 9 * k);
       ctx.closePath();
+      ctx.stroke();
       ctx.fill();
     }
     ctx.restore();
