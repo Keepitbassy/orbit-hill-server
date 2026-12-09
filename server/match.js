@@ -883,6 +883,8 @@ export class Match {
     if (input.bounce === true) p.bounceLatch = true;
     if (p.input?.sniperCharge === true && input.sniperCharge === false && this.phase === 'playing' && this.tacticalActive && p.alive && !p.downed && p.weapon === 'sniper' && input.weapon === 'sniper') p.sniperChargeRelease = true;
     if (input.sniperCharge === undefined || (input.weapon && input.weapon !== 'sniper')) p.sniperChargeRelease = false;
+    if (input.interact !== true) p.surrenderHold = 0;
+    if (p.downed && input.interact !== true) p.surrenderArmed = true;
     p.input = input;
     p.ack = input.seq;
     return true;
@@ -1269,6 +1271,13 @@ export class Match {
 
     this.stepPlayers(dt, profiler, timings);
     this.stepRevives(dt);
+    for (const p of this.players.values()) {
+      if (!p.downed || p.bot || this.mode !== 'koth') continue;
+      if (p.input?.interact !== true) { p.surrenderArmed = true; p.surrenderHold = 0; continue; }
+      if (!p.surrenderArmed) continue;
+      p.surrenderHold = (p.surrenderHold ?? 0) + dt;
+      if (p.surrenderHold >= 2) this.finalDeath(p, p.reserveKiller ?? null);
+    }
     if (profiler?.active) profiler.measure('collisions', () => { this.stepBullets(dt); this.stepAsteroids(dt); }, timings);
     else { this.stepBullets(dt); this.stepAsteroids(dt); }
     this.stepSuperCore(dt);
@@ -3665,6 +3674,8 @@ export class Match {
     const D = TACTICAL.downed;
     p.alive = false;
     p.downed = true;
+    p.surrenderHold = 0;
+    p.surrenderArmed = p.input?.interact !== true;
     p.downedUsed = true;
     p.downedHp = D.hp;
     p.downedUntil = this.time + D.seconds;
