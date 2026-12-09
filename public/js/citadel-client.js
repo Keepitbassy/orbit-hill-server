@@ -270,6 +270,7 @@ export function resolveFlightIntent({
   }
 
   if (downed) {
+    intent.interact = hold(keys, 'KeyF') || pad?.tactical?.interact === true || touch?.interact === true;
     if (pad?.assteroids) {
       const a = pad.assteroids;
       const moving = Math.hypot(a.moveX, a.moveY) > 0.15;
