@@ -395,6 +395,7 @@ export function parseTacticalPlayer(row) {
     parsed.aimTime = Math.max(0, finite(row[13], 0));
     parsed.abilityCd = Math.max(0, finite(row[14], 0));
     parsed.charge = clamp01(row[15]);
+    if (row.length > 16) parsed.surrenderProgress = clamp01(row[16]);
   }
   return parsed;
 }
@@ -650,7 +651,8 @@ export function downedStatusText(entry) {
   const remaining = Math.max(0, finite(entry?.downedRemaining, 0));
   const progress = clamp01(entry?.reviveProgress);
   if (progress > 0) return `RESCATANDO… ${Math.round(progress * 100)}%`;
-  return `DERRIBADO · ${Math.ceil(remaining)}s`;
+  if (entry?.surrenderProgress > 0) return `RINDIÉNDOTE… ${Math.round(entry.surrenderProgress * 100)}% · SUELTA PARA CANCELAR`;
+  return `DERRIBADO · ${Math.ceil(remaining)}s${entry?.surrenderProgress !== undefined ? ' · MANTÉN Y/△ O F PARA RENDIRTE' : ''}`;
 }
 
 /** Texto del HUD cuando hay un compañero derribado cerca y podemos rescatar. */
