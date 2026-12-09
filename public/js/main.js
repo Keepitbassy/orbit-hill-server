@@ -2879,7 +2879,12 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
     else if (state.screen === 'ended' && !$('rematch-force-btn').classList.contains('hidden')) $('rematch-force-btn').click();
     else if (state.screen === 'playing' || helpOpen) show(el.help, !helpOpen);
   }
-  if (pad.pressed.back && helpOpen) show(el.help, false);
+  if (pad.pressed.back && helpOpen) {
+    if (!$('quit-confirm').classList.contains('hidden')) show($('quit-confirm'), false);
+    else show(el.help, false);
+  } else if (pad.pressed.back && state.screen === 'menu' && el.menu.dataset.setupStep !== 'home') {
+    $('setup-back').click();
+  }
   const overlay = !el.help.classList.contains('hidden') ? el.help :
     state.screen === 'menu' ? el.menu : state.screen === 'lobby' ? el.lobby :
     state.screen === 'ended' ? el.endgame : null;
@@ -4432,6 +4437,8 @@ $('rematch-btn').addEventListener('click', () => {
 });
 
 function leaveRoom() {
+  show(el.help, false);
+  show($('quit-confirm'), false);
   padPilots.closeAll();
   state.spectator = false;
   document.documentElement.classList.remove('tv-playing');
@@ -4445,6 +4452,7 @@ function leaveRoom() {
   state.roster = new Map();
   state.latest = null;
   resetMatchState();
+  setSetupStep('home', false);
   setScreen('menu');
   setTimeout(() => net.connect(), 250);
 }
@@ -4468,6 +4476,62 @@ el.soundPackClose.addEventListener('click', () => show(el.soundPack, false));
 el.soundPack.addEventListener('click', (event) => { if (event.target === el.soundPack) show(el.soundPack, false); });
 $('help-btn').addEventListener('click', () => show(el.help, el.help.classList.contains('hidden')));
 $('help-close').addEventListener('click', () => show(el.help, false));
+$('help-resume').addEventListener('click', () => { show($('quit-confirm'), false); show(el.help, false); });
+$('quit-game').addEventListener('click', () => { show($('quit-confirm'), true); $('quit-confirm-no').focus(); });
+$('quit-confirm-no').addEventListener('click', () => { show($('quit-confirm'), false); $('quit-game').focus(); });
+$('quit-confirm-yes').addEventListener('click', leaveRoom);
+
+// Guided setup reuses the existing room, mode and map controls.
+let setupPath = 'friends';
+const setupSteps = ['home', 'pilot', 'mode', 'map', 'review'];
+function setSetupStep(step, focus = true) {
+  el.menu.dataset.setupStep = step;
+  const title = document.querySelector('.match-card > .card-title');
+  title.textContent = ({ mode: 'Elige un modo', map: 'Elige un mapa', review: 'Preparar sala', join: 'Unirse a una sala' })[step] ?? 'Partida';
+  $('menu-advanced').open = step === 'map';
+  $('setup-progress').textContent = ({ pilot: 'Tu piloto · 1 de 4', mode: 'Modo · 2 de 4', map: 'Mapa · 3 de 4', review: 'Preparar sala · 4 de 4', join: 'Introduce el código de la sala' })[step] ?? '';
+  if (focus) {
+    const target = step === 'home' ? document.querySelector('[data-setup-path="solo"]')
+      : step === 'pilot' ? $('hangar-prev') : step === 'mode' ? el.modeButtons.querySelector('button.selected')
+      : step === 'map' ? el.mapCards.querySelector('button.selected') || el.mapCards.querySelector('button')
+      : step === 'join' ? $('join-btn') : $('create-btn');
+    target?.focus();
+  }
+}
+for (const button of document.querySelectorAll('[data-setup-path]')) {
+  button.addEventListener('click', () => {
+    setupPath = button.dataset.setupPath;
+    if (setupPath === 'solo') el.modeButtons.querySelector('[data-mode="ffa"]')?.click();
+    setSetupStep('pilot');
+  });
+}
+el.modeButtons.addEventListener('click', (event) => {
+  if (event.target.closest('button[data-mode]')) $('setup-next').focus();
+});
+el.mapCards.addEventListener('click', (event) => {
+  if (event.target.closest('button[data-map]')) $('setup-next').focus();
+});
+$('setup-next').addEventListener('click', () => {
+  const step = el.menu.dataset.setupStep;
+  setSetupStep(step === 'pilot' && setupPath === 'join' ? 'join' : setupSteps[Math.min(setupSteps.indexOf(step) + 1, setupSteps.length - 1)]);
+});
+$('setup-back').addEventListener('click', () => {
+  const step = el.menu.dataset.setupStep;
+  setSetupStep(step === 'join' ? 'pilot' : setupSteps[Math.max(0, setupSteps.indexOf(step) - 1)]);
+});
+for (const [containerId, input] of [['pilot-keyboard', el.nameInput], ['code-keyboard', el.codeInput]]) {
+  for (const character of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+    const key = document.createElement('button');
+    key.type = 'button'; key.textContent = character; key.setAttribute('aria-label', `Añadir ${character}`);
+    key.addEventListener('click', () => { if (input.value.length < input.maxLength) input.value += character; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    $(containerId).append(key);
+  }
+  const erase = document.createElement('button'); erase.type = 'button'; erase.textContent = 'Borrar';
+  erase.addEventListener('click', () => { input.value = input.value.slice(0, -1); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  $(containerId).append(erase);
+}
+setSetupStep('home', false);
+$('help-close').before($('graphics-quality').closest('.world-settings-block'));
 
 window.addEventListener('resize', () => { touch.clear(); renderer.resize(); });
 new ResizeObserver(() => renderer.resize()).observe(el.screen);

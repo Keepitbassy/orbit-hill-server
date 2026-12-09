@@ -169,7 +169,19 @@
             <a class="ghost tv-exit" href="/">Salir del modo TV</a>
           </section>
 
-          <div class="menu-grid">
+          <section class="menu-card setup-home" id="setup-home" aria-label="Empezar a jugar">
+            <h2>¿Cómo quieres jugar?</h2>
+            <p class="dim">Elige una opción para empezar. Podrás cambiar el modo y el mapa antes de jugar.</p>
+            <div class="setup-choices">
+              <button type="button" class="primary" data-setup-path="solo"><b>Jugar solo</b><small>Practica contra bots o juega Arcade</small></button>
+              <button type="button" data-setup-path="friends"><b>Crear una sala</b><small>Invita a tus amigos y elige las reglas</small></button>
+              <button type="button" data-setup-path="join"><b>Unirse a una sala</b><small>Entra con el código de un amigo</small></button>
+            </div>
+            <p class="controller-status" role="status">Conecta un mando por USB o Bluetooth y pulsa un botón.</p>
+            <p class="dim">Mando: stick o cruceta para moverte · A/✕ elegir · B/○ volver</p>
+            <a class="ghost tv-link" href="/?tv">Modo TV: jugar en pantalla compartida</a>
+          </section>
+          <div class="menu-grid" id="setup-grid">
             <!-- Piloto y hangar -->
             <section class="menu-card pilot-card" aria-label="Piloto">
               <h2 class="card-title"><span>01</span>Piloto</h2>
@@ -191,6 +203,7 @@
                 <div class="model-buttons model-strip" id="model-picker" role="group" aria-label="Elegir casco de nave"></div>
                 <p class="mode-note">Todas las naves rinden igual: solo cambia el aspecto.</p>
               </div>
+              <details class="pilot-keyboard"><summary>Escribir nombre con mando</summary><p class="dim">Elige letras con el mando. También puedes escribir con el teclado.</p><div id="pilot-keyboard" class="pilot-keyboard-grid"></div></details>
             </section>
 
             <!-- Partida: modo, mapa y opciones -->
@@ -243,11 +256,16 @@
                 <div class="join-row">
                   <input id="code-input" maxlength="6" placeholder="CÓDIGO" autocomplete="off" />
                   <button id="join-btn">Unirse</button>
+                  <details class="pilot-keyboard"><summary>Escribir código con mando</summary><div id="code-keyboard" class="pilot-keyboard-grid"></div></details>
                 </div>
               </div>
               <div id="menu-error" class="error hidden"></div>
             </section>
           </div>
+          <nav id="setup-navigation" class="setup-navigation" aria-label="Pasos de configuración">
+            <p id="setup-progress" class="dim" aria-live="polite"></p>
+            <div><button id="setup-back" type="button">Atrás</button><button id="setup-next" type="button" class="primary">Continuar</button></div>
+          </nav>
 
           <details class="menu-card menu-guide">
             <summary>Controles, mando y guía de juego</summary>
@@ -421,7 +439,15 @@
       <!-- ═══════════════════════ Ayuda rápida ═══════════════════════ -->
       <div id="help" class="overlay hidden">
         <div class="panel">
-          <h2>Controles</h2>
+          <h2>Menú de partida</h2>
+          <p class="dim">La partida continúa mientras este menú está abierto.</p>
+          <button id="help-resume" class="primary" type="button">Continuar partida</button>
+          <button id="quit-game" class="ghost" type="button">Salir de la partida</button>
+          <div id="quit-confirm" class="hidden" role="group" aria-label="Confirmar salida">
+            <p>¿Salir de la partida? Solo tú te desconectarás. Los demás podrán seguir jugando.</p>
+            <button id="quit-confirm-yes" type="button">Sí, salir</button>
+            <button id="quit-confirm-no" class="primary" type="button">Cancelar</button>
+          </div>
           <div class="gamepad-profile-picker">
             <span class="mode-picker-title">Perfil de mando</span>
             <div class="gamepad-profile-options" role="group" aria-label="Perfil de mando"></div>

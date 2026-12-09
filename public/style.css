@@ -972,6 +972,29 @@ html.slowmo #app::before {
    categoría, mapas con vista previa y hangar animado. Debajo, la guía. */
 #menu.overlay { align-items: flex-start; padding: 26px 22px 40px; }
 .menu-shell { width: min(1120px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.setup-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 20px 0; }
+.setup-choices button { min-height: 100px; text-align: left; padding: 18px; }
+.setup-choices b, .setup-choices small { display: block; }
+.setup-choices small { margin-top: 8px; line-height: 1.4; font-weight: 400; }
+.setup-navigation { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.setup-navigation > div { display: flex; gap: 10px; }
+.pilot-keyboard-grid { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.pilot-keyboard-grid button { min-width: 36px; min-height: 36px; padding: 5px; }
+#menu[data-setup-step="home"] #setup-grid, #menu[data-setup-step="home"] #setup-navigation { display: none; }
+#menu:not([data-setup-step="home"]) #setup-home { display: none; }
+#menu:not([data-setup-step="home"]) .menu-grid { grid-template-columns: 1fr; }
+#menu:not([data-setup-step="home"]) .menu-guide { display: none; }
+#menu[data-setup-step="pilot"] .match-card { display: none; }
+#menu:not([data-setup-step="pilot"]) .pilot-card { display: none; }
+#menu[data-setup-step="mode"] .match-card > :not(.mode-picker):not(.card-title),
+#menu[data-setup-step="map"] .match-card > :not(.menu-advanced):not(.card-title),
+#menu[data-setup-step="review"] .match-card > :not(.menu-actions):not(.team-picker):not(#team-note):not(#menu-error):not(.card-title),
+#menu[data-setup-step="join"] .match-card > :not(.menu-actions):not(#menu-error):not(.card-title) { display: none !important; }
+#menu[data-setup-step="map"] .menu-advanced > summary { display: none; }
+#menu[data-setup-step="review"] .join-row, #menu[data-setup-step="review"] #tv-btn,
+#menu[data-setup-step="join"] #create-btn, #menu[data-setup-step="join"] #tv-btn { display: none; }
+#menu[data-setup-step="review"] #setup-next, #menu[data-setup-step="join"] #setup-next { display: none; }
+#menu button:focus-visible, #help button:focus-visible, #lobby button:focus-visible, #menu select:focus-visible, #lobby select:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .menu-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 4px; }
 .menu-head .logo { text-align: left; margin: 0; }
 .menu-head .logo h1 { font-size: clamp(30px, 4.4vw, 48px); }
