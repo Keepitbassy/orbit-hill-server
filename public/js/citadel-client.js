@@ -260,6 +260,7 @@ export function resolveFlightIntent({
         || touch?.fire === true,
       boost: !aim && (hold(keys, 'ShiftLeft', 'ShiftRight') || touch?.boost === true),
       dash: canDash && (a.dashReleased || dashKeys) ? (dashKeys || 1) : 0,
+      ...(canDash && a.dashReleased && !dashKeys && Math.hypot(a.moveX, a.moveY) > 0.3 ? { dashX: a.moveX, dashY: a.moveY } : {}),
       smoke: tactical && smoke === true, bounce: tactical && bounce === true,
       interact: tactical && (hold(keys, 'KeyF') || pad.tactical?.interact === true || touch?.interact === true),
     });
