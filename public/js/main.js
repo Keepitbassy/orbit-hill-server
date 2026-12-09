@@ -3336,6 +3336,7 @@ function buildView(now, input = state.frameInput) {
       downed: tac.downed,
       downedRemaining: tac.downedRemaining,
       reviveProgress: tac.reviveProgress,
+      surrenderProgress: tac.surrenderProgress,
       downedHp: tac.downedHp,
       // v0.2 (aditivo): casco cosmético, puntería y munición de pad.
       // El roster lleva la nave elegida en TODOS los modos (las filas tácticas
