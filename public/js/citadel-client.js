@@ -223,9 +223,9 @@ export function resolveFlightIntent({
   // Apuntado: perfil táctico o modos que lo usan solo (Francotiradores).
   const canAim = tactical || aimProfile === true;
   const pointerAim = canAim && mouse?.inside === true && mouse?.aiming === true;
-  const precision = !downed && !pointerAim && v2?.aim === true;
+  const precision = !downed && !pointerAim && !!pad?.assteroids && v2?.aim === true;
   const sniperPad = !downed && tactical && weapon === 'sniper' && !!pad && !pointerAim;
-  const nextAiming = canAim && !downed && pointerAim;
+  const nextAiming = canAim && !downed && (pointerAim || (!pad?.assteroids && v2?.aim === true));
 
   const intent = {
     rot: 0, thrust: false, brake: false, fire: false, boost: false,
@@ -298,7 +298,7 @@ export function resolveFlightIntent({
     intent.bounce = bounce === true;
   }
 
-  if (pointerAim) {
+  if (nextAiming) {
     const angle = pointerAim
       ? mouse?.angle
       : Number.isFinite(v2?.aimAngle) ? v2.aimAngle : lastAimAngle;
