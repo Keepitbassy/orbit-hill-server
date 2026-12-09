@@ -74,8 +74,8 @@ test('TACTICAL conserva los valores del contrato y añade solo topes', () => {
     {
       pellets: 7,
       damage: 16,
-      speed: 1080, // v0.9: perdigones más rápidos con el mismo alcance (~302)
-      life: .28,
+      speed: 2200, // Plasma v2: mismo alcance nominal (~302.5), llegada mucho antes
+      life: .1375,
       cooldown: .85,
       spread: .12,
       maxLive: 14,
@@ -255,9 +255,57 @@ test('la escopeta dispara 7 perdigones de daño 16 con vida y cooldown propios',
   }
   assert.ok(Math.abs(p.fireCd - TACTICAL.shotgun.cooldown) < 1e-9, 'cooldown .85 s');
 
-  // A corto alcance los perdigones caen antes de 0.4 s (vida .36).
-  advance(m, 0.4);
+  // A corto alcance los perdigones caen antes de 0.2 s (vida .1375).
+  advance(m, 0.2);
   assert.equal(m.bullets.length, 0, 'los perdigones caducan solos');
+});
+
+test('Plasma v2 conserva alcance y no pierde el impacto del último tick fraccional', () => {
+  const m = freshTactical('koth', 311);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  place(shooter, 400, 600, 0);
+  place(enemy, 400 + 302.5 + SHIP.radius + BULLET.radius - 0.1, 600, Math.PI);
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  // Un paso de simulación deliberadamente mayor que la vida del perdigón debe
+  // recorrer solo esa vida, comprobar el punto final y no regalar alcance.
+  m.stepBullets(1);
+  assert.ok(enemy.hp < SHIP.maxHp, 'el punto final todavía impacta a la nave');
+  assert.equal(m.bullets.length, 0, 'el perdigón caduca tras ese último punto');
+});
+
+test('Plasma v2 no atraviesa cobertura ni asteroide a 2200 px/s', () => {
+  const coverMatch = freshTactical('koth', 312);
+  const shooter = coverMatch.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = coverMatch.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(coverMatch);
+  dropProtection(coverMatch);
+  place(shooter, 400, 600, 0);
+  place(enemy, 790, 600, Math.PI);
+  coverMatch.covers = [{ id: 1, x: 620, y: 600, r: 8, hp: 320, maxHp: 320 }];
+  shooter.weapon = 'plasma';
+  coverMatch.firePlayer(shooter);
+  advance(coverMatch, 0.1);
+  assert.ok(coverMatch.covers[0].hp < 320, 'la cobertura fina intercepta el barrido');
+  assert.equal(enemy.hp, SHIP.maxHp, 'la nave detrás de la cobertura queda intacta');
+
+  const rockMatch = freshTactical('koth', 313);
+  const rockShooter = rockMatch.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const rockEnemy = rockMatch.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(rockMatch);
+  dropProtection(rockMatch);
+  place(rockShooter, 400, 600, 0);
+  place(rockEnemy, 790, 600, Math.PI);
+  rockMatch.covers = [];
+  rockMatch.asteroids = [{ id: 1, x: 620, y: 600, vx: 0, vy: 0, size: 0, hp: 320, shape: [] }];
+  rockShooter.weapon = 'plasma';
+  rockMatch.firePlayer(rockShooter);
+  advance(rockMatch, 0.1);
+  assert.ok(rockMatch.asteroids[0].hp < 320, 'el asteroide intercepta el barrido');
+  assert.equal(rockEnemy.hp, SHIP.maxHp, 'la nave detrás del asteroide queda intacta');
 });
 
 test('con el arma automática el juego clásico sigue intacto', () => {

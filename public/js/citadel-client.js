@@ -223,7 +223,9 @@ export function resolveFlightIntent({
   // Apuntado: perfil táctico o modos que lo usan solo (Francotiradores).
   const canAim = tactical || aimProfile === true;
   const pointerAim = canAim && mouse?.inside === true && mouse?.aiming === true;
-  const precision = !downed && !pointerAim && !!pad?.assteroids && v2?.aim === true;
+  // En doble stick, LT y R3 llegan por rutas distintas: LT vive en `v2.aim`
+  // y R3 en `assteroids.aim`. Los dos activan el giro preciso validado.
+  const precision = !downed && !pointerAim && !!pad?.assteroids && (v2?.aim === true || pad.assteroids.aim === true);
   const sniperPad = !downed && tactical && weapon === 'sniper' && !!pad && !pointerAim;
   const nextAiming = canAim && !downed && (pointerAim || (!pad?.assteroids && v2?.aim === true));
 

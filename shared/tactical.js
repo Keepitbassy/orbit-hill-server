@@ -22,9 +22,9 @@ export const TACTICAL = Object.freeze({
   shotgun: Object.freeze({
     pellets: 7,
     damage: 16,
-    // Perdigones más rápidos (antes 840) con el MISMO alcance (~302): vida más corta.
-    speed: 1080,
-    life: .28,
+    // Plasma v2: 2200 px/s durante .1375 s conserva el alcance nominal (302.5 px).
+    speed: 2200,
+    life: .1375,
     cooldown: .85,
     spread: .12,
     // Topes adicionales (no forman parte del contrato original):

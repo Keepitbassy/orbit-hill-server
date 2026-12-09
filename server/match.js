@@ -2221,12 +2221,16 @@ export class Match {
 
   /**
    * Bala táctica por SUBPASOS: el desplazamiento se parte en tramos de <=6 px
-   * para que ningún perdigón rápido (840 px/s) atraviese una cobertura fina ni
-   * una nave. Orden: cobertura -> roca -> nave (la cobertura intercepta).
+   * para que ningún perdigón rápido atraviese una cobertura fina, una roca o
+   * una nave. El último tick usa solo la vida restante: conserva el alcance
+   * nominal y aun prueba colisiones en el punto final. Orden: cobertura ->
+   * roca -> nave (la cobertura intercepta).
    */
   stepBulletTactical(b, dt) {
-    const steps = this.substeps(b, dt);
-    const sub = dt / steps;
+    const activeDt = Math.min(dt, Math.max(0, b.life ?? 0));
+    if (activeDt <= 0) return false;
+    const steps = this.substeps(b, activeDt);
+    const sub = activeDt / steps;
     for (let s = 0; s < steps; s++) {
       if (b.kind === 'mine') {
         const target = this.list().find((p) => this.canBulletHit(b, p) && p.alive && torusDistance(b.x, b.y, p.x, p.y, this.world) < 72)
@@ -2259,14 +2263,17 @@ export class Match {
           b.vy += (Math.sin(angle) * speed - b.vy) * 0.18;
         }
       }
-      if (!stepBullet(b, sub, this.world)) return false;
+      // No se sale antes de comprobar el último punto: un perdigón que llega
+      // exactamente a su alcance aún puede tocar una nave, roca o cobertura.
+      const alive = stepBullet(b, sub, this.world);
       if (b.kind === 'ricochet' && this.ricochetOffCover(b)) continue;
       if (this.bulletHitsCover(b)) return false;
       if (this.bulletHitsRock(b)) return false;
       if (this.mode === 'arcade' && this.bulletHitsEnemy(b)) return false;
       if (this.bulletHitsPlayer(b)) return false;
+      if (!alive) return false;
     }
-    return true;
+    return (b.life ?? 0) > 0;
   }
 
   /**
