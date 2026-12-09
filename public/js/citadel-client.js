@@ -413,7 +413,7 @@ export function createActionLatch(names = FLANK_ACTIONS) {
 /** Pista compacta de controles en partida (mando o teclado+ratón). */
 export function flightHint({ padActive = false, tactical = false, downed = false, profile = 'citadel' } = {}) {
   if (downed) return 'DERRIBADO · un compañero debe mantener RESCATE (△/Y o F) a tu lado';
-  if (padActive && profile !== 'citadel') return 'LS mueve · RS ' + (profile === 'assteroids-aim' ? 'orienta' : 'gira') + ' · RT dispara · LT apunta · LB propulsa / soltar esquiva · A humo · B rebote';
+  if (padActive && profile !== 'citadel') return 'LS mueve · RS ' + (profile === 'assteroids-aim' ? 'orienta' : 'gira') + ' · RT dispara · LT apunta · RB propulsa · LB esquiva · A humo · B rebote';
   if (!tactical) return padActive ? 'Mando · stick izq. gira · R2 acelera · R1 dispara' : 'Teclado · A/D giran · W acelera · Espacio dispara';
   return padActive
     ? 'LT apunta · stick dcho. apunta · RT dispara · A/✕ rebote en cobertura · R3 humo · □ arma · △ rescate'
