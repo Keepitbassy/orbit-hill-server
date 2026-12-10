@@ -509,6 +509,7 @@ export class Room {
         dev: p.bot ? 'bot' : p.device ?? 'kb',
         model: p.model,
         shipClass: p.shipClass,
+        lightSpecialization: p.lightSpecialization ?? 'acrobata',
       })),
       teams: teamCounts(players),
       maxPerTeam: info.teamBased ? TEAM_SIZE : 0,
@@ -563,7 +564,7 @@ export class Room {
       case 'class': {
         // Clase de nave: solo entre partidas (en la sala o al terminar).
         if (typeof msg.shipClass !== 'string') return;
-        if (!this.match.setShipClass(client.playerId, msg.shipClass)) {
+        if (!this.match.setShipClass(client.playerId, msg.shipClass, msg.lightSpecialization)) {
           client.send({ t: 'error', code: 'class_locked', message: 'La clase se cambia en la sala o mientras esperas reaparecer.' });
         } else {
           client.shipClass = this.match.getPlayer(client.playerId).shipClass;
