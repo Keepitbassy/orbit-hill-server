@@ -391,13 +391,9 @@
           <label id="endless-row" class="endless-row hidden"><input type="checkbox" id="endless-toggle" /> Modo infinito tras el jefe final (lo decide el anfitrión)</label>
           <div class="world-settings-block">
             <h3>Gráficos (solo este dispositivo)</h3>
-            <label class="field">Calidad
-              <select id="graphics-quality"><option value="auto">Automática</option><option value="0">Alta</option><option value="1">Media</option><option value="2">Baja</option></select>
+            <label class="field">Estilo de gráficos
+              <select data-graphics-style><option value="classic">Clásicas</option><option value="remastered">Remasterizadas</option></select>
             </label>
-            <label class="field">Límite de imágenes por segundo
-              <select id="graphics-fps"><option value="0">Sin límite</option><option value="60">60 FPS</option><option value="30">30 FPS</option></select>
-            </label>
-            <p class="dim">El límite afecta al dibujo; los controles y la conexión siguen funcionando independientemente.</p>
           </div>
           <div class="world-settings-block">
             <h3>Arena y colina</h3>
@@ -511,6 +507,19 @@
           <div class="help-assist">
             <h3>Puntería</h3>
             <label class="assist-toggle"><input type="checkbox" id="assist-toggle" /><span><b>Asistencia de puntería</b>: si un enemigo está casi en la línea de tu nave, el disparo se corrige un poco hacia él.</span></label>
+          </div>
+          <div class="world-settings-block">
+            <h3>Gráficos (solo este dispositivo)</h3>
+            <label class="field">Estilo de gráficos
+              <select data-graphics-style><option value="classic">Clásicas</option><option value="remastered">Remasterizadas</option></select>
+            </label>
+            <label class="field">Calidad
+              <select id="graphics-quality"><option value="auto">Automática</option><option value="0">Alta</option><option value="1">Media</option><option value="2">Baja</option></select>
+            </label>
+            <label class="field">Límite de imágenes por segundo
+              <select id="graphics-fps"><option value="0">Sin límite</option><option value="60">60 FPS</option><option value="30">30 FPS</option></select>
+            </label>
+            <p class="dim">El límite afecta al dibujo; los controles y la conexión siguen funcionando independientemente.</p>
           </div>
           <button id="help-close" class="primary">Volver</button>
         </div>

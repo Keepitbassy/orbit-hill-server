@@ -28,6 +28,7 @@ import { TACTICAL } from '../../shared/tactical.js';
 // La silueta del casco derribado es la del MODELO real de la nave (todo el
 // catálogo de shared/ships.js), así que la geometría vive en un único sitio.
 import { hullPath } from './ship-models.js';
+import { drawGuardianaHull } from './guardiana-sprites.js';
 
 const TAU = Math.PI * 2;
 
@@ -691,18 +692,31 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
   }
 
   // Casco apagado: silueta del modelo real, sin relleno brillante.
-  hullPath(ctx, p.model, radius);
-  ctx.fillStyle = TACTICAL_STYLE.downedHull;
-  ctx.fill();
-  ctx.strokeStyle = hexA(color, 0.45);
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  if (opts.hullTexture) {
+    ctx.save();
+    ctx.globalAlpha *= 0.42;
+    drawGuardianaHull(ctx, opts.hullTexture, radius);
+    ctx.restore();
+  } else {
+    hullPath(ctx, p.model, radius);
+    ctx.fillStyle = TACTICAL_STYLE.downedHull;
+    ctx.fill();
+    ctx.strokeStyle = hexA(color, 0.45);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
 
   // Fractura: el contorno discontinuo dice "averiada" sin gritar.
   ctx.setLineDash([radius * 0.22, radius * 0.18]);
   ctx.strokeStyle = hexA(revivable ? TACTICAL_STYLE.sos : TACTICAL_STYLE.coral, 0.75);
   ctx.lineWidth = 1.4;
-  hullPath(ctx, p.model, radius);
+  if (opts.hullTexture) {
+    ctx.beginPath();
+    ctx.moveTo(radius * 0.5, -radius * 0.25);
+    ctx.lineTo(radius * 0.1, -radius * 0.1);
+    ctx.lineTo(0, radius * 0.22);
+    ctx.lineTo(-radius * 0.7, radius * 0.4);
+  } else hullPath(ctx, p.model, radius);
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -723,7 +737,7 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
  * Nave derribada. Dibuja SIEMPRE su propio save/restore y funciona aunque
  * `player.alive === false`. `opts`:
  *   time, radius, color, scale, isSelf, info (de tacticalPlayer), label,
- *   seconds (total del contrato), helpInRange, ownerColor.
+ *   seconds (total del contrato), helpInRange, ownerColor, hullTexture.
  */
 export function drawDownedShip(ctx, p, opts = {}) {
   const time = num(opts.time, 0);

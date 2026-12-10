@@ -67,6 +67,7 @@ import {
 // Cascos de los modelos cosméticos (catálogo de shared/ships.js): misma física,
 // silueta distinta, y un solo sitio para la geometría del casco.
 import { drawHullThruster, drawShipHull } from './ship-models.js';
+import { GUARDIANA_THRUSTERS, drawGuardianaHull, guardianaTexture } from './guardiana-sprites.js';
 import { MAYHEM, shipScale } from '/shared/mayhem.js';
 
 const TAU = Math.PI * 2;
@@ -123,6 +124,8 @@ export class Renderer {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.dpr = 1;
     this.quality = 0;
+    this.graphicsStyle = 'classic';
+    this.guardianaTextures = null;
     this.cull = null;
     this.world = { w: opts.world?.w ?? WORLD.w, h: opts.world?.h ?? WORLD.h };
     this.hill = {
@@ -2222,6 +2225,11 @@ export class Renderer {
 
   drawShip(ctx, p, isSelf, opts = {}) {
     const color = p.color ?? TEAM_COLORS[p.team] ?? '#9fc4ff';
+    // Clase de nave: la Pesada se ve más grande y la Ligera más chica.
+    const sc = shipScale(p.buffs) * (p.classLook ?? 1);
+    const texture = this.graphicsStyle === 'remastered' && p.specialization === 'guardiana'
+      ? guardianaTexture(this.guardianaTextures, p.team, this.scale * this.dpr * SHIP.radius * (p.downed === true ? 1 : sc))
+      : null;
 
     // Nave derribada: casco averiado, SOS, temporizador y progreso de rescate.
     if (p.downed === true) {
@@ -2237,6 +2245,7 @@ export class Renderer {
         seconds: TACTICAL.downed.seconds,
         downedMaxHp: TACTICAL.downed.hp,
         helpInRange: opts.helpInRange === true,
+        hullTexture: texture,
       });
       return;
     }
@@ -2249,8 +2258,6 @@ export class Renderer {
     // Aros alrededor de la nave, de dentro hacia fuera y con separación
     // constante en PANTALLA (no se enciman en ningún zoom ni con mini/gigante):
     //   aro de piloto (18 px) · protección (22 px) · esquiva o referencia (26 px).
-    // Clase de nave: la Pesada se ve más grande y la Ligera más chica.
-    const sc = shipScale(p.buffs) * (p.classLook ?? 1);
     const ringK = 1 / Math.max(this.scale, 0.08);
     // La referencia blanca solo hace falta sin el dial de esquiva (que ya
     // marca la propia nave en los modos tácticos).
@@ -2273,15 +2280,15 @@ export class Renderer {
     if (sc !== 1) ctx.scale(sc, sc);
     ctx.globalAlpha = protectedNow && blink ? 0.55 : 1;
 
-    // Estela de propulsión y casco del modelo cosmético elegido:
-    // misma física y mismo radio, silueta distinta.
     if (p.thrusting) {
-      drawHullThruster(ctx, p.model, { color, boosting: p.boosting, radius: SHIP.radius });
+      drawHullThruster(ctx, p.model, { color, boosting: p.boosting, radius: SHIP.radius,
+        thrusters: texture ? GUARDIANA_THRUSTERS : undefined });
     }
     const star = (p.buffs?.star ?? 0) > 0;
     const ascend = (p.buffs?.ascend ?? 0) > 0;
     const hullColor = star ? `hsl(${(this.time * 540) % 360}, 100%, 66%)` : ascend ? '#ffd84a' : color;
-    drawShipHull(ctx, p.model, { color: hullColor, isSelf, radius: SHIP.radius, time: this.time });
+    if (texture) drawGuardianaHull(ctx, texture, SHIP.radius, star || ascend ? hullColor : null);
+    else drawShipHull(ctx, p.model, { color: hullColor, isSelf, radius: SHIP.radius, time: this.time });
 
     // Marca de buffs activos sobre el casco (rápido / triple).
     if (p.rapid) {

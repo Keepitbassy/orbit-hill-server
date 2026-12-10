@@ -31,6 +31,7 @@ import { TACTICAL } from '/shared/tactical.js';
 import { ARSENAL } from '/shared/arsenal.js';
 import { SHIP_MODELS } from '/shared/ships.js';
 import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
+import { preloadGuardianaTextures } from './guardiana-sprites.js';
 import { modelTag } from './ship-models.js';
 import { BATTLEFIELDS, coverContact, inFog, pushOutOfGlass, sniperMap, SNIPER_FOG } from '/shared/battlefield.js';
 import { busterLevel, busterSnapshotLevel, classesActive, laserRange, sanitizeShipClass, sanitizeLightSpecialization, sanitizeHeavySpecialization, sanitizeLaserSpecialization, sanitizeSupportSpecialization, sanitizeCannonSpecialization, sanitizeFighterSpecialization, shipClassFor } from '/shared/classes.js';
@@ -250,6 +251,7 @@ const el = {
 };
 
 const renderer = new Renderer(el.screen, { world: WORLD, hill: HILL, cameraMode: 'overview' });
+preloadGuardianaTextures().then((textures) => { renderer.guardianaTextures = textures; });
 const sfx = new Sfx();
 const particles = new Particles();
 const shake = new Shake();
@@ -3526,6 +3528,7 @@ function buildView(now, input = state.frameInput) {
       busterStage: cls.buster ? busterSnapshotLevel(tac.charge, cls.buster) : 0,
       laserGuideRange: cls.laser && laserRange(cls.laser, tac.charge),
       classLook: cls.look,
+      specialization: cls.specialization,
       boostCd: pB[9],
       kills: pB[12],
       deaths: pB[13],
@@ -4412,6 +4415,19 @@ const QUALITY_NAMES = ['alta', 'media', 'baja'];
 const quality = { forced: readForcedQuality(), level: 0, low: 0, high: 0, upWait: 12 };
 const qualitySelect = $('graphics-quality');
 const fpsSelect = $('graphics-fps');
+const graphicsStyleKey = 'orbit-hill-graphics-style';
+const graphicsStyleSelects = document.querySelectorAll('[data-graphics-style]');
+function applyGraphicsStyle(value) {
+  renderer.graphicsStyle = value === 'remastered' ? 'remastered' : 'classic';
+  for (const select of graphicsStyleSelects) select.value = renderer.graphicsStyle;
+}
+try { applyGraphicsStyle(localStorage.getItem(graphicsStyleKey)); } catch { /* modo privado */ }
+for (const select of graphicsStyleSelects) {
+  select.addEventListener('change', () => {
+    applyGraphicsStyle(select.value);
+    try { localStorage.setItem(graphicsStyleKey, renderer.graphicsStyle); } catch { /* modo privado */ }
+  });
+}
 let fpsLimit = 0;
 try { fpsLimit = [30, 60].includes(Number(localStorage.getItem('orbit-hill-fps'))) ? Number(localStorage.getItem('orbit-hill-fps')) : 0; } catch {}
 qualitySelect.value = quality.forced === null ? 'auto' : String(quality.forced);
@@ -4757,7 +4773,6 @@ for (const [containerId, input] of [['pilot-keyboard', el.nameInput], ['code-key
   $(containerId).append(erase);
 }
 setSetupStep('home', false);
-$('help-close').before($('graphics-quality').closest('.world-settings-block'));
 
 window.addEventListener('resize', () => { touch.clear(); renderer.resize(); });
 new ResizeObserver(() => renderer.resize()).observe(el.screen);

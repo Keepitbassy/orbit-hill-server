@@ -52,6 +52,23 @@ test('sirve la página, el canvas JS, los estilos y los módulos compartidos', a
   }
 });
 
+test('sirve los cuatro sprites Guardiana como WebP', async () => {
+  const { server, base } = await boot();
+  try {
+    for (const team of ['cyan', 'coral']) {
+      for (const size of [128, 256]) {
+        const res = await fetch(`${base}/assets/ships/guardiana-${team}-${size}.webp`);
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get('content-type'), 'image/webp');
+        const body = Buffer.from(await res.arrayBuffer());
+        assert.equal(body.toString('ascii', 8, 12), 'WEBP');
+      }
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 test('devuelve 404 y 403 sin filtrar archivos del proyecto', async () => {
   const { server, base } = await boot();
   try {

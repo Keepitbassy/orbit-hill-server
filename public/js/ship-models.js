@@ -251,7 +251,7 @@ export function drawShipHull(ctx, model, opts = {}) {
 
 /**
  * Estela de propulsión continua (local, ya trasladado y rotado). Se dibuja
- * ANTES del casco. `opts`: { color, boosting }.
+ * ANTES del casco. `opts.thrusters` puede definir las toberas de otro casco.
  */
 export function drawHullThruster(ctx, model, opts = {}) {
   const id = sanitizeShipModel(model) ?? 'viper';
@@ -261,7 +261,7 @@ export function drawHullThruster(ctx, model, opts = {}) {
   const boosting = opts.boosting === true;
   const jitter = typeof opts.random === 'function' ? opts.random() : Math.random();
   const len = (boosting ? radius * 2 : radius * 1.15) * (0.75 + jitter * 0.5);
-  const thrusters = Array.isArray(spec.thrusters) && spec.thrusters.length ? spec.thrusters : [spec.thruster];
+  const thrusters = opts.thrusters ?? (Array.isArray(spec.thrusters) && spec.thrusters.length ? spec.thrusters : [spec.thruster]);
 
   ctx.save();
   for (const thruster of thrusters) {

@@ -138,6 +138,7 @@ function makeCtx() {
       return rec('arc', x, y, r, a0, a1);
     },
     rect: (...a) => rec('rect', ...a),
+    drawImage: (...a) => rec('drawImage', ...a),
     roundRect: (...a) => {
       if (a[2] < 0 || a[3] < 0) throw new Error('roundRect(): tamaño negativo');
       return rec('roundRect', ...a);
@@ -680,6 +681,59 @@ test('los cascos se dibujan equilibrados y sin NaN en los tres modelos', () => {
   const pts = hullPoints('spectre', SHIP.radius);
   const first = pts[0];
   assert.ok(wreck.ops.some((o) => o[0] === 'moveTo' && Math.abs(o[1] - first[0]) < 1e-9 && Math.abs(o[2] - first[1]) < 1e-9));
+});
+
+test('Guardiana selecciona equipo y resolución sin desplazar el escudo de plasma', () => {
+  const { renderer } = newRenderer();
+  const textures = { cyan: { 128: 'cyan128', 256: 'cyan256' }, coral: { 128: 'coral128', 256: 'coral256' } };
+  renderer.guardianaTextures = textures;
+  renderer.dpr = 2;
+  renderer.scale = 1.25;
+  const ship = { x: 180, y: 300, angle: Math.PI / 4, model: 'viper', specialization: 'guardiana',
+    team: 'cyan', hp: 130, classLook: 1.16, alive: true, thrusting: true, boosting: true, plasma: true };
+  const draw = (overrides = {}) => {
+    const ctx = makeCtx();
+    renderer.drawShip(ctx, { ...ship, ...overrides }, false);
+    assert.equal(ctx.depth, 0);
+    return ctx.ops;
+  };
+  const image = (ops) => ops.find((o) => o[0] === 'drawImage');
+  const classic = draw();
+  assert.equal(image(classic), undefined);
+  renderer.graphicsStyle = 'remastered';
+  const cyan = draw();
+  const hull = image(cyan);
+  assert.equal(hull[1], 'cyan256');
+  assert.deepEqual(cyan.filter((o) => o[0] === 'rotate'), [['rotate', ship.angle], ['rotate', Math.PI / 2]]);
+  assert.deepEqual(cyan.filter((o) => o[0] === 'scale'), [['scale', 1.16, 1.16]]);
+  const nozzles = cyan.filter((o) => o[0] === 'createLinearGradient');
+  assert.equal(nozzles.length, 3);
+  assert.deepEqual(nozzles.map((o) => Math.round(o[2])), [-6, 0, 6]);
+  assert.ok(nozzles.every((o) => cyan.indexOf(o) < cyan.indexOf(hull)));
+  const shipArcs = (ops) => ops.filter((o) => o[0] === 'arc' && o[1] === ship.x && o[2] === ship.y);
+  assert.ok(shipArcs(classic).some((o) => o[4] === ship.angle - 1.2 && o[5] === ship.angle + 1.2));
+  assert.deepEqual(shipArcs(cyan), shipArcs(classic));
+
+  renderer.scale = 0.72;
+  assert.deepEqual(image(draw({ team: 'coral' })), ['drawImage', 'coral128', ...hull.slice(2)]);
+  textures.coral[128] = null;
+  assert.equal(image(draw({ team: 'coral' }))[1], 'coral256');
+  assert.equal(image(draw({ specialization: 'tanque' })), undefined);
+  assert.equal(image(draw({ specialization: undefined })), undefined);
+  renderer.guardianaTextures = null;
+  assert.equal(image(draw()), undefined);
+});
+
+test('una Guardiana derribada conserva su casco y las señales dinámicas de rescate', () => {
+  const { renderer, ctx } = newRenderer();
+  renderer.graphicsStyle = 'remastered';
+  renderer.guardianaTextures = { coral: { 128: 'coral128' } };
+  renderer.drawShip(ctx, { x: 320, y: 360, angle: 1, team: 'coral', specialization: 'guardiana',
+    downed: true, downedRemaining: 5, downedHp: 12, reviveProgress: 0.4 }, true);
+  assert.equal(ctx.depth, 0);
+  assert.equal(ctx.ops.find((o) => o[0] === 'drawImage')?.[1], 'coral128');
+  assert.ok(ctx.ops.some((o) => o[0] === 'fillText' && o[1].includes('+5s')));
+  assert.ok(ctx.ops.some((o) => o[0] === 'arc' && o[1] === 320 && o[2] === 360));
 });
 
 // ═══════════════════════════════════════════════ integración: frame completo
