@@ -4345,6 +4345,7 @@ function frame(now) {
       particles,
       shake: shake.offset(),
       selfId: state.selfId,
+      hitFeedback: state.screen === 'playing' && !state.spectator && !couch.tv ? ([{ at: lastConfirmedHitAt, color: '#ffffff', duration: 180 }, { at: lastConfirmedBlockAt, color: '#7dd3fc', duration: 220 }, { at: lastConfirmedDownAt, color: '#fb7185', duration: 350 }].filter(f => now >= f.at && now - f.at < f.duration).sort((a,b) => b.at - a.at)[0] ?? null) : null,
       // Mira guía: la nave propia y las de los gamepads de esta pantalla (TV).
       isLocal: (id) => id === state.selfId || padPilots.has(id) || (couch.tv && state.roster.get(id)?.bot === false),
       camera: { mode: cameraPrefs.mode, zoom: cameraPrefs.zoom },
