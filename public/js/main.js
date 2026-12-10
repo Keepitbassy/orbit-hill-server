@@ -2044,6 +2044,7 @@ function reconcileOwnShot(ev) {
 }
 
 let lastConfirmedHitAt = -Infinity;
+let incomingDamage = null;
 let lastConfirmedBlockAt = -Infinity;
 let lastConfirmedDownAt = -Infinity;
 function handleEvents(snap) {
@@ -2057,6 +2058,7 @@ function handleEvents(snap) {
     switch (ev.k) {
       case 'start':
         lastConfirmedHitAt = lastConfirmedBlockAt = lastConfirmedDownAt = -Infinity;
+        incomingDamage = null;
         particles.clear();
         break;
       case 'go':
@@ -2081,6 +2083,7 @@ function handleEvents(snap) {
         break;
       case 'hit':
         sfx.hit(ev, ev.id === state.selfId);
+        if (ev.id === state.selfId && Number.isFinite(ev.bearing)) incomingDamage = { angle: ev.bearing * Math.PI / 180, until: performance.now() + 650 };
         // Server-confirmed outgoing damage; group pellet feedback in a short window.
         if (state.selfId != null && ev.by === state.selfId && ev.id !== state.selfId && ev.d > 0 && !state.spectator && !couch.tv) {
           const now = performance.now();
@@ -4348,6 +4351,22 @@ function frame(now) {
       chrome: { touch: touchMode },
     });
     renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (state.screen === 'playing' && !state.spectator && !couch.tv && incomingDamage && now < incomingDamage.until) {
+      const ctx = renderer.ctx;
+      const w = renderer.canvas.width, h = renderer.canvas.height;
+      const radius = Math.min(w, h) * 0.32;
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate(incomingDamage.angle);
+      ctx.globalAlpha = Math.min(1, (incomingDamage.until - now) / 250);
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 4 * renderer.dpr;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, -0.20, 0.20);
+      ctx.stroke();
+      ctx.restore();
+    }
   } else {
     const drawDt = Number.isFinite(lastDraw) ? Math.min(0.1, (now - lastDraw) / 1000) : dt;
     lastDraw = now;
