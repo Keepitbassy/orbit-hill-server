@@ -2090,7 +2090,8 @@ function handleEvents(snap) {
           if (now - lastConfirmedHitAt >= 100) {
             lastConfirmedHitAt = now;
             particles.ring(ev.x, ev.y, { radius: 24, color: '#ffffff', life: 0.18, size: 3 });
-            sfx.tone({ type: 'triangle', from: 1150, to: 750, dur: 0.055, gain: 0.045 });
+            const impact = ({ plasma: { from: 420, to: 170, dur: 0.07 }, laser: { from: 1800, to: 950, dur: 0.065 }, sniper: { from: 2100, to: 600, dur: 0.045 }, heavy: { from: 260, to: 95, dur: 0.11 }, buster: { from: 300, to: 100, dur: 0.12 }, homing: { from: 340, to: 90, dur: 0.10 }, ricochet: { from: 1450, to: 2300, dur: 0.055 } })[ev.w] ?? { from: 1150, to: 750, dur: 0.055 };
+            sfx.tone({ type: 'triangle', ...impact, gain: 0.045 });
           }
         }
         // Only damage to the local pilot shakes the camera; remote hits retain world-space feedback.
