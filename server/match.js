@@ -3649,7 +3649,7 @@ export class Match {
     }
     if (!p.alive) return false;
     if (this.time < p.protectUntil || p.buffs.shield > 0 || isInvincible(p.buffs)) {
-      this.emit({ k: 'shield', x: Math.round(p.x), y: Math.round(p.y), team: p.team });
+      this.emit({ k: 'shield', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team });
       return false;
     }
     if ((p.buffs.giant ?? 0) > 0) amount *= 0.5;
