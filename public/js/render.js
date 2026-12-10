@@ -2480,22 +2480,43 @@ export class Renderer {
     const ringK = 1 / Math.max(this.scale, 0.08);
     const ringR = Math.max(SHIP.radius * shipScale(p.buffs) * (p.classLook ?? 1) + 19, 26 * ringK);
 
-    ctx.save();
-    ctx.strokeStyle = 'rgba(150, 175, 205, 0.16)';
-    ctx.lineWidth = Math.max(2.2, 2 * ringK);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, ringR, 0, TAU);
-    ctx.stroke();
-    ctx.strokeStyle = ready ? '#7ef7c8' : 'rgba(143, 176, 208, 0.75)';
-    ctx.lineWidth = Math.max(2.6, 2.4 * ringK);
-    if (ready) {
-      ctx.shadowColor = '#7ef7c8';
-      ctx.shadowBlur = 10;
+    if (Array.isArray(p.dashCharges) && !dash.zero) {
+      ctx.save();
+      ctx.lineWidth = Math.max(2.6, 2.4 * ringK);
+      for (let i = 0; i < 2; i++) {
+        const start = -Math.PI / 2 + i * Math.PI + 0.10;
+        const span = Math.PI - 0.20;
+        const fraction = Math.max(0, Math.min(1, 1 - p.dashCharges[i] / dash.cooldown));
+        ctx.strokeStyle = 'rgba(150, 175, 205, 0.25)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ringR, start, start + span);
+        ctx.stroke();
+        if (fraction > 0) {
+          ctx.strokeStyle = p.dashCharges[i] <= 0 ? '#7ef7c8' : 'rgba(143, 176, 208, 0.85)';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, ringR, start, start + span * fraction);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(150, 175, 205, 0.16)';
+      ctx.lineWidth = Math.max(2.2, 2 * ringK);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, ringR, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = ready ? '#7ef7c8' : 'rgba(143, 176, 208, 0.75)';
+      ctx.lineWidth = Math.max(2.6, 2.4 * ringK);
+      if (ready) {
+        ctx.shadowColor = '#7ef7c8';
+        ctx.shadowBlur = 10;
+      }
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, ringR, -Math.PI / 2, -Math.PI / 2 + TAU * frac);
+      ctx.stroke();
+      ctx.restore();
     }
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, ringR, -Math.PI / 2, -Math.PI / 2 + TAU * frac);
-    ctx.stroke();
-    ctx.restore();
 
     // Retícula de apuntado (botón derecho / LT-L2): pequeña, con la carga
     // estable del disparo. Nunca cambia el zoom: se dibuja en unidades de mundo.
