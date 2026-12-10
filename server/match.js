@@ -1080,6 +1080,7 @@ export class Match {
     p.boostTimer = 0;
     p.respawnAt = 0;
     p.dashCd = 0;
+    p.dashRechargeAt = [];
     p.abilityCd = 0;
     p.plasmaUntil = 0;
     p.charge = 0;
@@ -1155,6 +1156,7 @@ export class Match {
     for (const p of this.list()) {
       this.clearDowned(p);
       p.dashCd = 0;
+      p.dashRechargeAt = [];
       p.dashTimer = 0;
       p.dashVx = 0;
       p.dashVy = 0;
@@ -1204,6 +1206,7 @@ export class Match {
       p.protectUntil = 0;
       p.respawnAt = 0;
       p.dashCd = 0;
+      p.dashRechargeAt = [];
       p.dashTimer = 0;
       p.dashVx = 0;
       p.dashVy = 0;
@@ -1376,6 +1379,10 @@ export class Match {
       p.fireCd = Math.max(0, p.fireCd - dt);
       p.boostCd = Math.max(0, p.boostCd - dt);
       p.dashCd = Math.max(0, p.dashCd - dt);
+      if (this.doubleDashActive(p)) {
+        p.dashRechargeAt = (p.dashRechargeAt ?? []).filter(at => at > this.time);
+        p.dashCd = p.dashRechargeAt.length >= 2 ? Math.max(0, Math.min(...p.dashRechargeAt) - this.time) : 0;
+      }
       p.abilityCd = Math.max(0, (p.abilityCd ?? 0) - dt);
       p.bounceCd = Math.max(0, p.bounceCd - dt);
       p.smokeCd = Math.max(0, p.smokeCd - dt);
@@ -1451,12 +1458,12 @@ export class Match {
         const pending = p.pendingDash;
         const buffered = pending && this.time - (pending.at ?? this.time) <= TACTICAL.dashBuffer;
         if (!buffered || p.dashCd <= 0) p.pendingDash = null;
-        if (pending && p.dashCd <= 0) {
+        if (pending && p.dashCd <= 0 && (!this.doubleDashActive(p) || buffered)) {
           this.startDash(p, pending.dash, pending);
         } else if (dir !== 0 && input.dashId === undefined) {
           const rising = !p.dashHeld;          // nueva pulsación
           const turned = dir !== p.dashDir;    // reverso/giro mientras se mantiene
-          if (p.dashCd <= 0 && (rising || turned || p.dashTimer <= 0)) this.startDash(p, dir);
+          if (p.dashCd <= 0 && (this.doubleDashActive(p) ? rising : (rising || turned || p.dashTimer <= 0))) this.startDash(p, dir);
         }
         p.dashHeld = dir !== 0;
         p.dashDir = dir;
@@ -1615,7 +1622,17 @@ export class Match {
    * Esquiva lateral relativa a la orientación. Sin invulnerabilidad: el que
    * esquiva sigue siendo dañable. Dirección -1 = izquierda, +1 = derecha.
    */
+  doubleDashActive(p) {
+    return this.classesOn && this.dashCooldown > 0 && this.classOf(p).id === 'ligera';
+  }
+
   startDash(p, dir, command = p.input) {
+    if (this.doubleDashActive(p)) {
+      const ready = (p.dashRechargeAt ?? []).filter(at => at > this.time);
+      if (ready.length >= 2) return false;
+      ready.push(this.time + this.dashCooldown * this.classOf(p).dashCd);
+      p.dashRechargeAt = ready;
+    }
     const side = dir < 0 ? -1 : 1;
     const stickDash = Math.hypot(command?.dashX ?? 0, command?.dashY ?? 0) > 0.3;
     const directional = sanitizeFlight(command?.flight) && Math.hypot(command.moveX ?? 0, command.moveY ?? 0) > 0.3;
@@ -1638,6 +1655,7 @@ export class Match {
     p.dashCd = (this.mode === 'asteroids' || this.mode === 'asteroids3' || this.mode === 'stocks')
       ? 2.4
       : this.dashCooldown * this.classOf(p).dashCd;
+    if (this.doubleDashActive(p)) p.dashCd = p.dashRechargeAt.length >= 2 ? Math.max(0, Math.min(...p.dashRechargeAt) - this.time) : 0;
     this.emit({ k: 'dash', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team });
   }
 
@@ -1783,6 +1801,7 @@ export class Match {
     p.dashVx = 0;
     p.dashVy = 0;
     p.dashCd = 0;
+    p.dashRechargeAt = [];
     p.pendingDash = null;
     p.wallStick = null;
     p.dashHeld = false;
@@ -3859,6 +3878,7 @@ export class Match {
     p.vx = 0;
     p.vy = 0;
     p.dashCd = 0;
+    p.dashRechargeAt = [];
     this.emit({ k: 'wallstick', id: p.id, x: Math.round(p.x - nx * SHIP.radius), y: Math.round(p.y - ny * SHIP.radius), team: p.team });
   }
 
