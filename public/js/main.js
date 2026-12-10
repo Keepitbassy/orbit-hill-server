@@ -1114,7 +1114,11 @@ function cycleRespawnClass(dir) {
   respawnDraft = SHIP_CLASS_IDS[(i + dir + SHIP_CLASS_IDS.length) % SHIP_CLASS_IDS.length];
 }
 function openRespawnPicker() { respawnDraft = state.shipClass; respawnPicker = true; }
-function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft); respawnPicker = false; }
+function cancelRespawnPicker() { respawnPicker = false; respawnDraft = null; }
+function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft); cancelRespawnPicker(); }
+function requestManualRespawn() {
+  if (respawnClassEligible() && !respawnPicker && (state.latest?.ps?.find(row => row[0] === state.selfId)?.[11] ?? 1) <= 0) net.send({ t: 'respawn' });
+}
 
 
 /** Panel de clase mientras esperas reaparecer (toca, Q/E o ◀ ▶ del mando). */
@@ -1127,6 +1131,10 @@ function renderRespawnClass() {
   if (!open) return;
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
   $('respawn-class-time').textContent = (me?.[11] ?? 1) > 0 ? `RESPAWN EN ${Math.ceil(me[11])}s` : 'LISTO · A REAPARECER';
+  show($('respawn-actions'), !respawnPicker);
+  show($('respawn-choices'), respawnPicker);
+  show($('respawn-confirm-actions'), respawnPicker);
+  $('respawn-go').disabled = (me?.[11] ?? 1) > 0;
   for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === (respawnDraft ?? state.shipClass));
   $('respawn-class-blurb').textContent = respawnPicker ? SHIP_CLASSES[respawnDraft].short + ' · A confirmar / B cancelar' : 'X: cambiar clase';
 }
@@ -2587,6 +2595,14 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (respawnClassEligible() && ['KeyX', 'Enter', 'Escape'].includes(e.code)) {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (e.code === 'KeyX' && !respawnPicker) openRespawnPicker();
+    else if (e.code === 'Escape') cancelRespawnPicker();
+    else if (e.code === 'Enter') { if (respawnPicker) confirmRespawnPicker(); else requestManualRespawn(); }
+    return;
+  }
   if (e.key === 't' || e.key === 'T' || e.key === 'Enter') {
     el.chatInput.focus();
     return;
@@ -2976,7 +2992,7 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
     if (!respawnPicker && pad.pressed.weapon) { openRespawnPicker(); }
     else if (respawnPicker && pad.pressed.back) { respawnPicker = false; respawnDraft = null; }
     else if (respawnPicker && pad.pressed.confirm) { confirmRespawnPicker(); }
-    else if (!respawnPicker && pad.pressed.confirm && (state.latest?.ps?.find(row => row[0] === state.selfId)?.[11] ?? 1) <= 0) { net.send({ t: 'respawn' }); }
+    else if (!respawnPicker && pad.pressed.confirm) { requestManualRespawn(); }
     else if (respawnPicker && navLR !== 0 && navLR !== state.padClassNav) cycleRespawnClass(navLR);
     state.padClassNav = navLR;
     controller.suppressGameplay();
@@ -4698,10 +4714,13 @@ if (couch.joinCode) {
 
 // ── Compartir la sala: un enlace que entra directo (hoja de compartir del
 // celular, o se copia en la computadora). ──
+$('respawn-open').addEventListener('click', () => { if (respawnClassEligible()) openRespawnPicker(); });
+$('respawn-go').addEventListener('click', requestManualRespawn);
+$('respawn-confirm').addEventListener('click', confirmRespawnPicker);
+$('respawn-cancel').addEventListener('click', cancelRespawnPicker);
 for (const btn of document.querySelectorAll('#respawn-class [data-class]')) {
   btn.addEventListener('click', () => {
-    if (!respawnClassEligible()) return;
-    if (!respawnPicker) openRespawnPicker();
+    if (!respawnClassOpen()) return;
     respawnDraft = btn.dataset.class;
   });
 }
