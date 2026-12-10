@@ -1187,3 +1187,43 @@ test('la protección de aparición clásica sigue respetándose en táctico', ()
   void a;
   void RESPAWN_SECONDS;
 });
+
+
+test('combat feedback attributes confirmed damage and weapon, not environmental damage', () => {
+  const m = freshTactical();
+  const a = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const b = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  place(a, 400, 600);
+  place(b, 600, 600);
+  const hp = b.hp;
+  assert.equal(m.damagePlayer(b, 16, a.id, { x: b.x, y: b.y, weapon: 'plasma' }), true);
+  assert.ok(b.hp < hp);
+  const hit = eventsOf(m, 'hit').at(-1);
+  assert.equal(hit.by, a.id);
+  assert.equal(hit.id, b.id);
+  assert.equal(hit.w, 'plasma');
+  assert.equal(Math.abs(hit.bearing), 180);
+  assert.equal(m.damagePlayer(b, 1, null), true);
+  const hazard = eventsOf(m, 'hit').at(-1);
+  assert.equal(hazard.by, undefined);
+  assert.equal(hazard.w, undefined);
+  assert.equal(hazard.bearing, undefined);
+});
+
+test('combat feedback attributes shield block without confirming damage', () => {
+  const m = freshTactical();
+  const a = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const b = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  b.buffs.shield = 2;
+  const hp = b.hp;
+  assert.equal(m.damagePlayer(b, 16, a.id, { weapon: 'plasma' }), false);
+  assert.equal(b.hp, hp);
+  const block = eventsOf(m, 'shield').at(-1);
+  assert.equal(block.by, a.id);
+  assert.equal(block.id, b.id);
+  assert.equal(eventsOf(m, 'hit').length, 0);
+});
