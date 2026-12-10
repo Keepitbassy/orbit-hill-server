@@ -688,7 +688,7 @@ export class Match {
     return true;
   }
 
-  addPlayer(id, { name, bot = false, team, slot = null, model = null, shipClass = null }) {
+  addPlayer(id, { name, bot = false, team, slot = null, model = null, shipClass = null, lightSpecialization = null }) {
     const p = {
       id,
       name,
@@ -732,7 +732,7 @@ export class Match {
       reserveKiller: null,     // asesino reservado si muere por desangrado
       // ── prototipo Ciudadela (v0.2) ────────────────────────────────────
       model: sanitizeShipModel(model) ?? SHIP_DEFAULT, // cosmético, nunca stats
-      lightSpecialization: 'acrobata',
+      lightSpecialization: sanitizeLightSpecialization(lightSpecialization),
       shipClass: sanitizeShipClass(shipClass), // clase (solo cuenta en los modos con clases)
       plasmaUntil: 0,          // escudo de plasma activo hasta (Pesada)
       abilityCd: 0,             // espera del escudo de plasma
