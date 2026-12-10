@@ -2043,6 +2043,7 @@ function reconcileOwnShot(ev) {
   sfx.shoot(ev.w ?? 'auto', { n: ev.n ?? 1, rapid: state.buffs.rapid > 0 });
 }
 
+let lastConfirmedHitAt = -Infinity;
 function handleEvents(snap) {
   const evs = snap.ev ?? [];
   // Oyente del sonido posicional: tu nave (o donde caíste / la cámara).
@@ -2053,6 +2054,7 @@ function handleEvents(snap) {
   for (const ev of evs) {
     switch (ev.k) {
       case 'start':
+        lastConfirmedHitAt = -Infinity;
         particles.clear();
         break;
       case 'go':
@@ -2077,6 +2079,15 @@ function handleEvents(snap) {
         break;
       case 'hit':
         sfx.hit(ev, ev.id === state.selfId);
+        // Server-confirmed outgoing damage; group pellet feedback in a short window.
+        if (state.selfId != null && ev.by === state.selfId && ev.id !== state.selfId && ev.d > 0 && !state.spectator && !couch.tv) {
+          const now = performance.now();
+          if (now - lastConfirmedHitAt >= 100) {
+            lastConfirmedHitAt = now;
+            particles.ring(ev.x, ev.y, { radius: 24, color: '#ffffff', life: 0.18, size: 3 });
+            sfx.tone({ type: 'triangle', from: 1150, to: 750, dur: 0.055, gain: 0.045 });
+          }
+        }
         // Only damage to the local pilot shakes the camera; remote hits retain world-space feedback.
         if (ev.id === state.selfId && !state.spectator && !couch.tv) shake.add(2.5);
         particles.burst(ev.x, ev.y, 7, { color: TEAM_COLORS[ev.team] ?? '#fff', speed: 200, life: 0.35, size: 2.4 });
