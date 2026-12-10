@@ -1304,3 +1304,29 @@ test('Light LB requires a new press for the second charge', () => {
   m.tick(DT);
   assert.equal(p.dashRechargeAt.length, 2, 'third LB press cannot bypass cooldown');
 });
+
+
+test('manual tactical respawn respects countdown and requires explicit request', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('p1', { name: 'Pilot', team: 'cyan' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.finalDeath(p, 'p2');
+  assert.equal(m.requestRespawn(p.id), false);
+  m.time = p.respawnAt + DT;
+  m.stepPlayers(DT);
+  assert.equal(p.alive, false, 'no automatic human respawn');
+  assert.equal(m.requestRespawn(p.id), true);
+  assert.equal(p.alive, true);
+  assert.equal(m.requestRespawn(p.id), false);
+});
+
+test('manual respawn cannot bypass downed state', () => {
+  const m = freshTactical('koth');
+  const p = m.addPlayer('p1', { name: 'Pilot', team: 'cyan' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.enterDowned(p, 'p2');
+  assert.equal(m.requestRespawn(p.id), false);
+  assert.equal(p.downed, true);
+});
