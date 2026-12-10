@@ -1351,3 +1351,47 @@ test('Light snapshot exposes two authoritative dash recharge timers in KOTH and 
     assert.equal(row()[17], undefined);
   }
 });
+
+
+test('Light specialization profiles preserve stats and default safely', () => {
+  const m = freshTactical();
+  const a = m.addPlayer('a', { name: 'A', shipClass: 'ligera', lightSpecialization: 'invalid' });
+  const b = m.addPlayer('b', { name: 'B', shipClass: 'ligera', lightSpecialization: 'interceptora' });
+  assert.equal(a.lightSpecialization, 'acrobata');
+  assert.equal(m.classOf(a).speed, 1.13);
+  assert.equal(m.classOf(b).speed, 1.30);
+  for (const key of ['hp', 'turn', 'damage', 'fireCd', 'dashCd', 'ability', 'dashIframes']) {
+    assert.equal(m.classOf(a)[key], m.classOf(b)[key], key);
+  }
+});
+
+test('Interceptor has one dash and no double-charge snapshot in KOTH and TDM', () => {
+  for (const mode of ['koth', 'tdm']) {
+    const m = freshTactical(mode);
+    const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera', lightSpecialization: 'interceptora' });
+    m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+    beginPlaying(m);
+    m.dashCooldown = 2.6;
+    assert.equal(m.doubleDashActive(p), false);
+    m.startDash(p, 1);
+    assert.ok(Math.abs(p.dashCd - 1.95) < 1e-8);
+    assert.equal(p.dashRechargeAt.length, 0);
+    assert.equal(m.tacticalSnapshot().ps.find(r => r[0] === p.id)[17], undefined);
+  }
+});
+
+test('Light specialization changes are locked alive and allowed before manual respawn', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  assert.equal(m.setShipClass(p.id, 'ligera', 'interceptora'), false);
+  assert.equal(p.lightSpecialization, 'acrobata');
+  m.finalDeath(p, 'p2');
+  assert.equal(m.setShipClass(p.id, 'ligera', 'interceptora'), true);
+  m.time = p.respawnAt + DT;
+  assert.equal(m.requestRespawn(p.id), true);
+  assert.equal(m.classOf(p).speed, 1.30);
+  assert.equal(m.doubleDashActive(p), false);
+  assert.equal(p.dashRechargeAt.length, 0);
+});
