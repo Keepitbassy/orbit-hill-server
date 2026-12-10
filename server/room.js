@@ -556,6 +556,10 @@ export class Room {
         this.match.setInput(client.playerId, input);
         return;
       }
+      case 'respawn': {
+        if (!client.spectator) this.match.requestRespawn(client.playerId);
+        return;
+      }
       case 'class': {
         // Clase de nave: solo entre partidas (en la sala o al terminar).
         if (typeof msg.shipClass !== 'string') return;
