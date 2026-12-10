@@ -1330,3 +1330,24 @@ test('manual respawn cannot bypass downed state', () => {
   assert.equal(m.requestRespawn(p.id), false);
   assert.equal(p.downed, true);
 });
+
+
+test('Light snapshot exposes two authoritative dash recharge timers in KOTH and TDM', () => {
+  for (const mode of ['koth', 'tdm']) {
+    const m = freshTactical(mode);
+    const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+    const other = m.addPlayer('p2', { name: 'Other', team: 'coral', shipClass: 'caza' });
+    beginPlaying(m);
+    m.dashCooldown = 2.6;
+    const row = () => m.tacticalSnapshot().ps.find(r => r[0] === p.id);
+    assert.deepEqual(row()[17], [0, 0]);
+    m.startDash(p, 1);
+    assert.deepEqual(row()[17], [1.95, 0]);
+    m.time += 0.5;
+    m.startDash(p, -1);
+    assert.deepEqual(row()[17], [1.45, 1.95]);
+    assert.equal(m.tacticalSnapshot().ps.find(r => r[0] === other.id)[17], undefined);
+    m.dashCooldown = 0;
+    assert.equal(row()[17], undefined);
+  }
+});
