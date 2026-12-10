@@ -2057,7 +2057,7 @@ export class Match {
       } else {
         // Apuntando: one shot, one kill. A la cadera llega igual de lejos pero
         // hace el daño de cadera (dos tiros): apuntar sigue valiendo la pena.
-        this.damagePlayer(target, damage ?? (aimed ? 9999 : ARSENAL.sniper.damageHip), p.id, { x: target.x, y: target.y });
+        this.damagePlayer(target, damage ?? (aimed ? 9999 : ARSENAL.sniper.damageHip), p.id, { x: target.x, y: target.y, weapon: 'sniper' });
         if (!target.alive || target.downed) {
           const s = this.statsFor(p.id);
           s.longShot = Math.max(s.longShot, best);
@@ -3061,10 +3061,10 @@ export class Match {
           // Bola de energía cargada: atraviesa naves (a cada una la daña una vez).
           if (b.hitIds?.includes(p.id)) continue;
           (b.hitIds ??= []).push(p.id);
-          this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y, flat: b.flat });
+          this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y, flat: b.flat, weapon: b.kind });
           continue;
         }
-        this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y, flat: b.flat });
+        this.damagePlayer(p, damage, b.owner, { x: b.x, y: b.y, flat: b.flat, weapon: b.kind });
         if (b.kind === 'chain') this.chainArc(b, p);
         return true;
       }
@@ -3589,7 +3589,7 @@ export class Match {
       if (!p.alive || this.time < p.protectUntil || p.buffs.shield > 0 || isInvincible(p.buffs)) return false;
       if ((p.buffs.giant ?? 0) > 0) amount *= 0.5;
       p.hp -= amount;
-      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
+      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), ...(typeof at?.weapon === 'string' ? { w: at.weapon } : {}), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
       if (p.hp <= 0) {
         p.alive = false;
         p.downed = false;
@@ -3617,7 +3617,7 @@ export class Match {
       if (!p.alive || this.time < p.protectUntil) return false;
       p.hits = Math.max(0, (p.hits ?? KNOCKOUT.hits) - 1);
       this.knockoutFling(p, this.hitDirection(p, ownerId, at));
-      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: 1, hits: p.hits, knockback: p.hits > 0 });
+      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), ...(typeof at?.weapon === 'string' ? { w: at.weapon } : {}), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: 1, hits: p.hits, knockback: p.hits > 0 });
       if (p.hits <= 0) {
         p.lives = Math.max(0, (p.lives ?? KNOCKOUT.lives) - 1);
         this.finalDeath(p, ownerId);
@@ -3636,7 +3636,7 @@ export class Match {
       p.vx += dir.x * SNIPER_DUEL.push;
       p.vy += dir.y * SNIPER_DUEL.push;
       p.hp = Math.max(0, p.hp - amount);
-      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount), knockback: true });
+      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), ...(typeof at?.weapon === 'string' ? { w: at.weapon } : {}), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount), knockback: true });
       if (p.hp <= 0) {
         p.lives = Math.max(0, (p.lives ?? SNIPER_DUEL.lives) - 1);
         this.finalDeath(p, ownerId);
@@ -3648,7 +3648,7 @@ export class Match {
     // vida de derribo y la muerte final se acredita a quien remata.
     if (p.downed) {
       p.downedHp -= amount;
-      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
+      this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), ...(typeof at?.weapon === 'string' ? { w: at.weapon } : {}), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
       if (p.downedHp <= 0) this.finalDeath(p, ownerId);
       return true;
     }
@@ -3660,7 +3660,7 @@ export class Match {
     if ((p.buffs.giant ?? 0) > 0) amount *= 0.5;
     p.hp -= amount;
     this.applyLeech(ownerId, p, amount);
-    this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
+    this.emit({ k: 'hit', ...(ownerId != null && ownerId !== p.id ? { by: ownerId } : {}), ...hitBearing(), ...(typeof at?.weapon === 'string' ? { w: at.weapon } : {}), id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team, d: Math.round(amount) });
     if (p.hp <= 0) {
       // En táctico el primer golpe letal DERRIBA (una vez por vida); el
       // siguiente letal ya es muerte real. Esto evita rescates infinitos.
