@@ -185,7 +185,7 @@ export class Room {
       if (this.match.listTeam(chosen).length >= this.match.teamSize) this.match.removeBotFrom(chosen);
     }
 
-    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model, shipClass: client.shipClass });
+    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model, shipClass: client.shipClass, lightSpecialization: client.lightSpecialization, heavySpecialization: client.heavySpecialization, laserSpecialization: client.laserSpecialization, supportSpecialization: client.supportSpecialization, cannonSpecialization: client.cannonSpecialization, fighterSpecialization: client.fighterSpecialization });
     if (player) {
       player.device = client.device ?? 'kb';
       player.assist = client.assist !== false;
@@ -509,6 +509,12 @@ export class Room {
         dev: p.bot ? 'bot' : p.device ?? 'kb',
         model: p.model,
         shipClass: p.shipClass,
+        lightSpecialization: p.lightSpecialization ?? 'acrobata',
+        heavySpecialization: p.heavySpecialization ?? 'guardiana',
+        laserSpecialization: p.laserSpecialization ?? 'precision',
+        supportSpecialization: p.supportSpecialization ?? 'sanadora',
+        cannonSpecialization: p.cannonSpecialization ?? 'perforante',
+        fighterSpecialization: p.fighterSpecialization ?? 'equilibrada',
       })),
       teams: teamCounts(players),
       maxPerTeam: info.teamBased ? TEAM_SIZE : 0,
@@ -556,12 +562,24 @@ export class Room {
         this.match.setInput(client.playerId, input);
         return;
       }
+      case 'respawn': {
+        if (!client.spectator) this.match.requestRespawn(client.playerId);
+        return;
+      }
       case 'class': {
-        // Clase de nave: solo entre partidas (en la sala o al terminar).
+        // Fuera de partida o mientras se espera la reaparición.
         if (typeof msg.shipClass !== 'string') return;
-        client.shipClass = msg.shipClass;
-        if (!this.match.setShipClass(client.playerId, msg.shipClass)) {
+        if (!this.match.setShipClass(client.playerId, msg.shipClass, msg.lightSpecialization, msg.heavySpecialization, msg.laserSpecialization, msg.supportSpecialization, msg.cannonSpecialization, msg.fighterSpecialization)) {
           client.send({ t: 'error', code: 'class_locked', message: 'La clase se cambia en la sala o mientras esperas reaparecer.' });
+        } else {
+          const player = this.match.getPlayer(client.playerId);
+          client.shipClass = player.shipClass;
+          client.lightSpecialization = player.lightSpecialization;
+          client.heavySpecialization = player.heavySpecialization;
+          client.laserSpecialization = player.laserSpecialization;
+          client.supportSpecialization = player.supportSpecialization;
+          client.cannonSpecialization = player.cannonSpecialization;
+          client.fighterSpecialization = player.fighterSpecialization;
         }
         return;
       }

@@ -33,7 +33,7 @@ import { SHIP_MODELS } from '/shared/ships.js';
 import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
 import { modelTag } from './ship-models.js';
 import { BATTLEFIELDS, coverContact, inFog, pushOutOfGlass, sniperMap, SNIPER_FOG } from '/shared/battlefield.js';
-import { BUSTER, CHARGE_LASER, SHIP_CLASSES, SHIP_CLASS_IDS, busterLevel, classesActive, sanitizeShipClass, shipClassFor } from '/shared/classes.js';
+import { busterLevel, busterSnapshotLevel, classesActive, laserRange, sanitizeShipClass, sanitizeLightSpecialization, sanitizeHeavySpecialization, sanitizeLaserSpecialization, sanitizeSupportSpecialization, sanitizeCannonSpecialization, sanitizeFighterSpecialization, shipClassFor } from '/shared/classes.js';
 
 const ABILITY_LABEL = { plasma: 'ESCUDO', pulse: 'PULSO', smoke: 'HUMO' };
 import { sanitizeName, sanitizeRoomCode, modeInfo, listModes } from '/shared/rules.js';
@@ -122,6 +122,7 @@ import {
   lerpAngle,
   lerpPos,
   muzzlePoint,
+  serverGuideAngle,
   torusDistance,
   SnapshotBuffer,
 } from './motion.js';
@@ -179,6 +180,7 @@ const el = {
   bounceNum: $('bounce-num'),
   aimVital: $('aim-vital'),
   aimNum: $('aim-num'),
+  touchFire: $('touch-fire'),
   padPrompt: $('pad-prompt'),
   mapChip: $('map-chip'),
   modelPicker: $('model-picker'),
@@ -479,7 +481,7 @@ function renderCouchPanel() {
   resolveJoinBase().then(({ base, note }) => {
     if (couchQrSig !== sig) return;
     panel.classList.toggle('no-url', !base);
-    $('couch-note').textContent = note || 'Mandos en esta pantalla (perfil Assteroids · Giro): ✕/A para unirte · stick izq. mueve, stick der. gira, LT apunta, RT dispara, LB propulsa · Share/View sale (en la sala).';
+    $('couch-note').textContent = note || 'Mandos en esta pantalla: ✕/A para unirte · stick izq. mueve, stick der. gira, LT reduce el giro, RT dispara, LB propulsa · Share/View sale (en la sala).';
     if (!base) { $('couch-url').textContent = ''; return; }
     const url = joinUrl(base, state.code);
     $('couch-url').textContent = url.replace(/^https?:\/\//, '');
@@ -987,6 +989,12 @@ const state = {
   battlefield: 'citadel',                       // mapa AUTORITATIVO de la partida
   battlefieldChoice: loadBattlefieldChoice(),   // elección del anfitrión (crear sala)
   model: loadModelChoice(),                     // cosmético propio (create/join/input)
+  lightSpecialization: loadLightSpecialization(),
+  heavySpecialization: loadHeavySpecialization(),
+  laserSpecialization: loadLaserSpecialization(),
+  supportSpecialization: loadSupportSpecialization(),
+  cannonSpecialization: loadCannonSpecialization(),
+  fighterSpecialization: loadFighterSpecialization(),
   shipClass: loadClassChoice(),                 // clase de nave (Rey de la colina / Equipos)
   aiming: false,                                // intención de apuntado vigente
   aimAngle: 0,                                  // último ángulo apuntado (stick neutro)
@@ -1082,42 +1090,158 @@ function loadClassChoice() {
 
 /** Clase efectiva de un piloto (Caza fuera de los modos con clases). */
 function classOfId(id) {
-  const chosen = id === state.selfId ? state.shipClass : state.roster.get(id)?.shipClass;
-  return shipClassFor(chosen, state.mode, state.tactical === true || !state.latest);
+  const selection = state.roster.get(id) ?? (id === state.selfId ? state : null);
+  return classForSelection(selection, state.tactical === true || !state.latest);
 }
 
-/** Elegir clase en la sala: se guarda y se avisa al servidor. */
-function chooseShipClass(id) {
-  state.shipClass = sanitizeShipClass(id);
-  try { localStorage.setItem('orbit-hill-class', state.shipClass); } catch { /* sin almacenamiento */ }
-  if (state.code) net.send({ t: 'class', shipClass: state.shipClass });
-  renderClassPicker();
+function classForSelection(selection, tactical = true) {
+  return shipClassFor(selection?.shipClass, state.mode, tactical,
+    selection?.lightSpecialization ?? 'acrobata', selection?.heavySpecialization ?? 'guardiana', selection?.laserSpecialization,
+    selection?.supportSpecialization, selection?.cannonSpecialization, selection?.fighterSpecialization);
+}
+
+function loadLightSpecialization() {
+  try { return sanitizeLightSpecialization(localStorage.getItem('orbit-hill-light-specialization')); } catch { return 'acrobata'; }
+}
+
+function loadHeavySpecialization() {
+  try { return sanitizeHeavySpecialization(localStorage.getItem('orbit-hill-heavy-specialization')); } catch { return 'guardiana'; }
+}
+function loadLaserSpecialization() {
+  try { return sanitizeLaserSpecialization(localStorage.getItem('orbit-hill-laser-specialization')); } catch { return 'precision'; }
+}
+
+function loadSupportSpecialization() {
+  try { return sanitizeSupportSpecialization(localStorage.getItem('orbit-hill-support-specialization')); } catch { return 'sanadora'; }
+}
+
+function loadCannonSpecialization() {
+  try { return sanitizeCannonSpecialization(localStorage.getItem('orbit-hill-cannon-specialization')); } catch { return 'perforante'; }
+}
+
+function loadFighterSpecialization() {
+  try { return sanitizeFighterSpecialization(localStorage.getItem('orbit-hill-fighter-specialization')); } catch { return 'equilibrada'; }
+}
+
+function shipClassChoice() {
+  return {
+    shipClass: state.shipClass,
+    lightSpecialization: state.lightSpecialization,
+    heavySpecialization: state.heavySpecialization,
+    laserSpecialization: state.laserSpecialization,
+    supportSpecialization: state.supportSpecialization,
+    cannonSpecialization: state.cannonSpecialization,
+    fighterSpecialization: state.fighterSpecialization,
+  };
+}
+
+const SPECIALIZATION_FIELD = Object.freeze({
+  caza: 'fighterSpecialization',
+  pesada: 'heavySpecialization',
+  ligera: 'lightSpecialization',
+  francotiradora: 'laserSpecialization',
+  soporte: 'supportSpecialization',
+  canon: 'cannonSpecialization',
+});
+
+function classSelection(shipClass, specialization) {
+  return { shipClass, [SPECIALIZATION_FIELD[shipClass]]: specialization };
+}
+
+function chooseShipClass(shipClass, specialization) {
+  if (!state.code || (state.screen !== 'lobby' && !respawnClassOpen())) return;
+  net.send({ t: 'class', ...classSelection(shipClass, specialization) });
+}
+
+function persistConfirmedClass(player) {
+  const shipClass = sanitizeShipClass(player.shipClass);
+  const light = sanitizeLightSpecialization(player.lightSpecialization);
+  const heavy = sanitizeHeavySpecialization(player.heavySpecialization);
+  const laser = sanitizeLaserSpecialization(player.laserSpecialization);
+  const support = sanitizeSupportSpecialization(player.supportSpecialization);
+  const cannon = sanitizeCannonSpecialization(player.cannonSpecialization);
+  const fighter = sanitizeFighterSpecialization(player.fighterSpecialization);
+  if (shipClass === state.shipClass && light === state.lightSpecialization &&
+      heavy === state.heavySpecialization && laser === state.laserSpecialization &&
+      support === state.supportSpecialization && cannon === state.cannonSpecialization &&
+      fighter === state.fighterSpecialization) return;
+  state.shipClass = shipClass;
+  state.lightSpecialization = light;
+  state.heavySpecialization = heavy;
+  state.laserSpecialization = laser;
+  state.supportSpecialization = support;
+  state.cannonSpecialization = cannon;
+  state.fighterSpecialization = fighter;
+  try {
+    localStorage.setItem('orbit-hill-class', shipClass);
+    localStorage.setItem('orbit-hill-light-specialization', light);
+    localStorage.setItem('orbit-hill-heavy-specialization', heavy);
+    localStorage.setItem('orbit-hill-laser-specialization', laser);
+    localStorage.setItem('orbit-hill-support-specialization', support);
+    localStorage.setItem('orbit-hill-cannon-specialization', cannon);
+    localStorage.setItem('orbit-hill-fighter-specialization', fighter);
+  } catch { /* sin almacenamiento */ }
 }
 
 /** ¿Está abierto el cambio de clase de la reaparición? (muerto, sin derribo). */
-function respawnClassOpen() {
+let respawnPicker = false;
+let respawnDraft = null;
+let respawnSpecialization;
+const respawnClassButtons = [...document.querySelectorAll('#respawn-choices [data-class]')];
+
+function respawnClassEligible() {
   if (state.screen !== 'playing' || state.phase !== 'playing' || state.spectator || couch.tv) return false;
   if (!classesActive(state.mode, true) || !state.tactical) return false;
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
-  return !!me && (me[8] & FLAG.ALIVE) === 0 && (me[8] & FLAG.ELIMINATED) === 0 && !state.selfDowned;
+  const latestTac = parseTactical(state.latest?.tac, { mode: state.latest?.gm ?? state.mode });
+  const latestSelf = latestTac.players.get(state.selfId);
+  return !!me && !!latestSelf && !latestSelf.downed && (me[8] & FLAG.ALIVE) === 0 && (me[8] & FLAG.ELIMINATED) === 0 && !state.selfDowned;
 }
 
+function respawnClassOpen() { return respawnPicker && respawnClassEligible(); }
 function cycleRespawnClass(dir) {
-  const i = SHIP_CLASS_IDS.indexOf(state.shipClass);
-  chooseShipClass(SHIP_CLASS_IDS[(i + dir + SHIP_CLASS_IDS.length) % SHIP_CLASS_IDS.length]);
+  const current = respawnClassButtons.findIndex(({ dataset }) =>
+    dataset.class === respawnDraft && dataset.specialization === respawnSpecialization);
+  const next = respawnClassButtons[(current + dir + respawnClassButtons.length) % respawnClassButtons.length];
+  respawnDraft = next.dataset.class;
+  respawnSpecialization = next.dataset.specialization;
 }
+function openRespawnPicker() {
+  const cls = classOfId(state.selfId);
+  respawnDraft = cls.id;
+  respawnSpecialization = cls.specialization;
+  respawnPicker = true;
+}
+function cancelRespawnPicker() { respawnPicker = false; respawnDraft = null; }
+function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft, respawnSpecialization); cancelRespawnPicker(); }
+function requestManualRespawn() {
+  if (respawnClassEligible() && !respawnPicker && (state.latest?.ps?.find(row => row[0] === state.selfId)?.[11] ?? 1) <= 0) net.send({ t: 'respawn' });
+}
+
 
 /** Panel de clase mientras esperas reaparecer (toca, Q/E o ◀ ▶ del mando). */
 function renderRespawnClass() {
   const box = $('respawn-class');
   if (!box) return;
-  const open = respawnClassOpen();
+  const open = respawnClassEligible();
   show(box, open);
-  if (!open) return;
+  if (!open) { cancelRespawnPicker(); return; }
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
-  $('respawn-class-time').textContent = `REAPARECES EN ${Math.max(1, Math.ceil(me?.[11] ?? 1))}s`;
-  for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === state.shipClass);
-  $('respawn-class-blurb').textContent = SHIP_CLASSES[state.shipClass].short;
+  $('respawn-class-time').textContent = (me?.[11] ?? 1) > 0 ? `RESPAWN EN ${Math.ceil(me[11])}s` : 'LISTO · A REAPARECER';
+  show($('respawn-actions'), !respawnPicker);
+  show($('respawn-choices'), respawnPicker);
+  show($('respawn-confirm-actions'), respawnPicker);
+  $('respawn-go').disabled = (me?.[11] ?? 1) > 0;
+  const blurb = $('respawn-class-blurb');
+  if (!respawnPicker) { blurb.textContent = 'X: cambiar clase'; return; }
+  for (const btn of respawnClassButtons) {
+    const active = btn.dataset.class === respawnDraft && btn.dataset.specialization === respawnSpecialization;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  const cls = classForSelection(classSelection(respawnDraft, respawnSpecialization));
+  const description = cls.id === 'ligera' ? cls.specializationLabel : cls.blurb;
+  blurb.textContent = `${description} · A confirmar / B cancelar`;
 }
 
 /** Selector de clase en la sala (solo en los modos que usan clases). */
@@ -1127,12 +1251,14 @@ function renderClassPicker() {
   const on = classesActive(state.mode, true) && !couch.tv && !state.spectator;
   show(row, on);
   if (!on) return;
+  const cls = classForSelection(state);
   for (const btn of row.querySelectorAll('[data-class]')) {
-    btn.classList.toggle('active', btn.dataset.class === state.shipClass);
-    btn.setAttribute('aria-pressed', btn.dataset.class === state.shipClass ? 'true' : 'false');
+    const active = btn.dataset.class === cls.id && btn.dataset.specialization === cls.specialization;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
   }
   const blurb = $('class-blurb');
-  if (blurb) blurb.textContent = SHIP_CLASSES[state.shipClass].blurb;
+  if (blurb) blurb.textContent = cls.blurb;
 }
 
 function playerName(id) {
@@ -1396,6 +1522,8 @@ function renderHelpMode() {
 function applyRoster(msg) {
   state.lastRoster = msg;
   state.roster = new Map(msg.players.map((p) => [p.id, p]));
+  const self = state.roster.get(state.selfId);
+  if (self) persistConfirmedClass(self);
   state.host = msg.host;
   state.phase = msg.phase;
   if (net.debugEnabled) debugMatchContext();
@@ -1495,7 +1623,11 @@ function renderLobbyTeams(msg) {
         if (p.id === msg.host) tags.push('<span class="tag-pill host">ANFITRIÓN</span>');
         if (p.id === state.selfId) tags.push('<span class="tag-pill me">TÚ</span>');
         if (p.bot) tags.push('<span class="tag-pill bot">BOT</span>');
-        if (classesActive(msg.mode ?? state.mode, true)) tags.push(`<span class="tag-pill cls cls-${sanitizeShipClass(p.shipClass)}">${SHIP_CLASSES[sanitizeShipClass(p.shipClass)].label.toUpperCase()}</span>`);
+        if (classesActive(state.mode, true)) {
+          const cls = classForSelection(p);
+          const label = cls.id === 'ligera' ? cls.label : cls.specializationLabel ?? cls.label;
+          tags.push(`<span class="tag-pill cls cls-${cls.id}">${label.toUpperCase()}</span>`);
+        }
         div.innerHTML = `<span class="nm">${escapeHtml(p.name)}</span><span class="tags">${tags.join('')}</span>`;
       } else {
         div.innerHTML = '<span class="nm">puesto libre</span>';
@@ -1623,7 +1755,7 @@ function renderScoreboard() {
 function configHeader(snap) {
   const mode = state.mode;
   if (mode === 'stocks') return `Stocks · ${snap?.settings?.stocks ?? STOCKS_DEFAULT} vidas por piloto · último equipo en pie`;
-  if (mode === 'asteroids') return 'Francotiradores · apunta con clic derecho / LT · 110 con la mira fija · 3 vidas';
+  if (mode === 'asteroids') return 'Francotiradores · rifle de duelo · disparo inmediato · 3 vidas';
   if (mode === 'asteroids3') return 'Knockout · 3 vidas de 3 puntos · cada golpe te lanza más lejos';
   if (mode === 'stocks') return `Stocks · ${Math.floor(snap?.sc?.[0] ?? 0)} de ${Math.floor(snap?.sc?.[1] ?? 0)} pilotos en pie`;
   if (mode === 'arcade') {
@@ -1718,6 +1850,7 @@ function addKillFeed(text, team) {
 
 // ───────────────────────────────────────────────────────── red: mensajes
 let pendingAction = null;
+let soloStartPending = false;
 
 function whenConnected(fn) {
   if (net.connected) {
@@ -1733,7 +1866,7 @@ net.on('open', () => {
   if (state.reconnectCode) {
     const code = state.reconnectCode;
     state.reconnectCode = null;
-    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, spectate: couch.tv || undefined, dev: inputDevice() });
+    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, ...shipClassChoice(), spectate: couch.tv || undefined, dev: inputDevice() });
     return;
   }
   if (pendingAction) {
@@ -1753,6 +1886,7 @@ net.on('closed', ({ manual }) => {
 });
 
 net.on('error', (msg) => {
+  soloStartPending = false;
   if (state.screen === 'menu' && couch.joinCode) showError($('couch-error'), msg.message ?? 'Error');
   if (state.screen === 'menu') showError(el.menuError, msg.message ?? 'Error');
   else if (state.screen === 'lobby') showError(el.lobbyError, msg.message ?? 'Error');
@@ -1779,6 +1913,10 @@ net.on('welcome', (msg) => {
   clearError(el.menuError);
   sfx.unlock();
   setScreen('lobby');
+  if (soloStartPending && msg.host === msg.id && !state.spectator) {
+    soloStartPending = false;
+    net.send({ t: 'start' });
+  }
   const where = state.spectator ? 'pantalla TV' : msg.teamBased ? `equipo ${TEAM_LABEL[msg.team] ?? msg.team}` : TEAM_LABEL[msg.team] ?? msg.team;
   toast(`Sala ${msg.code} · ${MODE_LABEL[state.mode] ?? state.mode} · ${where} · ${state.mode === 'asteroids' ? 'Nebulosa' : battlefieldMeta(state.battlefield).label}`);
 });
@@ -2033,6 +2171,10 @@ function reconcileOwnShot(ev) {
   sfx.shoot(ev.w ?? 'auto', { n: ev.n ?? 1, rapid: state.buffs.rapid > 0 });
 }
 
+let lastConfirmedHitAt = -Infinity;
+let incomingDamage = null;
+let lastConfirmedBlockAt = -Infinity;
+let lastConfirmedDownAt = -Infinity;
 function handleEvents(snap) {
   const evs = snap.ev ?? [];
   // Oyente del sonido posicional: tu nave (o donde caíste / la cámara).
@@ -2043,6 +2185,8 @@ function handleEvents(snap) {
   for (const ev of evs) {
     switch (ev.k) {
       case 'start':
+        lastConfirmedHitAt = lastConfirmedBlockAt = lastConfirmedDownAt = -Infinity;
+        incomingDamage = null;
         particles.clear();
         break;
       case 'go':
@@ -2067,12 +2211,28 @@ function handleEvents(snap) {
         break;
       case 'hit':
         sfx.hit(ev, ev.id === state.selfId);
-        shake.add(2.5);
+        if (ev.id === state.selfId && Number.isFinite(ev.bearing)) incomingDamage = { angle: ev.bearing * Math.PI / 180, until: performance.now() + 650 };
+        // Server-confirmed outgoing damage; group pellet feedback in a short window.
+        if (state.selfId != null && ev.by === state.selfId && ev.id !== state.selfId && ev.d > 0 && !state.spectator && !couch.tv) {
+          const now = performance.now();
+          if (now - lastConfirmedHitAt >= 100) {
+            lastConfirmedHitAt = now;
+            particles.ring(ev.x, ev.y, { radius: 24, color: '#ffffff', life: 0.18, size: 3 });
+            const impact = ({ plasma: { from: 420, to: 170, dur: 0.07 }, laser: { from: 1800, to: 950, dur: 0.065 }, sniper: { from: 2100, to: 600, dur: 0.045 }, heavy: { from: 260, to: 95, dur: 0.11 }, buster: { from: 300, to: 100, dur: 0.12 }, homing: { from: 340, to: 90, dur: 0.10 }, ricochet: { from: 1450, to: 2300, dur: 0.055 } })[ev.w] ?? { from: 1150, to: 750, dur: 0.055 };
+            sfx.tone({ type: 'triangle', ...impact, gain: 0.045 });
+          }
+        }
+        // Only damage to the local pilot shakes the camera; remote hits retain world-space feedback.
+        if (ev.id === state.selfId && !state.spectator && !couch.tv) shake.add(2.5);
         particles.burst(ev.x, ev.y, 7, { color: TEAM_COLORS[ev.team] ?? '#fff', speed: 200, life: 0.35, size: 2.4 });
         break;
       case 'shield':
         sfx.shield(ev);
-        particles.ring(ev.x, ev.y, { radius: 30, color: '#ffffff', life: 0.45, size: 2 });
+        if (state.selfId != null && ev.by === state.selfId && ev.id !== state.selfId && !state.spectator && !couch.tv && performance.now() - lastConfirmedBlockAt >= 100) {
+          lastConfirmedBlockAt = performance.now();
+          sfx.tone({ type: 'triangle', from: 1700, to: 1100, dur: 0.08, gain: 0.045 });
+        }
+        particles.ring(ev.x, ev.y, { radius: 30, color: '#7dd3fc', life: 0.45, size: 3 });
         break;
       case 'boom': {
         const scale = ev.s ?? 0;
@@ -2406,6 +2566,11 @@ function handleEvents(snap) {
       // ── LAB TÁCTICO: eventos opcionales (sin shake extra de cámara) ──
       case 'downed':
         sfx.hit(ev, ev.id === state.selfId);
+        if (state.selfId != null && ev.by === state.selfId && ev.id !== state.selfId && !state.spectator && !couch.tv && performance.now() - lastConfirmedDownAt >= 100) {
+          lastConfirmedDownAt = performance.now();
+          particles.ring(ev.x, ev.y, { radius: 32, color: '#fb7185', life: 0.35, size: 3 });
+          sfx.tone({ type: 'triangle', from: 650, to: 1300, dur: 0.13, gain: 0.06 });
+        }
         particles.ring(ev.x, ev.y, { radius: 46, color: TEAM_COLORS[ev.team] ?? '#ffffff', life: 0.6, size: 2 });
         particles.burst(ev.x, ev.y, 10, { color: '#ffd166', speed: 120, life: 0.5, size: 2.2 });
         if (ev.id === state.selfId) toast(`¡Derribado! ${downedStatusText({ downedRemaining: TACTICAL.downed.seconds })}`, 2600);
@@ -2541,6 +2706,14 @@ window.addEventListener('keydown', (e) => {
       el.chatInput.value = '';
       el.chatInput.blur();
     }
+    return;
+  }
+  if (respawnClassEligible() && ['KeyX', 'Enter', 'Escape'].includes(e.code)) {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (e.code === 'KeyX' && !respawnPicker) openRespawnPicker();
+    else if (e.code === 'Escape') cancelRespawnPicker();
+    else if (e.code === 'Enter') { if (respawnPicker) confirmRespawnPicker(); else requestManualRespawn(); }
     return;
   }
   if (e.key === 't' || e.key === 'T' || e.key === 'Enter') {
@@ -2702,13 +2875,11 @@ function autofireFilter(fingers) {
   // instante de la reaparición, antes de que el celular sepa que está protegido.
   const waiting = !me || (me[8] & FLAG.ALIVE) === 0 || (me[8] & FLAG.PROTECTED) !== 0;
   if (limitedAmmo || waiting) return { ...fingers, fire: false };
-  // Con AUTO, las clases que cargan sueltan solas al llegar al máximo (si no,
-  // el Cañón se quedaría cargado para siempre): un cuadro sin disparo.
-  const cls = classOfId(state.selfId);
-  if (state.weapon === 'auto' && (cls.buster || cls.charge)) {
-    const full = cls.buster ? BUSTER.levels[1] + 0.05 : CHARGE_LASER.max + 0.05;
-    if ((state.chargeHold ?? 0) >= full) return { ...fingers, fire: false };
-  }
+  // AUTO suelta la bola cuando el servidor confirma carga completa. Mantiene
+  // el disparo suelto hasta ver la carga vacía, incluso si se pierde un frame.
+  const chaosMixed = state.chaosMix && CHAOS_MIX_MODES.includes(state.mode);
+  if (state.weapon === 'auto' && !chaosMixed && classOfId(state.selfId).buster &&
+      state.selfTac?.charge === 1) return { ...fingers, fire: false };
   return fingers;
 }
 
@@ -2875,7 +3046,12 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
     else if (state.screen === 'ended' && !$('rematch-force-btn').classList.contains('hidden')) $('rematch-force-btn').click();
     else if (state.screen === 'playing' || helpOpen) show(el.help, !helpOpen);
   }
-  if (pad.pressed.back && helpOpen) show(el.help, false);
+  if (pad.pressed.back && helpOpen) {
+    if (!$('quit-confirm').classList.contains('hidden')) show($('quit-confirm'), false);
+    else show(el.help, false);
+  } else if (pad.pressed.back && state.screen === 'menu' && el.menu.dataset.setupStep !== 'home') {
+    $('setup-back').click();
+  }
   const overlay = !el.help.classList.contains('hidden') ? el.help :
     state.screen === 'menu' ? el.menu : state.screen === 'lobby' ? el.lobby :
     state.screen === 'ended' ? el.endgame : null;
@@ -2923,7 +3099,16 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
   if (menuOnly) return;
   // Muerto esperando reaparecer: ◀ ▶ de la cruceta cambian de clase.
   const navLR = pad.nav === 'left' ? -1 : pad.nav === 'right' ? 1 : 0;
-  if (navLR !== 0 && navLR !== state.padClassNav && respawnClassOpen()) cycleRespawnClass(navLR);
+  if (respawnClassEligible()) {
+    if (!respawnPicker && pad.pressed.classMenu) { openRespawnPicker(); }
+    else if (respawnPicker && pad.pressed.back) { cancelRespawnPicker(); }
+    else if (respawnPicker && pad.pressed.confirm) { confirmRespawnPicker(); }
+    else if (!respawnPicker && pad.pressed.confirm) { requestManualRespawn(); }
+    else if (respawnPicker && navLR !== 0 && navLR !== state.padClassNav) cycleRespawnClass(navLR);
+    state.padClassNav = navLR;
+    controller.suppressGameplay();
+    return;
+  }
   state.padClassNav = navLR;
   if (typing) controller.suppressGameplay();
   if (!typing && state.screen === 'playing') {
@@ -3060,7 +3245,7 @@ function requestSmoke() {
   }
   const charges = state.selfTac?.smokeAmmo ?? 0;
   if (!state.tactical || charges <= 0) {
-    toast('Sin humo · 2 cargas por vida', 1600);
+    toast('Sin cargas de humo', 1600);
     return;
   }
   state.requestSmoke = true;
@@ -3144,8 +3329,14 @@ function renderTacticalUi() {
     el.bounceBar.style.width = '0%';
     el.bounceNum.textContent = '—';
     el.aimNum.textContent = '—';
+    renderTouchShot();
   }
   renderWeaponUi();
+}
+
+function renderTouchShot(text = 'DISPARO', label = 'Disparar') {
+  if (el.touchFire.textContent !== text) el.touchFire.textContent = text;
+  if (el.touchFire.getAttribute('aria-label') !== label) el.touchFire.setAttribute('aria-label', label);
 }
 
 /** Estado del HUD táctico a partir de la vista (arma, esquiva, derribo/rescate). */
@@ -3154,48 +3345,62 @@ function renderTacticalStatus(view) {
   const me = view?.players.find((p) => p.id === state.selfId);
   if (!me) return;
   const info = tacticalOf(state.tac, state.selfId);
+  const cls = classOfId(state.selfId);
 
   // Cooldown de esquiva AUTORITATIVO (el del servidor, no invención local).
   // Con 0 (sala de prueba) la barra queda al 100 % y se anuncia SIN ESPERA.
   const dash = dashState(info, state.dashCooldown * classOfId(state.selfId).dashCd);
   el.dashBar.style.width = `${clamp(dash.fraction * 100, 0, 100)}%`;
   el.dashNum.textContent = dash.text;
+  if (info.dashCharges && !dash.zero) {
+    const fractions = info.dashCharges.map(v => clamp(1 - v / dash.cooldown, 0, 1));
+    const ready = info.dashCharges.filter(v => v <= 0).length;
+    el.dashBar.style.width = '100%';
+    el.dashBar.style.background = `linear-gradient(to right, #7ef7c8 0% ${fractions[0]*48}%, #334155 ${fractions[0]*48}% 48%, transparent 48% 52%, #7ef7c8 52% ${52+fractions[1]*48}%, #334155 ${52+fractions[1]*48}% 100%)`;
+    el.dashNum.textContent = `${ready}/2`;
+  } else { el.dashBar.style.background = ''; }
 
   // Munición de humo y cooldown de rebote en pared (ambos del servidor).
-  const ability = classOfId(state.selfId).ability;
-  if (ability !== 'smoke') {
-    // Pesada (escudo) y Soporte (pulso) usan el botón del humo para su habilidad.
-    const cd = info?.abilityCd ?? 0;
-    el.smokeNum.textContent = cd > 0 ? `${cd.toFixed(1)}s` : 'LISTO';
-    el.smokeNum.classList.toggle('low', cd > 0);
-  } else {
-    const smoke = smokeRail(info);
-    el.smokeNum.textContent = smoke.text;
-    el.smokeNum.classList.toggle('low', smoke.ammo <= 0);
-  }
+  const ability = cls.ability;
+  const cd = info?.abilityCd ?? 0;
+  const cooling = ability !== 'smoke' && cd > 0;
+  const cooldownText = cooling ? `${Math.max(0.1, cd).toFixed(1)}s` : '';
+  const smoke = ability === 'smoke' ? smokeRail(info, cls.smokeCapacity) : null;
+  // Pesada y Soporte muestran su recarga en el mismo espacio del humo.
+  el.smokeNum.textContent = smoke?.text ?? (cooldownText || 'LISTO');
+  el.smokeNum.classList.toggle('low', smoke ? smoke.ammo <= 0 : cooling);
   const abilityLabel = ABILITY_LABEL[ability] ?? 'HUMO';
   const smokeLabel = el.smokeVital?.querySelector('.vital-label');
   if (smokeLabel && smokeLabel.textContent !== abilityLabel) smokeLabel.textContent = abilityLabel;
-  const touchSmoke = $('touch-smoke');
-  if (touchSmoke && touchSmoke.textContent !== abilityLabel) touchSmoke.textContent = abilityLabel;
+  const touchSmokeLabel = $('touch-smoke-label');
+  if (touchSmokeLabel.textContent !== abilityLabel) {
+    touchSmokeLabel.textContent = abilityLabel;
+    $('touch-smoke').setAttribute('aria-label', ability === 'smoke' ? 'Lanzar humo' : `Activar ${abilityLabel.toLowerCase()}`);
+  }
+  const touchAbilityDetail = $('touch-ability-detail');
+  const abilityDetail = smoke?.text ?? cooldownText;
+  if (touchAbilityDetail.textContent !== abilityDetail) touchAbilityDetail.textContent = abilityDetail;
   const bounce = bounceState(info);
   el.bounceBar.style.width = `${(bounce.fraction * 100).toFixed(0)}%`;
   el.bounceNum.textContent = bounce.text;
 
-  // Puntería: la carga también la manda el servidor (índice 12 de su fila).
+  // El servidor publica tanto la puntería como la carga de las armas de clase.
   const aim = aimState(info);
-  if (classOfId(state.selfId).buster && state.weapon === 'auto') {
-    // Cañón: nivel de la bola de energía cargada.
-    const c = info?.charge ?? 0;
-    const lvl = c >= 1 ? 2 : c >= BUSTER.levels[0] / BUSTER.levels[1] ? 1 : 0;
-    el.aimNum.textContent = lvl === 2 ? 'BOLA MÁX' : lvl === 1 ? 'BOLA 1' : c > 0 ? 'CARGANDO' : 'CAÑÓN';
-    el.aimVital.classList.toggle('steady', lvl === 2);
-  } else if (classOfId(state.selfId).charge && state.weapon === 'auto') {
-    // Francotiradora: el espacio de PUNTERÍA muestra la carga del láser.
-    const c = info?.charge ?? 0;
-    el.aimNum.textContent = c > 0 ? `CARGA ${Math.round(c * 100)}%` : 'LÁSER';
-    el.aimVital.classList.toggle('steady', c >= 1);
+  const baseEquipped = info.weapon === 'auto' && !(state.chaosMix && CHAOS_MIX_MODES.includes(state.mode));
+  if (cls.buster && baseEquipped) {
+    const c = me.alive ? info.charge : 0;
+    const level = busterSnapshotLevel(c, cls.buster);
+    const text = level === 2 ? 'BOLA MÁX' : level === 1 ? 'BOLA 1' : c > 0 ? 'CARGANDO' : 'CAÑÓN';
+    el.aimNum.textContent = text;
+    el.aimVital.classList.toggle('steady', level === 2);
+    renderTouchShot(text, 'Cargar y disparar bola de energía');
+  } else if (cls.laser && baseEquipped) {
+    const laserCharge = me.alive && me.charging ? `${Math.round(info.charge * 100)}%` : '';
+    el.aimNum.textContent = laserCharge ? `CARGA ${laserCharge}` : 'LÁSER';
+    el.aimVital.classList.toggle('steady', info.charge >= 1);
+    renderTouchShot(laserCharge ? `LÁSER ${laserCharge}` : 'LÁSER', 'Cargar y disparar láser');
   } else {
+    renderTouchShot();
     el.aimNum.textContent = aim.on ? (aim.steady ? 'FIJA' : `${Math.round(aim.charge * 100)}%`) : '—';
     el.aimVital.classList.toggle('steady', aim.steady);
   }
@@ -3286,6 +3491,8 @@ function buildView(now, input = state.frameInput) {
 
   const players = [];
   const mapA = new Map(dataA.ps.map((p) => [p[0], p]));
+  const latestPlayers = new Map((state.latest?.ps ?? []).map(row => [row[0], row]));
+  const latestAge = state.snapB ? now - state.snapB.at : Infinity;
   for (const pB of dataB.ps) {
     let pA = mapA.get(pB[0]) ?? pB;
     // Reaparición (o muerte) entre los dos snapshots: no se mezcla el lugar y
@@ -3294,6 +3501,7 @@ function buildView(now, input = state.frameInput) {
     const [x, y] = lerpPos(pA[2], pA[3], pB[2], pB[3], t, world);
     const meta = state.roster.get(pB[0]);
     const tac = tacticalOf(tactical, pB[0]);
+    const cls = classOfId(pB[0]);
     players.push({
       id: pB[0],
       team: pB[1],
@@ -3302,6 +3510,7 @@ function buildView(now, input = state.frameInput) {
       vx: pB[4],
       vy: pB[5],
       angle: lerpAngle(pA[6], pB[6], t),
+      guideAngle: serverGuideAngle(latestPlayers.get(pB[0]), latestAge, FLAG.ALIVE),
       hp: pB[7],
       alive: (pB[8] & FLAG.ALIVE) !== 0,
       protected: pB[10],
@@ -3312,9 +3521,11 @@ function buildView(now, input = state.frameInput) {
       revealed: (pB[8] & FLAG.REVEALED) !== 0,
       plasma: (pB[8] & FLAG.PLASMA) !== 0,
       charging: (pB[8] & FLAG.CHARGING) !== 0,
-      charge01: (pB[8] & FLAG.CHARGING) !== 0 ? state.tac?.players?.get(pB[0])?.charge ?? 0 : 0,
-      chargeKind: classOfId(pB[0]).buster ? 'buster' : 'laser',
-      classLook: classOfId(pB[0]).look,
+      charge01: tac.charge,
+      chargeKind: cls.buster ? 'buster' : 'laser',
+      busterStage: cls.buster ? busterSnapshotLevel(tac.charge, cls.buster) : 0,
+      laserGuideRange: cls.laser && laserRange(cls.laser, tac.charge),
+      classLook: cls.look,
       boostCd: pB[9],
       kills: pB[12],
       deaths: pB[13],
@@ -3326,9 +3537,11 @@ function buildView(now, input = state.frameInput) {
       // Vista táctica por jugador (contrato fijo; neutra si el perfil está off).
       weapon: tac.weapon,
       dashCd: tac.dashCd,
+      dashCharges: tac.dashCharges,
       downed: tac.downed,
       downedRemaining: tac.downedRemaining,
       reviveProgress: tac.reviveProgress,
+      surrenderProgress: tac.surrenderProgress,
       downedHp: tac.downedHp,
       // v0.2 (aditivo): casco cosmético, puntería y munición de pad.
       // El roster lleva la nave elegida en TODOS los modos (las filas tácticas
@@ -3663,9 +3876,10 @@ function predictPadPilot(pilot, serverP, dt) {
   }
   const pc = pilot.pc;
   const pred = pc.pred;
+  const padCls = classOfId(serverP.id);
   if (input.boost && !input.aim && pc.boostTimer <= 0 && pc.boostCd <= 0) {
     pc.boostTimer = SHIP.boostDuration;
-    pc.boostCd = SHIP.boostCooldown;
+    pc.boostCd = padCls.boostCooldown ?? SHIP.boostCooldown;
   }
   pred.boostTimer = pc.boostTimer;
   const serverSpeed = Math.hypot(serverP.vx, serverP.vy);
@@ -3680,7 +3894,6 @@ function predictPadPilot(pilot, serverP, dt) {
   const bfRow = (state.latest?.bf ?? []).find((b) => b[0] === serverP.id);
   const buffs = Object.fromEntries(BUFF_KEYS.map((k, i) => [k, bfRow?.[i + 1] ?? 0]));
   pred.speedBoost = ((buffs.overdrive ?? 0) > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(buffs);
-  const padCls = classOfId(serverP.id);
   pred.classTurn = padCls.turn;
   pred.classSpeed = padCls.speed;
   const flown = (buffs.inverted ?? 0) > 0
@@ -3740,13 +3953,14 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   }
 
   const pred = state.pred;
+  const myCls = classOfId(state.selfId);
   pred.boostTimer = state.predBoostTimer;
 
   if (input.boost && !input.aim && state.predBoostTimer <= 0 && state.predBoostCd <= 0) {
     // El servidor no da boost mientras se apunta (LT/RMB): predecirlo igual
     // que él evita la sacudida de velocidad al apuntar con Shift mantenido.
     state.predBoostTimer = SHIP.boostDuration;
-    state.predBoostCd = SHIP.boostCooldown;
+    state.predBoostCd = myCls.boostCooldown ?? SHIP.boostCooldown;
     sfx.boost();
   }
   pred.boostTimer = state.predBoostTimer;
@@ -3761,10 +3975,9 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   // mini, estrella, ascensión): sin esto la nave daría tirones al acelerar.
   pred.speedBoost = ((state.buffs.overdrive ?? 0) > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(state.buffs);
   // Clase de nave: giro y velocidad igual que el servidor.
-  const myCls = classOfId(state.selfId);
   pred.classTurn = myCls.turn;
-  const charging = myCls.charge && state.weapon === 'auto' && !(state.chaosMix && CHAOS_MIX_MODES.includes(state.mode)) && input.fire === true;
-  pred.classSpeed = myCls.speed * (charging ? CHARGE_LASER.slow : 1);
+  const charging = myCls.laser && state.weapon === 'auto' && !(state.chaosMix && CHAOS_MIX_MODES.includes(state.mode)) && input.fire === true;
+  pred.classSpeed = myCls.speed * (charging ? myCls.laser.slow : 1);
   // Knockout: si el servidor dice que la nave va LANZADA (por encima del tope),
   // la predicción abre el mismo tope y adopta el golpe de inmediato.
   const serverSpeed = Math.hypot(serverMe.vx, serverMe.vy);
@@ -3799,30 +4012,29 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   // y como dispara de verdad — rápido, triple, láser, rebote, etc.
   const shot = autoShotProfile(state.buffs);
   const rateUp = state.mode === 'arcade' ? 1 - 0.15 * (myUpgrades().rate ?? 0) : 1;
-  const myClass = classOfId(state.selfId);
   const fireCd = duel ? ARSENAL.sniper.cooldown : state.mode === 'asteroids3' ? Math.max(KNOCKOUT.cooldown, shot.cooldown) : (weapon === 'plasma' ? TACTICAL.shotgun.cooldown * (state.buffs.rapid > 0 ? TACTICAL.shotgun.rapidFactor : 1)
     : weapon === 'auto' ? shot.cooldown
-    : Number(weaponInfo(weapon).cadence) || BULLET.cooldown) * rateUp * (weapon === 'auto' ? myClass.fireCd : 1);
+    : Number(weaponInfo(weapon).cadence) || BULLET.cooldown) * rateUp * (weapon === 'auto' ? myCls.fireCd : 1);
   // Clases que cargan: mantener NO es disparar en ráfaga. La Francotiradora
   // solo dispara al soltar (lo hace sonar el servidor); el Cañón suelta una
   // bala pequeña al PULSAR y la bola al soltar (también del servidor).
   const chaosMixed = state.chaosMix && CHAOS_MIX_MODES.includes(state.mode);
-  const chargeKind = weapon === 'auto' && !chaosMixed && state.tactical ? (myClass.charge ? 'laser' : myClass.buster ? 'buster' : null) : null;
+  const chargeKind = weapon === 'auto' && !chaosMixed && state.tactical ? (myCls.laser ? 'laser' : myCls.buster ? 'buster' : null) : null;
   const pressed = input.fire === true && !state.prevFireHeld;
   state.prevFireHeld = input.fire === true;
   // Zumbido de carga (solo la propia nave): sube de tono hasta el máximo.
   if (chargeKind && input.fire === true && state.phase === 'playing') {
     state.chargeHold = (state.chargeHold ?? 0) + dt;
     // El láser se dispara solo al máximo y vuelve a cargar tras su recarga.
-    if (chargeKind === 'laser' && state.chargeHold >= CHARGE_LASER.max) state.chargeHold = -CHARGE_LASER.recover;
-    const full = chargeKind === 'laser' ? CHARGE_LASER.max : BUSTER.levels[1];
-    const start = chargeKind === 'laser' ? 0 : BUSTER.glowAfter;
+    const full = chargeKind === 'laser' ? myCls.laser.max : myCls.buster.levels[1];
+    if (chargeKind === 'laser' && state.chargeHold >= full) state.chargeHold = -myCls.laser.recover;
+    const start = chargeKind === 'laser' ? 0 : myCls.buster.glowAfter;
     if (state.chargeHold > start) {
       const level = Math.min(1, (state.chargeHold - start) / (full - start));
       const step = level >= 1 ? 0.16 : 0.09;
       if ((state.chargeSfxAt ?? 0) + step * 1000 <= performance.now()) {
         state.chargeSfxAt = performance.now();
-        sfx.charge(level, chargeKind === 'buster' ? busterLevel(state.chargeHold) : 0);
+        sfx.charge(level, chargeKind === 'buster' ? busterLevel(state.chargeHold, myCls.buster) : 0);
       }
     }
   } else {
@@ -3975,15 +4187,21 @@ function updateHud(dt, view) {
       const alive = (me[8] & FLAG.ALIVE) !== 0;
       const downed = state.tactical && state.selfDowned;
       const downedHp = state.tac.players.get(state.selfId)?.downedHp ?? hp;
-      const maxHp = classOfId(state.selfId).hp;
+      const cls = classOfId(state.selfId);
+      const maxHp = cls.hp;
       const hpPct = (hp / maxHp) * 100;
       el.hpBar.style.width = `${clamp(downed ? (downedHp / TACTICAL.downed.hp) * 100 : hpPct, 0, 100)}%`;
       el.hpBar.className = downed ? 'low' : hpPct > 55 ? '' : 'low';
       // Derribado nunca se muestra como "K.O." ni con respawn prematuro.
       el.hpNum.textContent = downed ? 'DERRIBADO' : alive ? Math.max(0, Math.round(hp)) : eliminated ? 'FUERA' : 'K.O.';
       const cd = me[9];
-      el.boostBar.style.width = `${clamp((1 - cd / SHIP.boostCooldown) * 100, 0, 100)}%`;
-      el.boostNum.textContent = downed ? '—' : cd > 0 ? `${cd.toFixed(1)}s` : 'LISTO';
+      const boostCooldown = cls.boostCooldown ?? SHIP.boostCooldown;
+      el.boostBar.style.width = `${clamp((1 - cd / boostCooldown) * 100, 0, 100)}%`;
+      const boostTime = cd > 0 ? `${Math.max(0.1, cd).toFixed(1)}s` : '';
+      el.boostNum.textContent = downed ? '—' : boostTime || 'LISTO';
+      const touchBoostTime = $('touch-boost-time');
+      const touchBoost = alive ? boostTime : '';
+      if (touchBoostTime.textContent !== touchBoost) touchBoostTime.textContent = touchBoost;
       el.selfName.textContent = me[8] & FLAG.BOT ? `${playerName(me[0])} (bot)` : playerName(me[0]);
       const meta = state.roster.get(me[0]);
       const teamBased = mode === 'koth' || mode === 'tdm';
@@ -4192,6 +4410,23 @@ function renderBuffBar() {
 // no oscilar. localStorage 'orbit-hill-quality' = '0' | '1' | '2' la fija.
 const QUALITY_NAMES = ['alta', 'media', 'baja'];
 const quality = { forced: readForcedQuality(), level: 0, low: 0, high: 0, upWait: 12 };
+const qualitySelect = $('graphics-quality');
+const fpsSelect = $('graphics-fps');
+let fpsLimit = 0;
+try { fpsLimit = [30, 60].includes(Number(localStorage.getItem('orbit-hill-fps'))) ? Number(localStorage.getItem('orbit-hill-fps')) : 0; } catch {}
+qualitySelect.value = quality.forced === null ? 'auto' : String(quality.forced);
+fpsSelect.value = String(fpsLimit);
+qualitySelect.addEventListener('change', () => {
+  quality.forced = ['0', '1', '2'].includes(qualitySelect.value) ? Number(qualitySelect.value) : null;
+  quality.low = quality.high = 0;
+  try { if (quality.forced === null) localStorage.removeItem('orbit-hill-quality'); else localStorage.setItem('orbit-hill-quality', String(quality.forced)); } catch {}
+  if (quality.forced !== null) applyQuality(quality.forced);
+});
+fpsSelect.addEventListener('change', () => {
+  fpsLimit = [30, 60].includes(Number(fpsSelect.value)) ? Number(fpsSelect.value) : 0;
+  quality.low = quality.high = 0;
+  try { localStorage.setItem('orbit-hill-fps', String(fpsLimit)); } catch {}
+});
 function readForcedQuality() {
   try {
     const v = localStorage.getItem('orbit-hill-quality');
@@ -4214,8 +4449,9 @@ function autoQuality(fps) {
     quality.high = 0;
     return;
   }
-  if (fps < 48) { quality.low += 1; quality.high = 0; }
-  else if (fps >= 57) { quality.high += 1; quality.low = 0; }
+  const target = fpsLimit || 60;
+  if (fps < target * 0.8) { quality.low += 1; quality.high = 0; }
+  else if (fps >= target * 0.95) { quality.high += 1; quality.low = 0; }
   else { quality.low = 0; quality.high = 0; }
   if (quality.low >= 2 && quality.level < 2) {
     applyQuality(quality.level + 1);
@@ -4228,12 +4464,12 @@ function autoQuality(fps) {
 }
 
 let lastFrame = performance.now();
+let lastDraw = -Infinity;
 function frame(now) {
   if (net.debugEnabled) debugFrames++;
   const dt = Math.min(0.05, (now - lastFrame) / 1000) || 1 / 60;
   lastFrame = now;
   state.lastDt = dt;
-  state.frames += 1;
   if (now - state.fpsAt > 1000) {
     state.fps = state.frames;
     state.frames = 0;
@@ -4271,20 +4507,45 @@ function frame(now) {
   if (padView) {
     // Modo mando: el juego se ve en la pantalla grande; aquí no se dibuja nada.
     updatePadBar(dt, view);
+  } else if (fpsLimit && now - lastDraw < 1000 / fpsLimit - 1) {
+    // Mantener input, red y simulación de efectos al ritmo normal del navegador.
   } else if (view) {
+    const drawDt = Number.isFinite(lastDraw) ? Math.min(0.1, (now - lastDraw) / 1000) : dt;
+    lastDraw = now;
+    state.frames += 1;
     renderer.draw(view, {
-      dt,
+      dt: drawDt,
       particles,
       shake: shake.offset(),
       selfId: state.selfId,
+      hitFeedback: state.screen === 'playing' && !state.spectator && !couch.tv ? ([{ at: lastConfirmedHitAt, color: '#ffffff', duration: 180 }, { at: lastConfirmedBlockAt, color: '#7dd3fc', duration: 220 }, { at: lastConfirmedDownAt, color: '#fb7185', duration: 350 }].filter(f => now >= f.at && now - f.at < f.duration).sort((a,b) => b.at - a.at)[0] ?? null) : null,
       // Mira guía: la nave propia y las de los gamepads de esta pantalla (TV).
-      isLocal: (id) => id === state.selfId || padPilots.has(id),
+      isLocal: (id) => id === state.selfId || padPilots.has(id) || (couch.tv && state.roster.get(id)?.bot === false),
       camera: { mode: cameraPrefs.mode, zoom: cameraPrefs.zoom },
       chrome: { touch: touchMode },
     });
     renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (state.screen === 'playing' && !state.spectator && !couch.tv && incomingDamage && now < incomingDamage.until) {
+      const ctx = renderer.ctx;
+      const w = renderer.canvas.width, h = renderer.canvas.height;
+      const radius = Math.min(w, h) * 0.32;
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate(incomingDamage.angle);
+      ctx.globalAlpha = Math.min(1, (incomingDamage.until - now) / 250);
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 4 * renderer.dpr;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, -0.20, 0.20);
+      ctx.stroke();
+      ctx.restore();
+    }
   } else {
-    renderer.drawIdleHome(dt);
+    const drawDt = Number.isFinite(lastDraw) ? Math.min(0.1, (now - lastDraw) / 1000) : dt;
+    lastDraw = now;
+    state.frames += 1;
+    renderer.drawIdleHome(drawDt);
   }
 
   updateHud(dt, view);
@@ -4305,8 +4566,9 @@ $('create-btn').addEventListener('click', () => {
   // hecha no puede perderse si el render del menú ocurrió en el mismo frame.
   const selectedMode = el.modeButtons.querySelector('button.selected')?.dataset.mode ?? state.createMode;
   state.createMode = selectedMode;
+  soloStartPending = setupPath === 'solo';
   whenConnected(() => net.send({
-    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass,
+    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), ...shipClassChoice(),
     battlefield, model: state.model, ...room, ...(couch.tv ? { spectate: true } : {}),
   }));
 });
@@ -4322,7 +4584,7 @@ $('join-btn').addEventListener('click', () => {
   saveName(name);
   sfx.unlock();
   clearError(el.menuError);
-  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, dev: inputDevice() }));
+  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, ...shipClassChoice(), dev: inputDevice() }));
 });
 
 for (const btn of document.querySelectorAll('#team-picker .team-btn')) {
@@ -4398,6 +4660,9 @@ $('rematch-btn').addEventListener('click', () => {
 });
 
 function leaveRoom() {
+  soloStartPending = false;
+  show(el.help, false);
+  show($('quit-confirm'), false);
   padPilots.closeAll();
   state.spectator = false;
   document.documentElement.classList.remove('tv-playing');
@@ -4411,6 +4676,7 @@ function leaveRoom() {
   state.roster = new Map();
   state.latest = null;
   resetMatchState();
+  setSetupStep('home', false);
   setScreen('menu');
   setTimeout(() => net.connect(), 250);
 }
@@ -4434,6 +4700,64 @@ el.soundPackClose.addEventListener('click', () => show(el.soundPack, false));
 el.soundPack.addEventListener('click', (event) => { if (event.target === el.soundPack) show(el.soundPack, false); });
 $('help-btn').addEventListener('click', () => show(el.help, el.help.classList.contains('hidden')));
 $('help-close').addEventListener('click', () => show(el.help, false));
+$('help-resume').addEventListener('click', () => { show($('quit-confirm'), false); show(el.help, false); });
+$('quit-game').addEventListener('click', () => { show($('quit-confirm'), true); $('quit-confirm-no').focus(); });
+$('quit-confirm-no').addEventListener('click', () => { show($('quit-confirm'), false); $('quit-game').focus(); });
+$('quit-confirm-yes').addEventListener('click', leaveRoom);
+
+// Guided setup reuses the existing room, mode and map controls.
+let setupPath = 'friends';
+const setupSteps = ['home', 'pilot', 'mode', 'map', 'review'];
+function setSetupStep(step, focus = true) {
+  el.menu.dataset.setupStep = step;
+  const title = document.querySelector('.match-card > .card-title');
+  title.textContent = ({ mode: 'Elige un modo', map: 'Elige un mapa', review: 'Preparar sala', join: 'Unirse a una sala' })[step] ?? 'Partida';
+  $('menu-advanced').open = step === 'map';
+  $('setup-progress').textContent = ({ pilot: `Tu piloto · 1 de ${setupPath === 'solo' ? 3 : 4}`, mode: `Modo · 2 de ${setupPath === 'solo' ? 3 : 4}`, map: `Mapa · 3 de ${setupPath === 'solo' ? 3 : 4}`, review: 'Preparar sala · 4 de 4', join: 'Introduce el código de la sala' })[step] ?? '';
+  $('setup-next').textContent = step === 'map' && setupPath === 'solo' ? 'Jugar' : 'Continuar';
+  if (focus) {
+    const target = step === 'home' ? document.querySelector('[data-setup-path="solo"]')
+      : step === 'pilot' ? $('hangar-prev') : step === 'mode' ? el.modeButtons.querySelector('button.selected')
+      : step === 'map' ? el.mapCards.querySelector('button.selected') || el.mapCards.querySelector('button')
+      : step === 'join' ? $('join-btn') : $('create-btn');
+    target?.focus();
+  }
+}
+for (const button of document.querySelectorAll('[data-setup-path]')) {
+  button.addEventListener('click', () => {
+    setupPath = button.dataset.setupPath;
+    if (setupPath === 'solo') el.modeButtons.querySelector('[data-mode="ffa"]')?.click();
+    setSetupStep('pilot');
+  });
+}
+el.modeButtons.addEventListener('click', (event) => {
+  if (event.target.closest('button[data-mode]')) $('setup-next').focus();
+});
+el.mapCards.addEventListener('click', (event) => {
+  if (event.target.closest('button[data-map]')) $('setup-next').focus();
+});
+$('setup-next').addEventListener('click', () => {
+  const step = el.menu.dataset.setupStep;
+  if (step === 'map' && setupPath === 'solo') { $('create-btn').click(); return; }
+  setSetupStep(step === 'pilot' && setupPath === 'join' ? 'join' : setupSteps[Math.min(setupSteps.indexOf(step) + 1, setupSteps.length - 1)]);
+});
+$('setup-back').addEventListener('click', () => {
+  const step = el.menu.dataset.setupStep;
+  setSetupStep(step === 'join' ? 'pilot' : setupSteps[Math.max(0, setupSteps.indexOf(step) - 1)]);
+});
+for (const [containerId, input] of [['pilot-keyboard', el.nameInput], ['code-keyboard', el.codeInput]]) {
+  for (const character of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+    const key = document.createElement('button');
+    key.type = 'button'; key.textContent = character; key.setAttribute('aria-label', `Añadir ${character}`);
+    key.addEventListener('click', () => { if (input.value.length < input.maxLength) input.value += character; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    $(containerId).append(key);
+  }
+  const erase = document.createElement('button'); erase.type = 'button'; erase.textContent = 'Borrar';
+  erase.addEventListener('click', () => { input.value = input.value.slice(0, -1); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  $(containerId).append(erase);
+}
+setSetupStep('home', false);
+$('help-close').before($('graphics-quality').closest('.world-settings-block'));
 
 window.addEventListener('resize', () => { touch.clear(); renderer.resize(); });
 new ResizeObserver(() => renderer.resize()).observe(el.screen);
@@ -4530,11 +4854,19 @@ if (couch.joinCode) {
 
 // ── Compartir la sala: un enlace que entra directo (hoja de compartir del
 // celular, o se copia en la computadora). ──
-for (const btn of document.querySelectorAll('#respawn-class [data-class]')) {
-  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class));
+$('respawn-open').addEventListener('click', () => { if (respawnClassEligible()) openRespawnPicker(); });
+$('respawn-go').addEventListener('click', requestManualRespawn);
+$('respawn-confirm').addEventListener('click', confirmRespawnPicker);
+$('respawn-cancel').addEventListener('click', cancelRespawnPicker);
+for (const btn of respawnClassButtons) {
+  btn.addEventListener('click', () => {
+    if (!respawnClassOpen()) return;
+    respawnDraft = btn.dataset.class;
+    respawnSpecialization = btn.dataset.specialization;
+  });
 }
 for (const btn of document.querySelectorAll('#class-row [data-class]')) {
-  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class));
+  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class, btn.dataset.specialization));
 }
 
 $('share-btn').addEventListener('click', async () => {

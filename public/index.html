@@ -169,7 +169,19 @@
             <a class="ghost tv-exit" href="/">Salir del modo TV</a>
           </section>
 
-          <div class="menu-grid">
+          <section class="menu-card setup-home" id="setup-home" aria-label="Empezar a jugar">
+            <h2>¿Cómo quieres jugar?</h2>
+            <p class="dim">Elige una opción para empezar. Podrás cambiar el modo y el mapa antes de jugar.</p>
+            <div class="setup-choices">
+              <button type="button" class="primary" data-setup-path="solo"><b>Jugar solo</b><small>Practica contra bots o juega Arcade</small></button>
+              <button type="button" data-setup-path="friends"><b>Crear una sala</b><small>Invita a tus amigos y elige las reglas</small></button>
+              <button type="button" data-setup-path="join"><b>Unirse a una sala</b><small>Entra con el código de un amigo</small></button>
+            </div>
+            <p class="controller-status" role="status">Conecta un mando por USB o Bluetooth y pulsa un botón.</p>
+            <p class="dim">Mando: stick o cruceta para moverte · A/✕ elegir · B/○ volver</p>
+            <a class="ghost tv-link" href="/?tv">Modo TV: jugar en pantalla compartida</a>
+          </section>
+          <div class="menu-grid" id="setup-grid">
             <!-- Piloto y hangar -->
             <section class="menu-card pilot-card" aria-label="Piloto">
               <h2 class="card-title"><span>01</span>Piloto</h2>
@@ -191,6 +203,7 @@
                 <div class="model-buttons model-strip" id="model-picker" role="group" aria-label="Elegir casco de nave"></div>
                 <p class="mode-note">Todas las naves rinden igual: solo cambia el aspecto.</p>
               </div>
+              <details class="pilot-keyboard"><summary>Escribir nombre con mando</summary><p class="dim">Elige letras con el mando. También puedes escribir con el teclado.</p><div id="pilot-keyboard" class="pilot-keyboard-grid"></div></details>
             </section>
 
             <!-- Partida: modo, mapa y opciones -->
@@ -243,11 +256,16 @@
                 <div class="join-row">
                   <input id="code-input" maxlength="6" placeholder="CÓDIGO" autocomplete="off" />
                   <button id="join-btn">Unirse</button>
+                  <details class="pilot-keyboard"><summary>Escribir código con mando</summary><div id="code-keyboard" class="pilot-keyboard-grid"></div></details>
                 </div>
               </div>
               <div id="menu-error" class="error hidden"></div>
             </section>
           </div>
+          <nav id="setup-navigation" class="setup-navigation" aria-label="Pasos de configuración">
+            <p id="setup-progress" class="dim" aria-live="polite"></p>
+            <div><button id="setup-back" type="button">Atrás</button><button id="setup-next" type="button" class="primary">Continuar</button></div>
+          </nav>
 
           <details class="menu-card menu-guide">
             <summary>Controles, mando y guía de juego</summary>
@@ -257,6 +275,10 @@
               <span class="mode-picker-title">Perfil de mando</span>
               <div class="gamepad-profile-options" role="group" aria-label="Perfil de mando"></div>
               <p class="gamepad-profile-note dim"></p>
+              <details class="gamepad-diagram">
+                <summary>Mapa del mando · Doble stick</summary>
+                <img src="/mando-doble-stick.png" width="1672" height="941" loading="lazy" decoding="async" alt="Mapa de Doble stick. Pulsa el stick izquierdo, L3, para boost. LB esquiva, RB acelera, RT dispara y LT o R3 activa precisión.">
+              </details>
             </div>
             <div class="guide-row">
               <label class="touch-setting"><input type="checkbox" id="touch-toggle" /> Controles táctiles</label>
@@ -271,7 +293,7 @@
                 <li><b>W / ↑</b> propulsión · <b>S / ↓</b> frenar (retro)</li>
                 <li><b>A / D</b> o <b>← →</b> rotar la nave</li>
                 <li><b>Espacio</b> disparar (cadencia y balas limitadas)</li>
-                <li><b>Shift</b> boost con cooldown de 5 s</li>
+                <li><b>Shift</b> boost con recarga según la clase</li>
                 <li><b>Tab</b> mantener para la tabla · <b>H</b> ayuda · <b>M</b> silencio · <b>T</b> chat</li>
                 <li class="goal">Domina la <b>colina</b> sin enemigos dentro para sumar. Si hay ambos equipos dentro, está <b>disputada</b> y nadie puntúa. Gana quien llegue a <b>100 puntos</b>.</li>              <li class="goal">Otros modos: <b>Combate por equipos</b> (4 contra 4 a 25 bajas), <b>Todos contra todos</b> (15 bajas por piloto) y <b>Arcade cooperativo</b> (5 oleadas con 12 reapariciones comunes). El anfitrión los cambia en la sala.</li>
                 <li class="goal">Powerups: algunas rocas destruidas a tiros sueltan <b>reparación</b>, <b>escudo</b>, <b>disparo rápido</b> o <b>triple disparo</b>. Recógelos acercándote; caducan a los 18 s.</li>
@@ -286,7 +308,7 @@
                 <li class="goal"><b>Mapas y cascos</b>: el anfitrión elige <b>mapa</b> al crear la sala; el <b>casco</b> de tu nave se elige en esta misma portada (justo encima) y solo cambia el aspecto.</li>
                 <li class="goal"><b>Cuatro armas</b>: cambia con <b>1</b>, <b>2</b>, <b>3</b> y <b>4</b> o con <b>□/X</b>. El <b>cañón automático</b> y la <b>escopeta plasma</b> (7 perdigones de corto alcance) tienen munición ilimitada; el <b>rifle de precisión</b> (6 balas) y el <b>lanzador explosivo</b> (3 granadas) <b>se recogen en el mapa</b>. El lanzador pega en área y <b>también daña las coberturas</b> (100 por impacto: un bloque aguanta cuatro).</li>
                 <li class="goal"><b>Apuntado</b>: mantén <b>LT/L2</b> en el mando o el <b>botón derecho del ratón</b> para apuntar con la mira; la nave se desplaza en lateral con el stick izquierdo o <b>WASD</b>. Mantén el apuntado 0,35 s para cargar el disparo de precisión.</li>
-                <li class="goal"><b>Humo</b>: <b>G</b> o el botón <b>R3</b> lanza una granada que deja una nube de 6 s: <b>corta la visión</b> (nadie te ve a través de ella, aunque las balas sí la atraviesan). 2 cargas por vida y se reponen <b>en el mapa</b>.</li>
+                <li class="goal"><b>Humo</b>: <b>G</b> o el botón <b>R3</b> lanza una granada que deja una nube de 6 s: <b>corta la visión</b> (nadie te ve a través de ella, aunque las balas sí la atraviesan). Las cargas se reponen <b>en el mapa</b> hasta la capacidad de tu nave.</li>
                 <li class="goal"><b>Rebote en cobertura</b>: <b>Alt</b> o el botón <b>A/✕</b> <b>pegado a una cobertura</b> (a menos de un casco de distancia): la nave sale despedida en diagonal. No sirve en el borde del mapa; tiene su propia espera de 0,38 s.</li>
                 <li class="goal"><b>Esquiva lateral</b>: <b>Q</b> y <b>E</b> o el <b>stick derecho</b>. En esta versión de prueba es <b>sin espera (0 s)</b>: cada pulsación reinicia la evasión y mantener Q/E o el stick encadena impulsos de 0,22 s sin espera entre evasiones.</li>
                 <li class="goal"><b>Coberturas</b>: bloques estáticos que <b>bloquean balas y naves</b>. Úsalas para cortar líneas de tiro; puedes destruirlas a tiros.</li>
@@ -307,6 +329,15 @@
             <input id="share-url" class="hidden" readonly aria-label="Enlace de la sala" />
             <small id="share-note" class="dim"></small>
           </div>
+          <p class="dim">Comparte el código, espera a tus amigos y pulsa Iniciar partida. El anfitrión puede ajustar la sala.</p>
+          <div class="lobby-actions">
+            <button id="start-btn" class="primary">Iniciar partida</button>
+            <button id="leave-btn" class="ghost">Salir de la sala</button>
+            <button id="switch-cyan" class="team-btn cyan small">Pasar a Cyan</button>
+            <button id="switch-coral" class="team-btn coral small">Pasar a Coral</button>
+          </div>
+          <p class="dim" id="lobby-hint">Solo el anfitrión puede iniciar.</p>
+          <div id="lobby-error" class="error hidden"></div>
 
           <div class="mode-row">
             <div class="mode-current">
@@ -314,19 +345,30 @@
               <b id="lobby-mode">Rey de la colina</b>
               <small id="lobby-objective"></small>
             </div>
-            <div class="mode-buttons" id="lobby-modes"></div>
+            <details class="lobby-mode-options"><summary>Cambiar modo</summary><div class="mode-buttons" id="lobby-modes"></div></details>
           </div>
 
           <p class="dim" id="lobby-rules"></p>
+          <div class="teams-grid" id="lobby-teams-grid">
+            <div class="team-column cyan"><h3>Cyan <small id="lobby-cyan-count"></small></h3><div id="lobby-cyan-list" class="slot-list"></div></div>
+            <div class="team-column coral"><h3>Coral <small id="lobby-coral-count"></small></h3><div id="lobby-coral-list" class="slot-list"></div></div>
+          </div>
+          <div id="lobby-flat" class="slot-list flat-list hidden"></div>
           <div id="class-row" class="class-row hidden" role="group" aria-label="Clase de nave">
             <span class="class-row-label">TU CLASE</span>
             <div class="class-buttons">
-              <button type="button" data-class="caza"><b>Caza</b><small>Equilibrada</small></button>
-              <button type="button" data-class="pesada"><b>Pesada</b><small>Aguanta y pega</small></button>
-              <button type="button" data-class="ligera"><b>Ligera</b><small>Rápida y escurridiza</small></button>
-              <button type="button" data-class="francotiradora"><b>Francotiradora</b><small>Láser de lejos</small></button>
-              <button type="button" data-class="soporte"><b>Soporte</b><small>Cura y protege</small></button>
-              <button type="button" data-class="canon"><b>Cañón</b><small>Carga y suelta</small></button>
+              <button type="button" data-class="caza" data-specialization="equilibrada"><b>Caza · Equilibrada</b><small>Dos cargas de humo</small></button>
+              <button type="button" data-class="caza" data-specialization="vanguardia"><b>Caza · Vanguardia</b><small>Impulso más frecuente</small></button>
+              <button type="button" data-class="pesada" data-specialization="guardiana"><b>Pesada · Guardiana</b><small>Escudo mejorado</small></button>
+              <button type="button" data-class="pesada" data-specialization="tanque"><b>Pesada · Tanque</b><small>160 HP</small></button>
+              <button type="button" data-class="ligera" data-specialization="acrobata"><b>Ligera · Acróbata</b><small>Doble esquiva</small></button>
+              <button type="button" data-class="ligera" data-specialization="interceptora"><b>Ligera · Interceptora</b><small>Mayor velocidad</small></button>
+              <button type="button" data-class="francotiradora" data-specialization="precision"><b>Artillera · Precisión</b><small>Láser de largo alcance</small></button>
+              <button type="button" data-class="francotiradora" data-specialization="rafaga"><b>Artillera · Ráfaga</b><small>Láser de carga rápida</small></button>
+              <button type="button" data-class="soporte" data-specialization="sanadora"><b>Soporte · Sanadora</b><small>Mayor curación</small></button>
+              <button type="button" data-class="soporte" data-specialization="repulsora"><b>Soporte · Repulsora</b><small>Mayor empuje y radio</small></button>
+              <button type="button" data-class="canon" data-specialization="perforante"><b>Cañón · Perforante</b><small>Atraviesa naves</small></button>
+              <button type="button" data-class="canon" data-specialization="carga_rapida"><b>Cañón · Carga rápida</b><small>Dos niveles más rápidos</small></button>
             </div>
             <small id="class-blurb" class="dim"></small>
           </div>
@@ -348,31 +390,20 @@
           <label id="chaos-mix-row" class="endless-row chaos-mix-row hidden"><input type="checkbox" id="chaos-mix-toggle" /><span>🔥 <b>+ Caos</b>: armas desmedidas, cápsulas, Picos de Energía y eventos de Caos Orbital. El objetivo y el marcador siguen siendo los de este modo (lo decide el anfitrión).</span></label>
           <label id="endless-row" class="endless-row hidden"><input type="checkbox" id="endless-toggle" /> Modo infinito tras el jefe final (lo decide el anfitrión)</label>
           <div class="world-settings-block">
+            <h3>Gráficos (solo este dispositivo)</h3>
+            <label class="field">Calidad
+              <select id="graphics-quality"><option value="auto">Automática</option><option value="0">Alta</option><option value="1">Media</option><option value="2">Baja</option></select>
+            </label>
+            <label class="field">Límite de imágenes por segundo
+              <select id="graphics-fps"><option value="0">Sin límite</option><option value="60">60 FPS</option><option value="30">30 FPS</option></select>
+            </label>
+            <p class="dim">El límite afecta al dibujo; los controles y la conexión siguen funcionando independientemente.</p>
+          </div>
+          <div class="world-settings-block">
             <h3>Arena y colina</h3>
             <div id="lobby-settings"></div>
           </div>
 
-          <div class="teams-grid" id="lobby-teams-grid">
-            <div class="team-column cyan">
-              <h3>Cyan <small id="lobby-cyan-count"></small></h3>
-              <div id="lobby-cyan-list" class="slot-list"></div>
-            </div>
-            <div class="team-column coral">
-              <h3>Coral <small id="lobby-coral-count"></small></h3>
-              <div id="lobby-coral-list" class="slot-list"></div>
-            </div>
-          </div>
-
-          <div id="lobby-flat" class="slot-list flat-list hidden"></div>
-
-          <div class="lobby-actions">
-            <button id="switch-cyan" class="team-btn cyan small">Pasar a Cyan</button>
-            <button id="switch-coral" class="team-btn coral small">Pasar a Coral</button>
-            <button id="start-btn" class="primary">Iniciar partida</button>
-            <button id="leave-btn" class="ghost">Salir de la sala</button>
-          </div>
-          <div id="lobby-error" class="error hidden"></div>
-          <p class="dim" id="lobby-hint">Solo el anfitrión puede iniciar.</p>
         </div>
       </div>
 
@@ -411,11 +442,23 @@
       <!-- ═══════════════════════ Ayuda rápida ═══════════════════════ -->
       <div id="help" class="overlay hidden">
         <div class="panel">
-          <h2>Controles</h2>
+          <h2>Menú de partida</h2>
+          <p class="dim">La partida continúa mientras este menú está abierto.</p>
+          <button id="help-resume" class="primary" type="button">Continuar partida</button>
+          <button id="quit-game" class="ghost" type="button">Salir de la partida</button>
+          <div id="quit-confirm" class="hidden" role="group" aria-label="Confirmar salida">
+            <p>¿Salir de la partida? Solo tú te desconectarás. Los demás podrán seguir jugando.</p>
+            <button id="quit-confirm-yes" type="button">Sí, salir</button>
+            <button id="quit-confirm-no" class="primary" type="button">Cancelar</button>
+          </div>
           <div class="gamepad-profile-picker">
             <span class="mode-picker-title">Perfil de mando</span>
             <div class="gamepad-profile-options" role="group" aria-label="Perfil de mando"></div>
             <p class="gamepad-profile-note dim"></p>
+            <details class="gamepad-diagram">
+              <summary>Mapa del mando · Doble stick</summary>
+              <img src="/mando-doble-stick.png" width="1672" height="941" loading="lazy" decoding="async" alt="Mapa de Doble stick. Pulsa el stick izquierdo, L3, para boost. LB esquiva, RB acelera, RT dispara y LT o R3 activa precisión.">
+            </details>
           </div>
           <p class="controller-status" role="status">Mando: conecta por USB/Bluetooth y pulsa un botón.</p>
           <p class="controller-guide">PS5, Xbox y mandos estándar. En menús: stick o cruceta para moverte y ✕/A para elegir; Options/Menu abre esta ayuda (o inicia la partida en la sala) y Share/View muestra la tabla. Esquiva, humo, rescate y armas del mapa solo existen en los modos tácticos (Rey de la colina, Por equipos y Caos).</p>
@@ -440,7 +483,7 @@
             <h3>MODOS TÁCTICOS (solo rey de la colina y combate por equipos)</h3>
             <p class="dim"><b>Arma</b> con <kbd>1</kbd>-<kbd>4</kbd> o <b>□/X</b>: <b>cañón automático</b> y <b>escopeta plasma</b> con munición ilimitada; <b>rifle de precisión</b> y <b>lanzador explosivo</b> se recogen en el mapa y el HUD muestra cuánta queda.</p>
             <p class="dim"><b>Apuntado</b>: reduce la velocidad y carga el disparo de precisión tras 0,35 s. Los controles de mando dependen del perfil elegido arriba. Con ratón, mantén el botón derecho para apuntar y usa WASD para desplazarte.</p>
-            <p class="dim"><b>Humo</b>: dos cargas por vida, nubes de 6 s que cortan la visión. <b>Rebote</b>: requiere estar cerca de una cobertura (espera de 0,38 s). <b>Esquiva</b>: <b>sin espera</b> en esta versión de prueba (0 s; el HUD muestra SIN ESPERA); mantener Q/E o el stick encadena impulsos de 0,22 s. En mando Assteroids, LB propulsa y al soltarlo con dirección esquivas una vez por pulsación. En teclado: G humo, Alt rebote, Q/E esquiva; consulta arriba los botones de tu perfil de mando.</p>
+            <p class="dim"><b>Humo</b>: nubes de 6 s que cortan la visión. La capacidad de humo depende de la variante. <b>Rebote</b>: requiere estar cerca de una cobertura (espera de 0,38 s). <b>Esquiva</b>: <b>sin espera</b> en esta versión de prueba (0 s; el HUD muestra SIN ESPERA); mantener Q/E o el stick encadena impulsos de 0,22 s. En Doble stick, pulsa LB/L1 para esquivar hacia el stick izquierdo. Si está centrado, la esquiva es lateral. Pulsa L3 para activar el boost con recarga. En teclado: G humo, Alt rebote, Q/E esquiva; consulta arriba los botones de tu perfil de mando.</p>
             <p class="dim"><b>Coberturas</b>: bloques que frenan balas y naves. <b>Derribo</b>: sin vida quedas tendido y lento; un compañero te rescata manteniendo <kbd>F</kbd> o <b>△/Y</b> cerca de ti.</p>
           </div>
           <div id="help-mode"></div>
@@ -516,13 +559,13 @@
         <div class="touch-right-row">
           <div class="touch-tac tac-only hidden" id="touch-tac" role="group" aria-label="Acciones tácticas">
             <button id="touch-dash" type="button" aria-label="Esquiva hacia donde inclinas la palanca">ESQUIVA</button>
-            <button id="touch-smoke" type="button" aria-label="Lanzar humo">HUMO</button>
+            <button id="touch-smoke" type="button" aria-label="Lanzar humo"><span id="touch-smoke-label">HUMO</span><small id="touch-ability-detail"></small></button>
             <button id="touch-rescue" type="button" aria-label="Mantén para rescatar a un aliado derribado">RESCATE</button>
           </div>
           <button id="touch-auto" type="button" aria-pressed="false" aria-label="Disparo automático">AUTO <i></i></button>
         </div>
         <div class="touch-actions">
-          <button id="touch-boost" aria-label="Impulso">IMPULSO</button>
+          <button id="touch-boost" aria-label="Impulso">IMPULSO<small id="touch-boost-time"></small></button>
           <button id="touch-brake" aria-label="Frenar">FRENO</button>
           <button id="touch-thrust" aria-label="Empuje">EMPUJE</button>
           <button id="touch-fire" aria-label="Disparar">DISPARO</button>
@@ -532,15 +575,26 @@
       <div id="chaos-banner" class="chaos-banner" aria-live="assertive"><b></b><small></small></div>
       <!-- Cambio de clase mientras esperas reaparecer (Rey de la colina / Equipos) -->
       <div id="respawn-class" class="respawn-class hidden" role="group" aria-label="Clase para reaparecer">
-        <div class="rc-head"><b id="respawn-class-time">REAPARECES</b><small>CAMBIA DE CLASE · toca, <kbd>Q</kbd>/<kbd>E</kbd> o ◀ ▶ en el mando</small></div>
-        <div class="rc-buttons">
-          <button type="button" data-class="caza">Caza</button>
-          <button type="button" data-class="pesada">Pesada</button>
-          <button type="button" data-class="ligera">Ligera</button>
-          <button type="button" data-class="francotiradora">Francotiradora</button>
-          <button type="button" data-class="soporte">Soporte</button>
-          <button type="button" data-class="canon">Cañón</button>
+        <div class="rc-head"><b id="respawn-class-time">REAPARECES</b><small>Espera el tiempo reglamentario</small></div>
+        <div class="rc-buttons" id="respawn-actions">
+          <button type="button" id="respawn-open">Cambiar clase · X</button>
+          <button type="button" id="respawn-go" disabled>Reaparecer · A</button>
         </div>
+        <div class="rc-buttons hidden" id="respawn-choices">
+          <button type="button" data-class="caza" data-specialization="equilibrada">Caza · Equilibrada</button>
+          <button type="button" data-class="caza" data-specialization="vanguardia">Caza · Vanguardia</button>
+          <button type="button" data-class="pesada" data-specialization="guardiana">Guardiana</button>
+          <button type="button" data-class="pesada" data-specialization="tanque">Tanque</button>
+          <button type="button" data-class="ligera" data-specialization="acrobata">Acróbata</button>
+          <button type="button" data-class="ligera" data-specialization="interceptora">Interceptora</button>
+          <button type="button" data-class="francotiradora" data-specialization="precision">Artillera · Precisión</button>
+          <button type="button" data-class="francotiradora" data-specialization="rafaga">Artillera · Ráfaga</button>
+          <button type="button" data-class="soporte" data-specialization="sanadora">Soporte · Sanadora</button>
+          <button type="button" data-class="soporte" data-specialization="repulsora">Soporte · Repulsora</button>
+          <button type="button" data-class="canon" data-specialization="perforante">Cañón · Perforante</button>
+          <button type="button" data-class="canon" data-specialization="carga_rapida">Cañón · Carga rápida</button>
+        </div>
+        <div class="rc-buttons hidden" id="respawn-confirm-actions"><button type="button" id="respawn-confirm">Confirmar · A</button><button type="button" id="respawn-cancel">Cancelar · B</button></div>
         <small id="respawn-class-blurb" class="rc-blurb"></small>
       </div>
       <!-- Presentación de equipos durante la cuenta atrás -->

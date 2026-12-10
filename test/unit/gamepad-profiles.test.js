@@ -58,28 +58,51 @@ test('right stick turns in Giro and tracks all four cardinal directions in Apunt
   }
 });
 
-test('Arena buttons: RT always fires, LB thrusts, LT/R3 aims, A is smoke and B bounce', () => {
+test('Arena buttons: RT always fires, RB thrusts, LT/R3 precision, A is smoke and B bounce', () => {
   assert.equal(resolve(pad([], [7])).intent.fire, true);
   assert.equal(resolve(pad([], [7])).intent.thrust, false);
-  assert.equal(resolve(pad([], [4])).intent.thrust, true);
+  assert.equal(resolve(pad([], [5])).intent.thrust, true);
   assert.equal(resolve(pad([], [4])).intent.fire, false);
-  for (const button of [6, 11]) assert.equal(resolve(pad([], [button])).intent.aim, true);
+  for (const button of [6, 11]) assert.equal(resolve(pad([], [button])).intent.precision, true);
   const p = readPad(pad([], [0]), 'assteroids-aim');
   assert.equal(p.buttons.smoke, true);
   assert.equal(p.buttons.bounce, false);
   assert.equal(p.assteroids.fire, false);
   assert.equal(readPad(pad([], [1]), 'assteroids-aim').buttons.bounce, true);
   assert.equal(resolve(pad([], [5]), 'assteroids-aim', { weapon: 'auto' }).intent.fire, false);
-  assert.equal(resolve(pad([], [5]), 'assteroids-aim', { weapon: 'sniper' }).intent.fire, true);
+  assert.equal(resolve(pad([], [7]), 'assteroids-aim', { weapon: 'sniper' }).intent.sniperCharge, true);
 });
 
-test('LB release produces one directional dash, never on connect or switching profiles', () => {
+test('L3 activates the authoritative boost in both Double Stick profiles', () => {
+  for (const profile of ['assteroids-turn', 'assteroids-aim']) {
+    const { intent } = resolve(pad([], [10]), profile);
+    assert.equal(intent.boost, true);
+    assert.equal(intent.thrust, false);
+    assert.equal(intent.fire, false);
+    assert.equal(intent.dash, 0);
+    assert.equal(resolve(pad([], [5]), profile).intent.boost, false, 'RB only thrusts');
+    assert.equal(resolve(pad([], [10]), profile, { mouse: { inside: true, aiming: true } }).intent.boost, false);
+
+    const m = new Match({ mode: 'tdm', tactical: true });
+    const p = m.addPlayer('p', { name: 'P', team: 'cyan' });
+    m.startMatch(); m.phase = 'playing'; m.asteroids = []; m.covers = [];
+    Object.assign(p, ship(), { alive: true, downed: false });
+    m.setInput(p.id, sanitizeInput(inputWireIntent(intent, 1)));
+    m.stepPlayers(DT);
+    assert.equal(p.boostCd, SHIP.boostCooldown);
+    assert.ok(p.boostTimer > 0 && Math.hypot(p.vx, p.vy) > 0, 'server applies the boost');
+  }
+});
+
+test('LB press produces one directional dash, never on connect or switching profiles', () => {
   let physical = pad([1, 0, 0, 0], [4]);
   const c = new Controller(() => [physical]); c.setProfile('assteroids-aim');
   assert.equal(c.poll(0).assteroids.dashReleased, false);
   physical = pad([1, 0, 0, 0]);
-  assert.equal(c.poll(16).assteroids.dashReleased, true);
-  assert.equal(c.poll(32).assteroids.dashReleased, false);
+  assert.equal(c.poll(16).assteroids.dashReleased, false);
+  physical = pad([1, 0, 0, 0], [4]);
+  assert.equal(c.poll(32).assteroids.dashReleased, true);
+  assert.equal(c.poll(40).assteroids.dashReleased, false);
   c.setProfile('assteroids-turn');
   assert.equal(c.poll(48).assteroids.dashReleased, false);
   const m = new Match({ tactical: true });
@@ -90,8 +113,8 @@ test('LB release produces one directional dash, never on connect or switching pr
   assert.ok(Math.abs(p.dashVy) < 1e-8);
 });
 
-test('menu confirmation never leaks into smoke, firing or an LB-release dash', () => {
-  let physical = pad([1, 0, 0, 0], [0, 4, 7]);
+test('menu confirmation never leaks into smoke, firing, boost or an LB dash', () => {
+  let physical = pad([1, 0, 0, 0], [0, 4, 7, 10]);
   const c = new Controller(() => [physical]); c.setProfile('assteroids-aim');
   const menu = c.poll(0); c.suppressGameplay();
   assert.equal(menu.buttons.confirm, true, 'navigation still works');
@@ -99,6 +122,7 @@ test('menu confirmation never leaks into smoke, firing or an LB-release dash', (
   assert.equal(menu.assteroids.fire, false);
   const held = c.poll(16);
   assert.equal(held.v2.smoke, false);
+  assert.equal(held.input.boost, false);
   physical = pad(); c.poll(32);
   physical = pad([], [0]);
   assert.equal(c.poll(48).pressed.smoke, true, 'new press rearms after release');
@@ -122,7 +146,7 @@ test('diagonals, deadzones, malformed flight and aimed speed remain bounded', ()
 });
 
 test('downed Assteroids pilot can crawl toward the left stick without enabling combat or fast flight', () => {
-  const { intent } = resolve(pad([1, 0, 0, 0], [0, 5, 6, 7]), 'assteroids-aim', {
+  const { intent } = resolve(pad([1, 0, 0, 0], [0, 5, 6, 7, 10]), 'assteroids-aim', {
     downed: true, shipAngle: Math.PI / 2, weapon: 'sniper', smoke: true, bounce: true,
   });
   assert.equal(intent.rot, -1);

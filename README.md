@@ -246,30 +246,27 @@ Las armas especiales se recogen en el mapa y tienen munición limitada. Automát
 
 ## Perfiles de mando
 
-En la portada o en **Controles (H / Options / Menu)** puedes elegir **Ciudadela**, **Assteroids · Giro** o **Assteroids · Apuntar**. La elección se guarda en este navegador; Ciudadela sigue siendo el valor inicial.
+En la portada o en **Controles (H / Options / Menu)** puedes elegir **Clásico**, **Doble stick · girar** o **Doble stick · apuntar**. La elección se guarda en el navegador. El perfil inicial es Clásico y los mandos de la pantalla TV usan Doble stick · girar.
 
-Los perfiles Assteroids toman el movimiento de `Assteroids-Restored` (`GameSettings.GamepadMovementProfile`, `Player.ApplyGamepadAimInput`) y la disposición de botones de `Assteroids-Arena` (`ArenaPilot.ReadCommand`). No se modificaron esos proyectos Unity.
+En Doble stick el stick izquierdo mueve la nave en cualquier dirección. El derecho gira la nave en **Girar** y orienta el morro hacia donde lo inclinas en **Apuntar**.
 
-En ambos, el stick izquierdo mueve en pantalla con inercia. En Giro, el derecho gira la nave; en Apuntar, señala la dirección del morro. Funciona en los cuatro modos y comparte la misma física autoritativa y predicción.
-
-| Acción Assteroids | Botón |
+| Acción en Doble stick | Xbox / PlayStation |
 |---|---|
-| Movimiento en cualquier dirección | Stick izquierdo |
-| Girar / orientar la nave | Stick derecho |
-| Apuntar con movimiento más lento | LT/L2 o R3 |
-| Disparar siempre | RT/R2 |
-| Propulsión hacia el morro | Mantener LB/L1 |
-| Esquiva en dirección del stick (modo táctico) | Soltar LB/L1 con dirección |
-| Humo | A/✕ |
+| Mover / girar u orientar | Stick izquierdo / stick derecho |
+| Giro de precisión | LT/L2 o R3 |
+| Disparar (rifle táctico: mantener para cargar, soltar para disparar) | RT/R2 |
+| Acelerar hacia el morro | RB/R1 |
+| Boost con recarga | L3 (pulsar el stick izquierdo) |
+| Esquivar (en modos con esquiva) | Pulsar LB/L1; sigue la dirección del stick izquierdo o sale de lado si está centrado |
+| Habilidad de clase (humo, escudo o pulso) | A/✕ |
 | Rebote junto a cobertura | B/○ |
 | Cambiar arma disponible | X/□ o cruceta derecha |
-| Automático / sniper / lanzador | Cruceta izquierda / abajo / arriba |
-| Elegir y disparar sniper con munición | RB/R1 |
-| Rescatar | Mantener Y/△ |
+| Automático / rifle / lanzador | Cruceta izquierda / abajo / arriba |
+| Rescatar | Mantener Y/△ junto al aliado |
 
-Adaptación a las mecánicas existentes: X cambia de arma en lugar de recargar; RB dispara el sniper según su cadencia actual, sin carga al soltar. R3 permite apuntar, sin bonus extra de daño por respiración. Humo, rescate y esquivas conservan sus límites del modo táctico. Confirmar en menús o cambiar de perfil no dispara, no lanza humo ni genera una esquiva: primero hay que soltar botones y sticks.
+La ayuda incluye el [mapa ilustrado de Doble stick](public/mando-doble-stick.png).
 
-## Mando · perfil Ciudadela
+## Mando · perfil Clásico
 
 | Acción | Botón |
 |---|---|

@@ -74,8 +74,8 @@ test('TACTICAL conserva los valores del contrato y añade solo topes', () => {
     {
       pellets: 7,
       damage: 16,
-      speed: 1080, // v0.9: perdigones más rápidos con el mismo alcance (~302)
-      life: .28,
+      speed: 2200, // Plasma v2: 302.5 px de recorrido desde el spawn, llegada mucho antes
+      life: .1375,
       cooldown: .85,
       spread: .12,
       maxLive: 14,
@@ -255,9 +255,270 @@ test('la escopeta dispara 7 perdigones de daño 16 con vida y cooldown propios',
   }
   assert.ok(Math.abs(p.fireCd - TACTICAL.shotgun.cooldown) < 1e-9, 'cooldown .85 s');
 
-  // A corto alcance los perdigones caen antes de 0.4 s (vida .36).
-  advance(m, 0.4);
+  // A corto alcance los perdigones caen antes de 0.2 s (vida .1375).
+  advance(m, 0.2);
   assert.equal(m.bullets.length, 0, 'los perdigones caducan solos');
+});
+
+test('Plasma v2 conserva alcance y no pierde el impacto del último tick fraccional (offset real de spawn)', () => {
+  const m = freshTactical('koth', 311);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.covers = [];
+  m.asteroids = [];
+  shooter.assist = false;
+  place(shooter, 400, 600, 0);
+  // Geometría real (shared/physics.js, spawnBullet): el perdigón central
+  // (offset angular 0, índice 3 de 7) nace SHIP.radius+6 = 19 px por delante
+  // del centro del tirador y recorre speed*life = 302.5 px desde ahí. Su punto
+  // final queda a 19+302.5 = 321.5 px del tirador; el centro enemigo puede
+  // estar como mucho otros SHIP.radius+BULLET.radius = 16.5 px más allá.
+  const spawnOffset = SHIP.radius + 6;
+  const travel = TACTICAL.shotgun.speed * TACTICAL.shotgun.life;
+  const hitDist = SHIP.radius + BULLET.radius;
+  // Centro enemigo a hitDist-0.1 del punto final: el subpaso anterior está
+  // ~5.93 px antes (302.5/ceil(302.5/6)) y queda fuera de radio; solo el
+  // último punto, ya con la vida agotada, puede tocar.
+  place(enemy, 400 + spawnOffset + travel + hitDist - 0.1, 600, Math.PI);
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  assert.equal(m.bullets[3].x, 400 + spawnOffset, 'spawn real: 19 px desde el centro, 6 más allá del morro');
+  assert.equal(m.bullets[3].y, 600, 'el perdigón central sale sobre el eje');
+  // Un paso de simulación deliberadamente mayor que la vida del perdigón debe
+  // recorrer solo esa vida, comprobar el punto final y no regalar alcance.
+  m.stepBullets(1);
+  assert.equal(enemy.hp, SHIP.maxHp - TACTICAL.shotgun.damage, 'solo el perdigón central toca en el punto final');
+  assert.equal(m.bullets.length, 0, 'el perdigón caduca tras ese último punto');
+});
+
+test('Plasma v2 no atraviesa cobertura ni asteroide a 2200 px/s', () => {
+  const coverMatch = freshTactical('koth', 312);
+  const shooter = coverMatch.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = coverMatch.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(coverMatch);
+  dropProtection(coverMatch);
+  place(shooter, 400, 600, 0);
+  place(enemy, 790, 600, Math.PI);
+  coverMatch.covers = [{ id: 1, x: 620, y: 600, r: 8, hp: 320, maxHp: 320 }];
+  shooter.weapon = 'plasma';
+  coverMatch.firePlayer(shooter);
+  advance(coverMatch, 0.1);
+  assert.ok(coverMatch.covers[0].hp < 320, 'la cobertura fina intercepta el barrido');
+  assert.equal(enemy.hp, SHIP.maxHp, 'la nave detrás de la cobertura queda intacta');
+
+  const rockMatch = freshTactical('koth', 313);
+  const rockShooter = rockMatch.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const rockEnemy = rockMatch.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(rockMatch);
+  dropProtection(rockMatch);
+  place(rockShooter, 400, 600, 0);
+  place(rockEnemy, 790, 600, Math.PI);
+  rockMatch.covers = [];
+  rockMatch.asteroids = [{ id: 1, x: 620, y: 600, vx: 0, vy: 0, size: 0, hp: 320, shape: [] }];
+  rockShooter.weapon = 'plasma';
+  rockMatch.firePlayer(rockShooter);
+  advance(rockMatch, 0.1);
+  assert.ok(rockMatch.asteroids[0].hp < 320, 'el asteroide intercepta el barrido');
+  assert.equal(rockEnemy.hp, SHIP.maxHp, 'la nave detrás del asteroide queda intacta');
+});
+
+test('Plasma v2 impacta justo dentro del alcance (338 px centro a centro, tirador quieto)', () => {
+  const m = freshTactical('koth', 314);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.covers = [];
+  m.asteroids = [];
+  shooter.assist = false;
+  place(shooter, 400, 600, 0);
+  // Alcance máximo centro a centro del perdigón central: spawn (19 px) +
+  // recorrido (2200*.1375 = 302.5 px) + radios al tocar (13+3.5 px) = 338 px.
+  const maxCentreDist = (SHIP.radius + 6) + TACTICAL.shotgun.speed * TACTICAL.shotgun.life + SHIP.radius + BULLET.radius;
+  place(enemy, 400 + maxCentreDist - 0.1, 600, Math.PI);
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  advance(m, 0.2);
+  assert.equal(enemy.hp, SHIP.maxHp - TACTICAL.shotgun.damage, 'solo el perdigón central alcanza el borde interior');
+  assert.equal(m.bullets.length, 0, 'los perdigones caducan en su vida .1375');
+});
+
+test('Plasma v2 no impacta justo fuera del alcance (338 px centro a centro, tirador quieto)', () => {
+  const m = freshTactical('koth', 315);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.covers = [];
+  m.asteroids = [];
+  shooter.assist = false;
+  place(shooter, 400, 600, 0);
+  // 0.1 px más allá del alcance del test anterior: el punto final del
+  // perdigón central queda a 16.6 px del centro enemigo (> 13+3.5).
+  const maxCentreDist = (SHIP.radius + 6) + TACTICAL.shotgun.speed * TACTICAL.shotgun.life + SHIP.radius + BULLET.radius;
+  place(enemy, 400 + maxCentreDist + 0.1, 600, Math.PI);
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  advance(m, 0.2);
+  assert.equal(enemy.hp, SHIP.maxHp, 'ningún perdigón regala alcance extra');
+  assert.equal(m.bullets.length, 0, 'los perdigones caducan antes de llegar');
+});
+
+test('Plasma v2 hereda la velocidad del tirador (hacia delante, atrás y lateral)', () => {
+  // spawnBullet suma BULLET.inherited (0.35) de la velocidad de la nave a la
+  // del perdigón central: se comprueba el vector resultante en tres direcciones.
+  const velocityCases = [
+    ['hacia delante', 400, 0],
+    ['hacia atrás', -400, 0],
+    ['lateral', 0, 400],
+  ];
+  velocityCases.forEach(([name, vx, vy], idx) => {
+    const m = freshTactical('koth', 316 + idx);
+    const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+    m.addPlayer('p2', { name: 'B', team: 'coral' });
+    beginPlaying(m);
+    dropProtection(m);
+    m.covers = [];
+    m.asteroids = [];
+    shooter.assist = false;
+    place(shooter, 400, 600, 0);
+    shooter.vx = vx;
+    shooter.vy = vy;
+    shooter.weapon = 'plasma';
+    assert.equal(m.firePlayer(shooter), TACTICAL.shotgun.pellets);
+    const centre = m.bullets[3];
+    assert.ok(
+      Math.abs(centre.vx - (TACTICAL.shotgun.speed + vx * BULLET.inherited)) < 1e-9,
+      `${name}: vx heredada ${centre.vx}`,
+    );
+    assert.ok(
+      Math.abs(centre.vy - vy * BULLET.inherited) < 1e-9,
+      `${name}: vy heredada ${centre.vy}`,
+    );
+  });
+
+  // Consecuencia sobre el recorrido (stepBullets(1) aísla el vuelo: tras el
+  // spawn ni el tirador ni el blanco avanzan). Avanzando a 400 px/s el centro
+  // va a 2340 px/s y recorre 321.75 px desde el spawn: alcanza a un enemigo a
+  // 350 px (> 338 px quieto). Retrocediendo va a 2060 px/s y recorre 283.25 px:
+  // ya no alcanza a uno a 336 px (< 338 px quieto).
+  const reachCases = [
+    { name: 'tirador avanzando', vx: 400, enemyDist: 350, expectedHp: SHIP.maxHp - TACTICAL.shotgun.damage },
+    { name: 'tirador retrocediendo', vx: -400, enemyDist: 336, expectedHp: SHIP.maxHp },
+  ];
+  reachCases.forEach(({ name, vx, enemyDist, expectedHp }, idx) => {
+    const m = freshTactical('koth', 319 + idx);
+    const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+    const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+    beginPlaying(m);
+    dropProtection(m);
+    m.covers = [];
+    m.asteroids = [];
+    shooter.assist = false;
+    place(shooter, 400, 600, 0);
+    shooter.vx = vx;
+    place(enemy, 400 + enemyDist, 600, Math.PI);
+    shooter.weapon = 'plasma';
+    m.firePlayer(shooter);
+    m.stepBullets(1);
+    assert.equal(enemy.hp, expectedHp, name);
+    assert.equal(m.bullets.length, 0, 'los perdigones caducan tras su vida');
+  });
+});
+
+test('Plasma v2 no atraviesa una pared rectangular fina (4 px) a 2200 px/s', () => {
+  const m = freshTactical('koth', 321);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  // Pared axis-aligned de 4 px de grosor (eje x) x 200 px de alto, centrada en
+  // (620,600): en un tick DT el perdigón avanza 2200/60 = 36.7 px, muy por
+  // encima de la ventana de contacto (4+2*3.5 = 11 px). Sin subpasos, túnel.
+  const wall = {
+    id: 99, x: 620, y: 600, w: 4, h: 200,
+    r: Math.hypot(4, 200) / 2, hp: 1000, maxHp: 1000, kind: 'wall',
+  };
+  m.covers = [wall];
+  m.asteroids = [];
+  shooter.assist = false;
+  place(shooter, 400, 600, 0);
+  // A 300 px del tirador: dentro del alcance quieto (338 px); si hubiera
+  // túnel, el perdigón central lo tocaría.
+  place(enemy, 700, 600, Math.PI);
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  advance(m, 0.2);
+  assert.ok(wall.hp < 1000, 'la pared fina intercepta el barrido');
+  assert.equal(m.covers.length, 1, 'la pared aguanta la volea');
+  assert.equal(enemy.hp, SHIP.maxHp, 'la nave detrás de la pared queda intacta');
+  assert.equal(m.bullets.length, 0, 'ningún perdigón sigue vivo tras la pared');
+});
+
+test('Plasma v2 impacta a un rival que se acerca aunque parta fuera del alcance quieto', () => {
+  const m = freshTactical('koth', 322);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.covers = [];
+  m.asteroids = [];
+  shooter.assist = false;
+  place(shooter, 400, 600, 0);
+  // Enemigo a 355 px (fuera de los 338 px quietos) acercándose a -300 px/s:
+  // el cierre acorta el encuentro dentro de la vida .1375 del perdigón.
+  place(enemy, 755, 600, Math.PI);
+  enemy.vx = -300;
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  advance(m, 0.2);
+  assert.equal(enemy.hp, SHIP.maxHp - TACTICAL.shotgun.damage, 'el perdigón central intercepta al rival que se acerca');
+  assert.equal(m.bullets.length, 0);
+});
+
+test('Plasma v2 no alcanza a un rival que se aleja aunque parta dentro del alcance quieto', () => {
+  const m = freshTactical('koth', 323);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.covers = [];
+  m.asteroids = [];
+  shooter.assist = false;
+  place(shooter, 400, 600, 0);
+  // Enemigo a 320 px (dentro de los 338 px quietos) alejándose a +300 px/s:
+  // el perdigón caduca antes de cerrar la distancia.
+  place(enemy, 720, 600, Math.PI);
+  enemy.vx = 300;
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  advance(m, 0.2);
+  assert.equal(enemy.hp, SHIP.maxHp, 'el rival en retirada sale del alcance antes del impacto');
+  assert.equal(m.bullets.length, 0, 'los perdigones caducan sin tocarlo');
+});
+
+test('Plasma v2 impacta a un rival que cruza el eje en el instante del disparo central', () => {
+  const m = freshTactical('koth', 324);
+  const shooter = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.covers = [];
+  m.asteroids = [];
+  shooter.assist = false;
+  place(shooter, 400, 600, 0);
+  // Rival en (650,570) cruzando hacia abajo a +300 px/s: a los ~0.1 s (6
+  // ticks) está a ~1.5 px del eje y el perdigón central barre x 602-639 en
+  // ese tick, dentro de su radio de impacto (13+3.5 px).
+  place(enemy, 650, 570, Math.PI);
+  enemy.vy = 300;
+  shooter.weapon = 'plasma';
+  m.firePlayer(shooter);
+  advance(m, 0.2);
+  assert.equal(enemy.hp, SHIP.maxHp - TACTICAL.shotgun.damage, 'el cruce por el eje recibe el perdigón central');
+  assert.equal(m.bullets.length, 0);
 });
 
 test('con el arma automática el juego clásico sigue intacto', () => {
@@ -341,7 +602,7 @@ test('ninguna bala rápida atraviesa una cobertura (sin túneles)', () => {
   beginPlaying(m);
   dropProtection(m);
   // Cobertura cerca del cañón y nave enemiga justo detrás: si hubiera túnel,
-  // los perdigones (840 px/s) pasarían de largo y tocarían a la nave.
+  // los perdigones (2200 px/s) pasarían de largo y tocarían a la nave.
   const cover = { id: 1, x: 700, y: 600, r: TACTICAL.cover.radius, hp: 3200, maxHp: 3200 };
   m.covers = [cover];
   const enemy = m.addPlayer('p2', { name: 'B', team: 'coral' });
@@ -925,4 +1186,256 @@ test('la protección de aparición clásica sigue respetándose en táctico', ()
   assert.equal(b.downed, true, 'pasada la protección, derriba igual');
   void a;
   void RESPAWN_SECONDS;
+});
+
+
+test('combat feedback attributes confirmed damage and weapon, not environmental damage', () => {
+  const m = freshTactical();
+  const a = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const b = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.drainEvents();
+  place(a, 400, 600);
+  place(b, 600, 600);
+  const hp = b.hp;
+  assert.equal(m.damagePlayer(b, 16, a.id, { x: b.x, y: b.y, weapon: 'plasma' }), true);
+  assert.ok(b.hp < hp);
+  const hit = m.events.filter(e => e.k === 'hit').at(-1);
+  assert.equal(hit.by, a.id);
+  assert.equal(hit.id, b.id);
+  assert.equal(hit.w, 'plasma');
+  assert.equal(Math.abs(hit.bearing), 180);
+  assert.equal(m.damagePlayer(b, 1, null), true);
+  const hazard = m.events.filter(e => e.k === 'hit').at(-1);
+  assert.equal(hazard.by, undefined);
+  assert.equal(hazard.w, undefined);
+  assert.equal(hazard.bearing, undefined);
+});
+
+test('combat feedback attributes shield block without confirming damage', () => {
+  const m = freshTactical();
+  const a = m.addPlayer('p1', { name: 'A', team: 'cyan' });
+  const b = m.addPlayer('p2', { name: 'B', team: 'coral' });
+  beginPlaying(m);
+  dropProtection(m);
+  m.drainEvents();
+  b.buffs.shield = 2;
+  const hp = b.hp;
+  assert.equal(m.damagePlayer(b, 16, a.id, { weapon: 'plasma' }), false);
+  assert.equal(b.hp, hp);
+  const block = m.events.filter(e => e.k === 'shield').at(-1);
+  assert.equal(block.by, a.id);
+  assert.equal(block.id, b.id);
+  assert.equal(m.events.filter(e => e.k === 'hit').length, 0);
+});
+
+
+test('Light prototype consumes two independent dash charges and restores them separately', () => {
+  const m = freshTactical();
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.dashCooldown = 2.6;
+  assert.equal(m.doubleDashActive(p), true);
+  m.startDash(p, 1);
+  assert.equal(p.dashRechargeAt.length, 1);
+  assert.equal(p.dashCd, 0);
+  m.time += 0.25;
+  m.startDash(p, -1);
+  assert.equal(p.dashRechargeAt.length, 2);
+  assert.ok(p.dashCd > 0);
+  assert.equal(m.startDash(p, 1), false);
+  m.time += 1.71;
+  m.startDash(p, 1);
+  assert.equal(p.dashRechargeAt.length, 2);
+  assert.ok(Math.abs(p.dashRechargeAt[0] - (m.time + 0.24)) < 1e-8);
+});
+
+test('double dash prototype excludes Zero Dash and other classes', () => {
+  const m = freshTactical();
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  const b = m.addPlayer('p2', { name: 'Heavy', team: 'coral', shipClass: 'pesada' });
+  m.dashCooldown = 2.6;
+  assert.equal(m.doubleDashActive(b), false);
+  m.dashCooldown = 0;
+  assert.equal(m.doubleDashActive(p), false);
+});
+
+
+test('Light wall stick only restores one charge, never both', () => {
+  const m = freshTactical();
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.dashCooldown = 2.6;
+  m.startDash(p, 1);
+  m.startDash(p, -1);
+  assert.equal(p.dashRechargeAt.length, 2);
+  m.stickToWall(p, 1, 0);
+  assert.equal(p.dashRechargeAt.length, 1, 'one recharge remains pending');
+  assert.equal(p.dashCd, 0, 'one charge was restored by wall impact');
+  m.startDash(p, 1);
+  assert.equal(p.dashRechargeAt.length, 2, 'one refill, not two');
+  assert.equal(m.startDash(p, -1), false, 'no third free dash');
+});
+
+
+test('Light LB requires a new press for the second charge', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.asteroids = []; m.covers = []; m.pickups = [];
+  m.dashCooldown = 2.6;
+  m.setInput(p.id, sanitizeInput({ seq: 1, dash: 1 }));
+  m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 1);
+  for (let i = 0; i < 20; i++) m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 1, 'holding LB must not consume charge two');
+  m.setInput(p.id, sanitizeInput({ seq: 2, dash: 0 }));
+  m.tick(DT);
+  m.setInput(p.id, sanitizeInput({ seq: 3, dash: -1 }));
+  m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 2, 'new LB press consumes second charge');
+  m.setInput(p.id, sanitizeInput({ seq: 4, dash: 0 }));
+  m.tick(DT);
+  m.setInput(p.id, sanitizeInput({ seq: 5, dash: 1 }));
+  m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 2, 'third LB press cannot bypass cooldown');
+});
+
+
+test('manual tactical respawn respects countdown and requires explicit request', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('p1', { name: 'Pilot', team: 'cyan' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.finalDeath(p, 'p2');
+  assert.equal(m.requestRespawn(p.id), false);
+  m.time = p.respawnAt + DT;
+  m.stepPlayers(DT);
+  assert.equal(p.alive, false, 'no automatic human respawn');
+  assert.equal(m.requestRespawn(p.id), true);
+  assert.equal(p.alive, true);
+  assert.equal(m.requestRespawn(p.id), false);
+});
+
+test('manual respawn cannot bypass downed state', () => {
+  const m = freshTactical('koth');
+  const p = m.addPlayer('p1', { name: 'Pilot', team: 'cyan' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.enterDowned(p, 'p2');
+  assert.equal(m.requestRespawn(p.id), false);
+  assert.equal(p.downed, true);
+});
+
+
+test('Light snapshot exposes two authoritative dash recharge timers in KOTH and TDM', () => {
+  for (const mode of ['koth', 'tdm']) {
+    const m = freshTactical(mode);
+    const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+    const other = m.addPlayer('p2', { name: 'Other', team: 'coral', shipClass: 'caza' });
+    beginPlaying(m);
+    m.dashCooldown = 2.6;
+    const row = () => m.tacticalSnapshot().ps.find(r => r[0] === p.id);
+    assert.deepEqual(row()[17], [0, 0]);
+    m.startDash(p, 1);
+    assert.deepEqual(row()[17], [1.95, 0]);
+    m.time += 0.5;
+    m.startDash(p, -1);
+    assert.deepEqual(row()[17], [1.45, 1.95]);
+    assert.equal(m.tacticalSnapshot().ps.find(r => r[0] === other.id)[17], undefined);
+    m.dashCooldown = 0;
+    assert.equal(row()[17], undefined);
+  }
+});
+
+
+test('Light specialization profiles preserve stats and default safely', () => {
+  const m = freshTactical();
+  const a = m.addPlayer('a', { name: 'A', shipClass: 'ligera', lightSpecialization: 'invalid' });
+  const b = m.addPlayer('b', { name: 'B', shipClass: 'ligera', lightSpecialization: 'interceptora' });
+  assert.equal(a.lightSpecialization, 'acrobata');
+  assert.equal(m.classOf(a).speed, 1.13);
+  assert.equal(m.classOf(b).speed, 1.30);
+  for (const key of ['hp', 'turn', 'damage', 'fireCd', 'dashCd', 'ability', 'dashIframes']) {
+    assert.equal(m.classOf(a)[key], m.classOf(b)[key], key);
+  }
+});
+
+test('Interceptor has one dash and no double-charge snapshot in KOTH and TDM', () => {
+  for (const mode of ['koth', 'tdm']) {
+    const m = freshTactical(mode);
+    const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera', lightSpecialization: 'interceptora' });
+    m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+    beginPlaying(m);
+    m.dashCooldown = 2.6;
+    assert.equal(m.doubleDashActive(p), false);
+    m.startDash(p, 1);
+    assert.ok(Math.abs(p.dashCd - 1.95) < 1e-8);
+    assert.equal(p.dashRechargeAt.length, 0);
+    assert.equal(m.tacticalSnapshot().ps.find(r => r[0] === p.id)[17], undefined);
+  }
+});
+
+test('Light specialization changes are locked alive and allowed before manual respawn', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  assert.equal(m.setShipClass(p.id, 'ligera', 'interceptora'), false);
+  assert.equal(p.lightSpecialization, 'acrobata');
+  m.finalDeath(p, 'p2');
+  assert.equal(m.setShipClass(p.id, 'ligera', 'interceptora'), true);
+  m.time = p.respawnAt + DT;
+  assert.equal(m.requestRespawn(p.id), true);
+  assert.equal(m.classOf(p).speed, 1.30);
+  assert.equal(m.doubleDashActive(p), false);
+  assert.equal(p.dashRechargeAt.length, 0);
+});
+
+test('Heavy variants default safely and spawn with their own health and speed', () => {
+  for (const mode of ['koth', 'tdm']) {
+    const m = freshTactical(mode);
+    const a = m.addPlayer('a', { name: 'Guardian', team: 'cyan', shipClass: 'pesada', heavySpecialization: 'invalid' });
+    const b = m.addPlayer('b', { name: 'Tank', team: 'coral', shipClass: 'pesada', heavySpecialization: 'tanque' });
+    beginPlaying(m);
+    assert.equal(a.heavySpecialization, 'guardiana');
+    assert.equal(a.hp, 130);
+    assert.equal(b.hp, 160);
+    assert.equal(m.classOf(a).speed, 0.86);
+    assert.equal(m.classOf(b).speed, 0.80);
+    for (const key of ['damage', 'turn', 'fireCd', 'dashCd', 'ability']) assert.equal(m.classOf(a)[key], m.classOf(b)[key], key);
+  }
+});
+
+test('Heavy shield activation uses variant duration and cooldown', () => {
+  for (const [variant, duration, cooldown] of [['guardiana', 3, 6], ['tanque', 2, 8]]) {
+    const m = freshTactical('koth');
+    const p = m.addPlayer('a', { name: 'Heavy', team: 'cyan', shipClass: 'pesada', heavySpecialization: variant });
+    m.addPlayer('b', { name: 'Other', team: 'coral' });
+    beginPlaying(m);
+    assert.equal(m.raisePlasma(p), true);
+    assert.ok(Math.abs(p.plasmaUntil - m.time - duration) < 1e-8);
+    assert.equal(p.abilityCd, cooldown);
+    assert.equal(m.raisePlasma(p), false);
+  }
+});
+
+test('Heavy specialization is locked alive and applied on manual respawn', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('a', { name: 'Heavy', team: 'cyan', shipClass: 'pesada', lightSpecialization: 'interceptora' });
+  m.addPlayer('b', { name: 'Other', team: 'coral' });
+  beginPlaying(m);
+  assert.equal(m.setShipClass(p.id, 'pesada', undefined, 'tanque'), false);
+  assert.equal(p.heavySpecialization, 'guardiana');
+  m.finalDeath(p, 'b');
+  assert.equal(m.setShipClass(p.id, 'pesada', undefined, 'tanque'), true);
+  m.time = p.respawnAt + DT;
+  assert.equal(m.requestRespawn(p.id), true);
+  assert.equal(p.hp, 160);
+  assert.equal(p.lightSpecialization, 'interceptora');
+  assert.equal(m.doubleDashActive(p), false);
 });
