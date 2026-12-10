@@ -247,7 +247,9 @@ test('muerto y esperando reaparecer se puede cambiar de clase; reaparece con la 
   if (a.downed) { a.downed = false; a.alive = false; a.respawnAt = m.time + 1; }
   assert.equal(a.alive, false);
   assert.equal(m.setShipClass('a', 'pesada'), true, 'muerto sí');
-  for (let i = 0; i < 60 * 8 && !a.alive; i++) m.tick(DT);
-  assert.equal(a.alive, true, 'reapareció');
+  for (let i = 0; i < 60 * 8 && m.time < a.respawnAt + DT; i++) m.tick(DT);
+  assert.equal(a.alive, false, 'el humano espera la orden de reaparición');
+  assert.equal(m.requestRespawn(a.id), true, 'solicitud tras la espera');
+  assert.equal(a.alive, true, 'reapareció tras confirmar');
   assert.equal(a.hp, SHIP_CLASSES.pesada.hp, 'con la vida de la nueva clase');
 });
