@@ -1950,6 +1950,17 @@ export class Renderer {
       ctx.closePath();
       ctx.stroke();
       ctx.fill();
+      if (p.id === opts.selfId && opts.hitFeedback) {
+        const cx = x + ux * (ring + 32 * k), cy = y + uy * (ring + 32 * k);
+        ctx.strokeStyle = opts.hitFeedback.color;
+        ctx.lineWidth = 2.5 * k;
+        ctx.beginPath();
+        for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+          ctx.moveTo(cx + dx * 9 * k, cy + dy * 9 * k);
+          ctx.lineTo(cx + dx * 4 * k, cy + dy * 4 * k);
+        }
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
