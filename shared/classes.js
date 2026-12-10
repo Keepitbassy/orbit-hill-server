@@ -96,9 +96,10 @@ export function classesActive(mode, tactical = true) {
 }
 
 /** Clase efectiva: la elegida si el modo usa clases; si no, Caza. */
-export function shipClassFor(id, mode, tactical = true, specialization) {
+export function shipClassFor(id, mode, tactical = true, specialization, heavySpecialization) {
   const selected = classesActive(mode, tactical) ? sanitizeShipClass(id) : SHIP_CLASS_DEFAULT;
   if (selected === 'ligera' && specialization !== undefined) return LIGHT_SPECIALIZATIONS[sanitizeLightSpecialization(specialization)];
+  if (selected === 'pesada' && heavySpecialization !== undefined) return HEAVY_SPECIALIZATIONS[sanitizeHeavySpecialization(heavySpecialization)];
   return SHIP_CLASSES[selected];
 }
 
@@ -110,4 +111,13 @@ export const LIGHT_SPECIALIZATIONS = Object.freeze({
 
 export function sanitizeLightSpecialization(value) {
   return value === 'interceptora' ? value : 'acrobata';
+}
+
+// Heavy variants. The legacy profile remains available as a compatibility baseline.
+export const HEAVY_SPECIALIZATIONS = Object.freeze({
+  guardiana: Object.freeze({ ...SHIP_CLASSES.pesada, specialization: 'guardiana', specializationLabel: 'Guardiana', shield: Object.freeze({ ...PLASMA_SHIELD, duration: 3, cooldown: 6 }) }),
+  tanque: Object.freeze({ ...SHIP_CLASSES.pesada, specialization: 'tanque', specializationLabel: 'Tanque', hp: 160, speed: 0.80, shield: PLASMA_SHIELD }),
+});
+export function sanitizeHeavySpecialization(value) {
+  return value === 'tanque' ? 'tanque' : 'guardiana';
 }
