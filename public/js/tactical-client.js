@@ -396,6 +396,7 @@ export function parseTacticalPlayer(row) {
     parsed.abilityCd = Math.max(0, finite(row[14], 0));
     parsed.charge = clamp01(row[15]);
     if (row.length > 16) parsed.surrenderProgress = clamp01(row[16]);
+    if (Array.isArray(row[17]) && row[17].length === 2 && row[17].every(Number.isFinite)) parsed.dashCharges = row[17].map(v => Math.max(0, v));
   }
   return parsed;
 }
