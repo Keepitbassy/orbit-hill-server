@@ -185,7 +185,7 @@ export class Room {
       if (this.match.listTeam(chosen).length >= this.match.teamSize) this.match.removeBotFrom(chosen);
     }
 
-    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model, shipClass: client.shipClass });
+    const player = this.match.addPlayer(client.playerId, { name, bot: false, team: chosen, slot, model: client.model, shipClass: client.shipClass, lightSpecialization: client.lightSpecialization });
     if (player) {
       player.device = client.device ?? 'kb';
       player.assist = client.assist !== false;
@@ -568,6 +568,7 @@ export class Room {
           client.send({ t: 'error', code: 'class_locked', message: 'La clase se cambia en la sala o mientras esperas reaparecer.' });
         } else {
           client.shipClass = this.match.getPlayer(client.playerId).shipClass;
+          client.lightSpecialization = this.match.getPlayer(client.playerId).lightSpecialization;
         }
         return;
       }
