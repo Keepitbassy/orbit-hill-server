@@ -441,7 +441,7 @@ export class Renderer {
       this.drawBullets(ctx, view);
       this.drawTrails(ctx, view);
       this.drawDecoys(ctx, view);
-      this.drawSniperSights(ctx, view, opts.selfId, opts.isLocal);
+      this.drawSniperSights(ctx, view, opts.selfId, opts.isLocal, opts.hitFeedback);
       this.drawShips(ctx, view, opts);
       this.drawGuideSights(ctx, view, opts);
       this.drawLightning(ctx, view);
@@ -1965,7 +1965,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  drawSniperSights(ctx, view, selfId, isLocal = (id) => id === selfId) {
+  drawSniperSights(ctx, view, selfId, isLocal = (id) => id === selfId, hitFeedback = null) {
     const rocks = view.asteroids ?? [];
     const covers = view.covers ?? [];
     ctx.save();
@@ -2070,6 +2070,16 @@ export class Renderer {
       ctx.beginPath();
       ctx.arc(cx, cy, 2.2 * k, 0, TAU);
       ctx.fill();
+      if (self && hitFeedback) {
+        ctx.strokeStyle = hitFeedback.color;
+        ctx.lineWidth = 2.5 * k;
+        ctx.beginPath();
+        for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+          ctx.moveTo(cx + dx * R * 1.5, cy + dy * R * 1.5);
+          ctx.lineTo(cx + dx * R * 0.8, cy + dy * R * 0.8);
+        }
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
