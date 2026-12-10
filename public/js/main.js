@@ -3234,6 +3234,13 @@ function renderTacticalStatus(view) {
   const dash = dashState(info, state.dashCooldown * classOfId(state.selfId).dashCd);
   el.dashBar.style.width = `${clamp(dash.fraction * 100, 0, 100)}%`;
   el.dashNum.textContent = dash.text;
+  if (info.dashCharges && !dash.zero) {
+    const fractions = info.dashCharges.map(v => clamp(1 - v / dash.cooldown, 0, 1));
+    const ready = info.dashCharges.filter(v => v <= 0).length;
+    el.dashBar.style.width = '100%';
+    el.dashBar.style.background = `linear-gradient(to right, #7ef7c8 0% ${fractions[0]*48}%, #334155 ${fractions[0]*48}% 48%, transparent 48% 52%, #7ef7c8 52% ${52+fractions[1]*48}%, #334155 ${52+fractions[1]*48}% 100%)`;
+    el.dashNum.textContent = `${ready}/2`;
+  } else { el.dashBar.style.background = ''; }
 
   // Munición de humo y cooldown de rebote en pared (ambos del servidor).
   const ability = classOfId(state.selfId).ability;
