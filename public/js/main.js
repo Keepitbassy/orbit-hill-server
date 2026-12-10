@@ -1126,7 +1126,7 @@ function renderRespawnClass() {
   show(box, open);
   if (!open) return;
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
-  $('respawn-class-time').textContent = `REAPARECES EN ${Math.max(1, Math.ceil(me?.[11] ?? 1))}s`;
+  $('respawn-class-time').textContent = (me?.[11] ?? 1) > 0 ? `RESPAWN EN ${Math.ceil(me[11])}s` : 'LISTO · A REAPARECER';
   for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === (respawnDraft ?? state.shipClass));
   $('respawn-class-blurb').textContent = respawnPicker ? SHIP_CLASSES[respawnDraft].short + ' · A confirmar / B cancelar' : 'X: cambiar clase';
 }
@@ -2976,6 +2976,7 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
     if (!respawnPicker && pad.pressed.weapon) { openRespawnPicker(); }
     else if (respawnPicker && pad.pressed.back) { respawnPicker = false; respawnDraft = null; }
     else if (respawnPicker && pad.pressed.confirm) { confirmRespawnPicker(); }
+    else if (!respawnPicker && pad.pressed.confirm && (state.latest?.ps?.find(row => row[0] === state.selfId)?.[11] ?? 1) <= 0) { net.send({ t: 'respawn' }); }
     else if (respawnPicker && navLR !== 0 && navLR !== state.padClassNav) cycleRespawnClass(navLR);
     state.padClassNav = navLR;
     controller.suppressGameplay();
