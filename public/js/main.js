@@ -2044,6 +2044,8 @@ function reconcileOwnShot(ev) {
 }
 
 let lastConfirmedHitAt = -Infinity;
+let lastConfirmedBlockAt = -Infinity;
+let lastConfirmedDownAt = -Infinity;
 function handleEvents(snap) {
   const evs = snap.ev ?? [];
   // Oyente del sonido posicional: tu nave (o donde caíste / la cámara).
@@ -2054,7 +2056,7 @@ function handleEvents(snap) {
   for (const ev of evs) {
     switch (ev.k) {
       case 'start':
-        lastConfirmedHitAt = -Infinity;
+        lastConfirmedHitAt = lastConfirmedBlockAt = lastConfirmedDownAt = -Infinity;
         particles.clear();
         break;
       case 'go':
@@ -2094,6 +2096,10 @@ function handleEvents(snap) {
         break;
       case 'shield':
         sfx.shield(ev);
+        if (state.selfId != null && ev.by === state.selfId && ev.id !== state.selfId && !state.spectator && !couch.tv && performance.now() - lastConfirmedBlockAt >= 100) {
+          lastConfirmedBlockAt = performance.now();
+          sfx.tone({ type: 'triangle', from: 1700, to: 1100, dur: 0.08, gain: 0.045 });
+        }
         particles.ring(ev.x, ev.y, { radius: 30, color: '#7dd3fc', life: 0.45, size: 3 });
         break;
       case 'boom': {
@@ -2428,6 +2434,11 @@ function handleEvents(snap) {
       // ── LAB TÁCTICO: eventos opcionales (sin shake extra de cámara) ──
       case 'downed':
         sfx.hit(ev, ev.id === state.selfId);
+        if (state.selfId != null && ev.by === state.selfId && ev.id !== state.selfId && !state.spectator && !couch.tv && performance.now() - lastConfirmedDownAt >= 100) {
+          lastConfirmedDownAt = performance.now();
+          particles.ring(ev.x, ev.y, { radius: 32, color: '#fb7185', life: 0.35, size: 3 });
+          sfx.tone({ type: 'triangle', from: 650, to: 1300, dur: 0.13, gain: 0.06 });
+        }
         particles.ring(ev.x, ev.y, { radius: 46, color: TEAM_COLORS[ev.team] ?? '#ffffff', life: 0.6, size: 2 });
         particles.burst(ev.x, ev.y, 10, { color: '#ffd166', speed: 120, life: 0.5, size: 2.2 });
         if (ev.id === state.selfId) toast(`¡Derribado! ${downedStatusText({ downedRemaining: TACTICAL.downed.seconds })}`, 2600);
