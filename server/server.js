@@ -175,6 +175,7 @@ export function createGameServer(options = {}) {
     client.model = typeof msg.model === 'string' ? msg.model
       : msg.lite === true ? SHIP_MODELS[(clientSeq + 1) % SHIP_MODELS.length].id : null; // se sanea en addPlayer
     client.lightSpecialization = msg.lightSpecialization;
+    client.heavySpecialization = msg.heavySpecialization;
     client.shipClass = typeof msg.shipClass === 'string' ? msg.shipClass : null; // se sanea en addPlayer
     const team = TEAMS.includes(msg.team) ? msg.team : null;
     const mode = sanitizeMode(msg.mode) ?? MODE_DEFAULT;
@@ -244,6 +245,7 @@ export function createGameServer(options = {}) {
     client.model = typeof msg.model === 'string' ? msg.model
       : msg.lite === true ? SHIP_MODELS[(clientSeq + 1) % SHIP_MODELS.length].id : null; // se sanea en addPlayer
     client.lightSpecialization = msg.lightSpecialization;
+    client.heavySpecialization = msg.heavySpecialization;
     client.shipClass = typeof msg.shipClass === 'string' ? msg.shipClass : null; // se sanea en addPlayer
     const team = TEAMS.includes(msg.team) ? msg.team : null;
     // Gamepads de la pantalla TV: jugador normal, pero sin snapshots.
