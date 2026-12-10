@@ -260,7 +260,7 @@ export function resolveFlightIntent({
       brake: !pointer && (hold(keys, 'KeyS', 'ArrowDown') || touch?.brake === true),
       fire: (!sniperPad && a.fire) || (a.sniper && weapon === 'sniper' && tactical) || mouse?.fire === true || hold(keys, 'Space')
         || touch?.fire === true,
-      boost: !aim && (hold(keys, 'ShiftLeft', 'ShiftRight') || touch?.boost === true),
+      boost: !aim && (padInput?.boost === true || hold(keys, 'ShiftLeft', 'ShiftRight') || touch?.boost === true),
       dash: canDash && (a.dashReleased || dashKeys) ? (dashKeys || 1) : 0,
       ...(canDash && a.dashReleased && !dashKeys && Math.hypot(a.moveX, a.moveY) > 0.3 ? { dashX: a.moveX, dashY: a.moveY } : {}),
       smoke: tactical && smoke === true, bounce: tactical && bounce === true,
@@ -415,10 +415,14 @@ export function createActionLatch(names = FLANK_ACTIONS) {
 /** Pista compacta de controles en partida (mando o teclado+ratón). */
 export function flightHint({ padActive = false, tactical = false, downed = false, profile = 'citadel' } = {}) {
   if (downed) return 'DERRIBADO · un compañero debe mantener RESCATE (△/Y o F) a tu lado';
-  if (padActive && profile !== 'citadel') return 'LS mueve · RS ' + (profile === 'assteroids-aim' ? 'orienta' : 'gira') + ' · RT dispara · LT apunta · RB propulsa · LB esquiva · A humo · B rebote';
+  if (padActive && profile !== 'citadel') {
+    const controls = 'LS mueve · RS ' + (profile === 'assteroids-aim' ? 'orienta' : 'gira') +
+      ' · RT dispara · LT/R3 precisión · RB acelera · L3 boost';
+    return tactical ? controls + ' · LB esquiva · A habilidad · B rebote' : controls;
+  }
   if (!tactical) return padActive ? 'Mando · stick izq. gira · R2 acelera · R1 dispara' : 'Teclado · A/D giran · W acelera · Espacio dispara';
   return padActive
-    ? 'LT apunta · stick dcho. apunta · RT dispara · A/✕ rebote en cobertura · R3 humo · □ arma · △ rescate'
+    ? 'LT apunta · stick dcho. apunta · RT dispara · LB/B boost · A/✕ rebote · R3 habilidad · □ arma · △ rescate'
     : 'RMB apunta · LMB dispara · Q/E esquiva · G humo · Alt rebote · 1-4 armas · F rescate';
 }
 

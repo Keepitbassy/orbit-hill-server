@@ -11,7 +11,7 @@
 // Igual que el resto del cliente: solo se envían intenciones.
 
 import { Net } from './net.js';
-import { readPad, padFamily } from './gamepad.js';
+import { Controller, padFamily } from './gamepad.js';
 import { createDashLatch, resolveFlightIntent } from './citadel-client.js';
 import { sanitizeInputIntent, inputWireIntent } from './tactical-client.js';
 import qrcode from './vendor/qrcode.js';
@@ -74,7 +74,7 @@ export function drawQr(canvas, text, { dark = '#04060d', light = '#ffffff' } = {
 }
 
 // ─────────────────────────────────────────────── gamepads de la pantalla TV
-// Los mandos de la pantalla TV usan el perfil «Assteroids · Giro».
+// Los mandos de la pantalla TV usan el perfil «Doble stick · girar».
 const PAD_PROFILE = 'assteroids-turn';
 const WEAPON_CYCLE = ['auto', 'plasma', 'sniper', 'boomer'];
 const neutralWire = () => ({ rot: 0, thrust: false, brake: false, fire: false, boost: false, dash: 0, dashX: 0, dashY: 0, interact: false, smoke: false, bounce: false });
@@ -91,11 +91,12 @@ class PadPilot {
     this.seq = 0;
     this.lastSig = '';
     this.lastSentAt = 0;
-    this.prevButtons = {};
+    this.pad = null;
+    this.controller = new Controller(() => this.pad ? [this.pad] : []);
+    this.controller.setProfile(PAD_PROFILE);
     this.dash = createDashLatch();
     this.weapon = 'auto';
     this.aimAngle = 0;
-    this.prevThrust = false;
     this.mode = null;
     this.net = new Net({});
     this.net.on('open', () => this.net.send({ t: 'join', code, name: this.name, lite: true }));
@@ -114,46 +115,40 @@ class PadPilot {
   }
 
   /**
-   * Lee SU mando (por índice) con el perfil «Assteroids · Giro» y envía la
-   * intención si cambió o cada 100 ms. Misma resolución que el mando de un
-   * jugador normal (`resolveFlightIntent`): stick izquierdo mueve, stick
-   * derecho gira (muy lento mientras se apunta con LT/R3), RT dispara, LB
-   * propulsa y al soltarlo con dirección esquiva.
+   * Usa el mismo mando Doble stick que un piloto normal, con sus flancos y
+   * bloqueo de botones mantenidos al cerrar menús. Envía cambios o cada 100 ms.
    */
   update(pad, now, live) {
-    if (!this.net.connected || !this.id) return;
-    let wire = { seq: 0, ...neutralWire() };
-    if (live && pad) {
-      const s = readPad(pad, PAD_PROFILE);
-      if (s.supported && s.assteroids) {
-        const edge = (key) => !!s.buttons[key] && !this.prevButtons[key];
-        const tactical = this.tactical();
-        // Arma: cruceta ← auto, ↓ sniper, ↑ lanzador; □/X o → cicla.
-        if (edge('selectAuto')) this.weapon = 'auto';
-        if (edge('selectSniper')) this.weapon = 'sniper';
-        if (edge('selectBoomer')) this.weapon = 'boomer';
-        if (edge('weapon')) this.weapon = WEAPON_CYCLE[(WEAPON_CYCLE.indexOf(this.weapon) + 1) % WEAPON_CYCLE.length];
-        const a = s.assteroids;
-        a.dashReleased = this.prevThrust && !a.thrust && Math.hypot(a.moveX, a.moveY) > 0.3;
-        this.prevThrust = a.thrust;
-        const resolved = resolveFlightIntent({
-          pad: s,
-          tacticalProfile: tactical,
-          // Francotiradores es a ciegas (sin mira); la esquiva (barrel roll)
-          // existe en Francotiradores, Knockout y Stocks aunque no sean tácticos.
-          aimProfile: tactical,
-          dashProfile: tactical || ['asteroids', 'asteroids3', 'stocks'].includes(this.mode),
-          lastAimAngle: this.aimAngle,
-          weapon: this.weapon,
-          smoke: tactical && edge('smoke'),
-          bounce: tactical && edge('bounce'),
-        });
-        if (resolved.aiming || resolved.intent.flight === 'omni-aim') this.aimAngle = resolved.aimAngle;
-        this.prevButtons = s.buttons;
-        wire = sanitizeInputIntent(this.dash.sample(resolved.intent, a.dashReleased));
-      }
+    this.pad = pad;
+    const ready = this.net.connected && !!this.id;
+    if (!live || !ready) {
+      this.controller.suppressGameplay();
+      this.dash.clear();
     }
-    if (!live) wire = sanitizeInputIntent(this.dash.sample({ ...neutralWire() }));
+    const s = this.controller.poll(now);
+    if (!ready) return;
+    let wire = neutralWire();
+    if (live && s.supported && s.assteroids) {
+      const tactical = this.tactical();
+      // Arma: cruceta ← auto, ↓ rifle, ↑ lanzador; □/X o → cicla.
+      if (s.pressed.selectAuto) this.weapon = 'auto';
+      if (s.pressed.selectSniper) this.weapon = 'sniper';
+      if (s.pressed.selectBoomer) this.weapon = 'boomer';
+      if (s.pressed.weapon) this.weapon = WEAPON_CYCLE[(WEAPON_CYCLE.indexOf(this.weapon) + 1) % WEAPON_CYCLE.length];
+      const resolved = resolveFlightIntent({
+        pad: s,
+        tacticalProfile: tactical,
+        // Hay esquiva también en Francotiradores, Knockout y Stocks.
+        aimProfile: tactical,
+        dashProfile: tactical || ['asteroids', 'asteroids3', 'stocks'].includes(this.mode),
+        lastAimAngle: this.aimAngle,
+        weapon: this.weapon,
+        smoke: tactical && s.pressed.smoke === true,
+        bounce: tactical && s.pressed.bounce === true,
+      });
+      if (resolved.aiming || resolved.intent.flight === 'omni-aim') this.aimAngle = resolved.aimAngle;
+      wire = sanitizeInputIntent(this.dash.sample(resolved.intent, s.assteroids.dashReleased));
+    }
     // La TV predice la nave de este mando con la misma intención que se envía.
     this.intent = wire;
     const sig = JSON.stringify(wire);

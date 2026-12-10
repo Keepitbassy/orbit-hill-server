@@ -121,7 +121,7 @@ export function readPad(pad, profile = 'citadel') {
     aim: aiming, thrust: down(5), dashHeld: down(4),
     fire: state.v2.thrust, sniper: false, dashReleased: false,
   };
-  state.input = { rot: 0, thrust: down(5), brake: false, fire: state.v2.thrust, boost: false };
+  state.input = { rot: 0, thrust: down(5), brake: false, fire: state.v2.thrust, boost: down(10) };
   state.tactical = { weaponToggle: down(2) || down(15), interact: down(3), dash: 0 };
   state.buttons = {
     confirm: down(0), back: down(1), scoreboard: down(8), menu: down(9),

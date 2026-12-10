@@ -1391,6 +1391,7 @@ html.touch-mode.in-game .toast { top: calc(48px + var(--safe-top)); }
   html.touch-mode.in-game #hud { display: flex; }
   html.touch-mode.in-game .vital-bar { width: 40px; }
   html.touch-mode.in-game .vital-num { display: none; }
+  html.touch-mode.in-game #hp-num { display: inline; }
 }
 
 /* Vida y boost apilados (el HUD táctico los pone en rejilla de 2 columnas). */
@@ -1465,6 +1466,9 @@ html.tv-mode .share-row { display: none; }
   background: rgba(4, 10, 22, .78); backdrop-filter: blur(4px); pointer-events: auto;
 }
 .respawn-class.hidden { display: none; }
+@media (max-height: 480px) {
+  .respawn-class { top: 50%; transform: translate(-50%, -50%); max-height: calc(100% - 24px); overflow-y: auto; }
+}
 .rc-head { display: grid; justify-items: center; gap: 2px; }
 .rc-head b { letter-spacing: 3px; font-size: 15px; color: #fff; }
 .rc-head small { color: var(--dim); font-size: 11px; letter-spacing: 1px; }
@@ -1477,3 +1481,6 @@ html.tv-mode .share-row { display: none; }
 /* ── Cuenta atrás: los últimos segundos se aparta la presentación y se ve el
    mapa (con su propia cuenta "3 · PREPARADO" en el centro). ── */
 .intro.peek { animation: none; opacity: 0; transition: opacity .45s ease; }
+
+/* Mapa ilustrado de controles, plegado en la ayuda. */
+.gamepad-diagram img { display: block; width: 100%; height: auto; margin-top: 8px; }

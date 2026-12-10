@@ -2346,11 +2346,11 @@ export class Renderer {
       const nx = p.x + Math.cos(p.angle) * nose;
       const ny = p.y + Math.sin(p.angle) * nose;
       const buster = p.chargeKind === 'buster';
-      // Cañón: amarillo con la bola mediana, color de equipo con la grande
-      // (como el Mega Buster); parpadea al estar lista.
+      // Cañón: amarillo con la bola mediana, color de equipo con la grande.
+      // Parpadea cuando la bola está lista.
       const teamColor = TEAM_COLORS[p.team] ?? '#9ff0ff';
-      const lvl2 = buster && c >= 1;
-      const color = buster ? (lvl2 ? teamColor : c >= 0.55 / 1.4 ? '#ffe066' : '#ffffff') : teamColor;
+      const lvl2 = buster && p.busterStage === 2;
+      const color = buster ? (lvl2 ? teamColor : p.busterStage === 1 ? '#ffe066' : '#ffffff') : teamColor;
       ctx.save();
       ctx.shadowColor = color;
       ctx.shadowBlur = 10 + c * 18;
@@ -2373,8 +2373,8 @@ export class Renderer {
         }
       }
       const laserAngle = p.guideAngle === undefined ? p.angle : p.guideAngle;
-      if (isSelf && !buster && Number.isFinite(laserAngle)) {
-        const len = 420 + (1350 - 420) * c; // = CHARGE_LASER.len
+      if (isSelf && Number.isFinite(p.laserGuideRange) && Number.isFinite(laserAngle)) {
+        const len = p.laserGuideRange;
         ctx.shadowBlur = 0;
         ctx.globalAlpha = 0.22 + c * 0.25;
         ctx.strokeStyle = color;

@@ -570,10 +570,10 @@ export function weaponHudRows(player) {
   });
 }
 
-/** Chip de cargas de humo: '2' con reserva, '0' agotado. */
-export function smokeRail(player) {
-  const ammo = Math.min(count(player?.smokeAmmo), AMMO_MAX.smoke);
-  return { ammo, max: AMMO_MAX.smoke, text: `${ammo}/${AMMO_MAX.smoke}` };
+/** Chip de cargas de humo con la capacidad efectiva de la clase. */
+export function smokeRail(player, max = AMMO_MAX.smoke) {
+  const ammo = Math.min(count(player?.smokeAmmo), max);
+  return { ammo, max, text: `${ammo}/${max}` };
 }
 
 /** Estado de puntería estable: 0..1 según `aimCharge01` del servidor. */

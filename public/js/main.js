@@ -33,7 +33,7 @@ import { SHIP_MODELS } from '/shared/ships.js';
 import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
 import { modelTag } from './ship-models.js';
 import { BATTLEFIELDS, coverContact, inFog, pushOutOfGlass, sniperMap, SNIPER_FOG } from '/shared/battlefield.js';
-import { BUSTER, CHARGE_LASER, SHIP_CLASSES, SHIP_CLASS_IDS, busterLevel, classesActive, sanitizeShipClass, sanitizeLightSpecialization, sanitizeHeavySpecialization, shipClassFor } from '/shared/classes.js';
+import { busterLevel, busterSnapshotLevel, classesActive, laserRange, sanitizeShipClass, sanitizeLightSpecialization, sanitizeHeavySpecialization, sanitizeLaserSpecialization, sanitizeSupportSpecialization, sanitizeCannonSpecialization, sanitizeFighterSpecialization, shipClassFor } from '/shared/classes.js';
 
 const ABILITY_LABEL = { plasma: 'ESCUDO', pulse: 'PULSO', smoke: 'HUMO' };
 import { sanitizeName, sanitizeRoomCode, modeInfo, listModes } from '/shared/rules.js';
@@ -180,6 +180,7 @@ const el = {
   bounceNum: $('bounce-num'),
   aimVital: $('aim-vital'),
   aimNum: $('aim-num'),
+  touchFire: $('touch-fire'),
   padPrompt: $('pad-prompt'),
   mapChip: $('map-chip'),
   modelPicker: $('model-picker'),
@@ -990,6 +991,10 @@ const state = {
   model: loadModelChoice(),                     // cosmético propio (create/join/input)
   lightSpecialization: loadLightSpecialization(),
   heavySpecialization: loadHeavySpecialization(),
+  laserSpecialization: loadLaserSpecialization(),
+  supportSpecialization: loadSupportSpecialization(),
+  cannonSpecialization: loadCannonSpecialization(),
+  fighterSpecialization: loadFighterSpecialization(),
   shipClass: loadClassChoice(),                 // clase de nave (Rey de la colina / Equipos)
   aiming: false,                                // intención de apuntado vigente
   aimAngle: 0,                                  // último ángulo apuntado (stick neutro)
@@ -1085,11 +1090,16 @@ function loadClassChoice() {
 
 /** Clase efectiva de un piloto (Caza fuera de los modos con clases). */
 function classOfId(id) {
-  const chosen = id === state.selfId ? state.shipClass : state.roster.get(id)?.shipClass;
-  return shipClassFor(chosen, state.mode, state.tactical === true || !state.latest, id === state.selfId ? state.lightSpecialization : state.roster.get(id)?.lightSpecialization ?? 'acrobata', id === state.selfId ? state.heavySpecialization : state.roster.get(id)?.heavySpecialization ?? 'guardiana');
+  const selection = state.roster.get(id) ?? (id === state.selfId ? state : null);
+  return classForSelection(selection, state.tactical === true || !state.latest);
 }
 
-/** Elegir clase en la sala: se guarda y se avisa al servidor. */
+function classForSelection(selection, tactical = true) {
+  return shipClassFor(selection?.shipClass, state.mode, tactical,
+    selection?.lightSpecialization ?? 'acrobata', selection?.heavySpecialization ?? 'guardiana', selection?.laserSpecialization,
+    selection?.supportSpecialization, selection?.cannonSpecialization, selection?.fighterSpecialization);
+}
+
 function loadLightSpecialization() {
   try { return sanitizeLightSpecialization(localStorage.getItem('orbit-hill-light-specialization')); } catch { return 'acrobata'; }
 }
@@ -1097,20 +1107,88 @@ function loadLightSpecialization() {
 function loadHeavySpecialization() {
   try { return sanitizeHeavySpecialization(localStorage.getItem('orbit-hill-heavy-specialization')); } catch { return 'guardiana'; }
 }
-function chooseShipClass(id, specialization) {
-  if (state.screen === 'playing' && !respawnClassOpen()) return;
-  state.shipClass = sanitizeShipClass(id);
-  if (state.shipClass === 'ligera' && specialization !== undefined) state.lightSpecialization = sanitizeLightSpecialization(specialization);
-  if (state.shipClass === 'pesada' && specialization !== undefined) state.heavySpecialization = sanitizeHeavySpecialization(specialization);
-  try { localStorage.setItem('orbit-hill-class', state.shipClass); localStorage.setItem('orbit-hill-light-specialization', state.lightSpecialization); localStorage.setItem('orbit-hill-heavy-specialization', state.heavySpecialization); } catch { /* sin almacenamiento */ }
-  if (state.code) net.send({ t: 'class', shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization });
-  renderClassPicker();
+function loadLaserSpecialization() {
+  try { return sanitizeLaserSpecialization(localStorage.getItem('orbit-hill-laser-specialization')); } catch { return 'precision'; }
+}
+
+function loadSupportSpecialization() {
+  try { return sanitizeSupportSpecialization(localStorage.getItem('orbit-hill-support-specialization')); } catch { return 'sanadora'; }
+}
+
+function loadCannonSpecialization() {
+  try { return sanitizeCannonSpecialization(localStorage.getItem('orbit-hill-cannon-specialization')); } catch { return 'perforante'; }
+}
+
+function loadFighterSpecialization() {
+  try { return sanitizeFighterSpecialization(localStorage.getItem('orbit-hill-fighter-specialization')); } catch { return 'equilibrada'; }
+}
+
+function shipClassChoice() {
+  return {
+    shipClass: state.shipClass,
+    lightSpecialization: state.lightSpecialization,
+    heavySpecialization: state.heavySpecialization,
+    laserSpecialization: state.laserSpecialization,
+    supportSpecialization: state.supportSpecialization,
+    cannonSpecialization: state.cannonSpecialization,
+    fighterSpecialization: state.fighterSpecialization,
+  };
+}
+
+const SPECIALIZATION_FIELD = Object.freeze({
+  caza: 'fighterSpecialization',
+  pesada: 'heavySpecialization',
+  ligera: 'lightSpecialization',
+  francotiradora: 'laserSpecialization',
+  soporte: 'supportSpecialization',
+  canon: 'cannonSpecialization',
+});
+
+function classSelection(shipClass, specialization) {
+  return { shipClass, [SPECIALIZATION_FIELD[shipClass]]: specialization };
+}
+
+function chooseShipClass(shipClass, specialization) {
+  if (!state.code || (state.screen !== 'lobby' && !respawnClassOpen())) return;
+  net.send({ t: 'class', ...classSelection(shipClass, specialization) });
+}
+
+function persistConfirmedClass(player) {
+  const shipClass = sanitizeShipClass(player.shipClass);
+  const light = sanitizeLightSpecialization(player.lightSpecialization);
+  const heavy = sanitizeHeavySpecialization(player.heavySpecialization);
+  const laser = sanitizeLaserSpecialization(player.laserSpecialization);
+  const support = sanitizeSupportSpecialization(player.supportSpecialization);
+  const cannon = sanitizeCannonSpecialization(player.cannonSpecialization);
+  const fighter = sanitizeFighterSpecialization(player.fighterSpecialization);
+  if (shipClass === state.shipClass && light === state.lightSpecialization &&
+      heavy === state.heavySpecialization && laser === state.laserSpecialization &&
+      support === state.supportSpecialization && cannon === state.cannonSpecialization &&
+      fighter === state.fighterSpecialization) return;
+  state.shipClass = shipClass;
+  state.lightSpecialization = light;
+  state.heavySpecialization = heavy;
+  state.laserSpecialization = laser;
+  state.supportSpecialization = support;
+  state.cannonSpecialization = cannon;
+  state.fighterSpecialization = fighter;
+  try {
+    localStorage.setItem('orbit-hill-class', shipClass);
+    localStorage.setItem('orbit-hill-light-specialization', light);
+    localStorage.setItem('orbit-hill-heavy-specialization', heavy);
+    localStorage.setItem('orbit-hill-laser-specialization', laser);
+    localStorage.setItem('orbit-hill-support-specialization', support);
+    localStorage.setItem('orbit-hill-cannon-specialization', cannon);
+    localStorage.setItem('orbit-hill-fighter-specialization', fighter);
+  } catch { /* sin almacenamiento */ }
 }
 
 /** ¿Está abierto el cambio de clase de la reaparición? (muerto, sin derribo). */
 let respawnPicker = false;
 let respawnDraft = null;
-let respawnSpecialization = 'acrobata';
+let respawnSpecialization;
+const respawnClassButtons = [...document.querySelectorAll('#respawn-choices [data-class]')];
+
 function respawnClassEligible() {
   if (state.screen !== 'playing' || state.phase !== 'playing' || state.spectator || couch.tv) return false;
   if (!classesActive(state.mode, true) || !state.tactical) return false;
@@ -1122,13 +1200,18 @@ function respawnClassEligible() {
 
 function respawnClassOpen() { return respawnPicker && respawnClassEligible(); }
 function cycleRespawnClass(dir) {
-  const choices = SHIP_CLASS_IDS.flatMap(id => id === 'ligera' ? ['acrobata', 'interceptora'] : id === 'pesada' ? ['guardiana', 'tanque'] : [id]);
-  const current = ['ligera', 'pesada'].includes(respawnDraft) ? respawnSpecialization : respawnDraft;
-  const next = choices[(choices.indexOf(current) + dir + choices.length) % choices.length];
-  respawnDraft = ['acrobata', 'interceptora'].includes(next) ? 'ligera' : ['guardiana', 'tanque'].includes(next) ? 'pesada' : next;
-  if (['ligera', 'pesada'].includes(respawnDraft)) respawnSpecialization = next;
+  const current = respawnClassButtons.findIndex(({ dataset }) =>
+    dataset.class === respawnDraft && dataset.specialization === respawnSpecialization);
+  const next = respawnClassButtons[(current + dir + respawnClassButtons.length) % respawnClassButtons.length];
+  respawnDraft = next.dataset.class;
+  respawnSpecialization = next.dataset.specialization;
 }
-function openRespawnPicker() { respawnDraft = state.shipClass; respawnSpecialization = state.shipClass === 'pesada' ? state.heavySpecialization : state.lightSpecialization; respawnPicker = true; }
+function openRespawnPicker() {
+  const cls = classOfId(state.selfId);
+  respawnDraft = cls.id;
+  respawnSpecialization = cls.specialization;
+  respawnPicker = true;
+}
 function cancelRespawnPicker() { respawnPicker = false; respawnDraft = null; }
 function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft, respawnSpecialization); cancelRespawnPicker(); }
 function requestManualRespawn() {
@@ -1140,18 +1223,25 @@ function requestManualRespawn() {
 function renderRespawnClass() {
   const box = $('respawn-class');
   if (!box) return;
-  if (!respawnClassEligible()) { respawnPicker = false; respawnDraft = null; }
   const open = respawnClassEligible();
   show(box, open);
-  if (!open) return;
+  if (!open) { cancelRespawnPicker(); return; }
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
   $('respawn-class-time').textContent = (me?.[11] ?? 1) > 0 ? `RESPAWN EN ${Math.ceil(me[11])}s` : 'LISTO · A REAPARECER';
   show($('respawn-actions'), !respawnPicker);
   show($('respawn-choices'), respawnPicker);
   show($('respawn-confirm-actions'), respawnPicker);
   $('respawn-go').disabled = (me?.[11] ?? 1) > 0;
-  for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === (respawnDraft ?? state.shipClass) && (!btn.dataset.specialization || btn.dataset.specialization === respawnSpecialization));
-  $('respawn-class-blurb').textContent = respawnPicker ? (respawnDraft === 'ligera' ? (respawnSpecialization === 'interceptora' ? 'Interceptora' : 'Acróbata') : respawnDraft === 'pesada' ? (respawnSpecialization === 'tanque' ? 'Tanque' : 'Guardiana') : SHIP_CLASSES[respawnDraft].short) + ' · A confirmar / B cancelar' : 'X: cambiar clase';
+  const blurb = $('respawn-class-blurb');
+  if (!respawnPicker) { blurb.textContent = 'X: cambiar clase'; return; }
+  for (const btn of respawnClassButtons) {
+    const active = btn.dataset.class === respawnDraft && btn.dataset.specialization === respawnSpecialization;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  const cls = classForSelection(classSelection(respawnDraft, respawnSpecialization));
+  const description = cls.id === 'ligera' ? cls.specializationLabel : cls.blurb;
+  blurb.textContent = `${description} · A confirmar / B cancelar`;
 }
 
 /** Selector de clase en la sala (solo en los modos que usan clases). */
@@ -1161,12 +1251,14 @@ function renderClassPicker() {
   const on = classesActive(state.mode, true) && !couch.tv && !state.spectator;
   show(row, on);
   if (!on) return;
+  const cls = classForSelection(state);
   for (const btn of row.querySelectorAll('[data-class]')) {
-    btn.classList.toggle('active', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === (state.shipClass === 'pesada' ? state.heavySpecialization : state.lightSpecialization))));
-    btn.setAttribute('aria-pressed', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === (state.shipClass === 'pesada' ? state.heavySpecialization : state.lightSpecialization))) ? 'true' : 'false');
+    const active = btn.dataset.class === cls.id && btn.dataset.specialization === cls.specialization;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
   }
   const blurb = $('class-blurb');
-  if (blurb) blurb.textContent = shipClassFor(state.shipClass, state.mode, true, state.lightSpecialization, state.heavySpecialization).blurb;
+  if (blurb) blurb.textContent = cls.blurb;
 }
 
 function playerName(id) {
@@ -1430,6 +1522,8 @@ function renderHelpMode() {
 function applyRoster(msg) {
   state.lastRoster = msg;
   state.roster = new Map(msg.players.map((p) => [p.id, p]));
+  const self = state.roster.get(state.selfId);
+  if (self) persistConfirmedClass(self);
   state.host = msg.host;
   state.phase = msg.phase;
   if (net.debugEnabled) debugMatchContext();
@@ -1529,7 +1623,11 @@ function renderLobbyTeams(msg) {
         if (p.id === msg.host) tags.push('<span class="tag-pill host">ANFITRIÓN</span>');
         if (p.id === state.selfId) tags.push('<span class="tag-pill me">TÚ</span>');
         if (p.bot) tags.push('<span class="tag-pill bot">BOT</span>');
-        if (classesActive(msg.mode ?? state.mode, true)) tags.push(`<span class="tag-pill cls cls-${sanitizeShipClass(p.shipClass)}">${SHIP_CLASSES[sanitizeShipClass(p.shipClass)].label.toUpperCase()}</span>`);
+        if (classesActive(state.mode, true)) {
+          const cls = classForSelection(p);
+          const label = cls.id === 'ligera' ? cls.label : cls.specializationLabel ?? cls.label;
+          tags.push(`<span class="tag-pill cls cls-${cls.id}">${label.toUpperCase()}</span>`);
+        }
         div.innerHTML = `<span class="nm">${escapeHtml(p.name)}</span><span class="tags">${tags.join('')}</span>`;
       } else {
         div.innerHTML = '<span class="nm">puesto libre</span>';
@@ -1768,7 +1866,7 @@ net.on('open', () => {
   if (state.reconnectCode) {
     const code = state.reconnectCode;
     state.reconnectCode = null;
-    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization, spectate: couch.tv || undefined, dev: inputDevice() });
+    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, ...shipClassChoice(), spectate: couch.tv || undefined, dev: inputDevice() });
     return;
   }
   if (pendingAction) {
@@ -2777,13 +2875,11 @@ function autofireFilter(fingers) {
   // instante de la reaparición, antes de que el celular sepa que está protegido.
   const waiting = !me || (me[8] & FLAG.ALIVE) === 0 || (me[8] & FLAG.PROTECTED) !== 0;
   if (limitedAmmo || waiting) return { ...fingers, fire: false };
-  // Con AUTO, las clases que cargan sueltan solas al llegar al máximo (si no,
-  // el Cañón se quedaría cargado para siempre): un cuadro sin disparo.
-  const cls = classOfId(state.selfId);
-  if (state.weapon === 'auto' && (cls.buster || cls.charge)) {
-    const full = cls.buster ? BUSTER.levels[1] + 0.05 : CHARGE_LASER.max + 0.05;
-    if ((state.chargeHold ?? 0) >= full) return { ...fingers, fire: false };
-  }
+  // AUTO suelta la bola cuando el servidor confirma carga completa. Mantiene
+  // el disparo suelto hasta ver la carga vacía, incluso si se pierde un frame.
+  const chaosMixed = state.chaosMix && CHAOS_MIX_MODES.includes(state.mode);
+  if (state.weapon === 'auto' && !chaosMixed && classOfId(state.selfId).buster &&
+      state.selfTac?.charge === 1) return { ...fingers, fire: false };
   return fingers;
 }
 
@@ -3005,7 +3101,7 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
   const navLR = pad.nav === 'left' ? -1 : pad.nav === 'right' ? 1 : 0;
   if (respawnClassEligible()) {
     if (!respawnPicker && pad.pressed.classMenu) { openRespawnPicker(); }
-    else if (respawnPicker && pad.pressed.back) { respawnPicker = false; respawnDraft = null; }
+    else if (respawnPicker && pad.pressed.back) { cancelRespawnPicker(); }
     else if (respawnPicker && pad.pressed.confirm) { confirmRespawnPicker(); }
     else if (!respawnPicker && pad.pressed.confirm) { requestManualRespawn(); }
     else if (respawnPicker && navLR !== 0 && navLR !== state.padClassNav) cycleRespawnClass(navLR);
@@ -3149,7 +3245,7 @@ function requestSmoke() {
   }
   const charges = state.selfTac?.smokeAmmo ?? 0;
   if (!state.tactical || charges <= 0) {
-    toast('Sin humo · 2 cargas por vida', 1600);
+    toast('Sin cargas de humo', 1600);
     return;
   }
   state.requestSmoke = true;
@@ -3233,8 +3329,14 @@ function renderTacticalUi() {
     el.bounceBar.style.width = '0%';
     el.bounceNum.textContent = '—';
     el.aimNum.textContent = '—';
+    renderTouchShot();
   }
   renderWeaponUi();
+}
+
+function renderTouchShot(text = 'DISPARO', label = 'Disparar') {
+  if (el.touchFire.textContent !== text) el.touchFire.textContent = text;
+  if (el.touchFire.getAttribute('aria-label') !== label) el.touchFire.setAttribute('aria-label', label);
 }
 
 /** Estado del HUD táctico a partir de la vista (arma, esquiva, derribo/rescate). */
@@ -3243,6 +3345,7 @@ function renderTacticalStatus(view) {
   const me = view?.players.find((p) => p.id === state.selfId);
   if (!me) return;
   const info = tacticalOf(state.tac, state.selfId);
+  const cls = classOfId(state.selfId);
 
   // Cooldown de esquiva AUTORITATIVO (el del servidor, no invención local).
   // Con 0 (sala de prueba) la barra queda al 100 % y se anuncia SIN ESPERA.
@@ -3258,40 +3361,46 @@ function renderTacticalStatus(view) {
   } else { el.dashBar.style.background = ''; }
 
   // Munición de humo y cooldown de rebote en pared (ambos del servidor).
-  const ability = classOfId(state.selfId).ability;
-  if (ability !== 'smoke') {
-    // Pesada (escudo) y Soporte (pulso) usan el botón del humo para su habilidad.
-    const cd = info?.abilityCd ?? 0;
-    el.smokeNum.textContent = cd > 0 ? `${cd.toFixed(1)}s` : 'LISTO';
-    el.smokeNum.classList.toggle('low', cd > 0);
-  } else {
-    const smoke = smokeRail(info);
-    el.smokeNum.textContent = smoke.text;
-    el.smokeNum.classList.toggle('low', smoke.ammo <= 0);
-  }
+  const ability = cls.ability;
+  const cd = info?.abilityCd ?? 0;
+  const cooling = ability !== 'smoke' && cd > 0;
+  const cooldownText = cooling ? `${Math.max(0.1, cd).toFixed(1)}s` : '';
+  const smoke = ability === 'smoke' ? smokeRail(info, cls.smokeCapacity) : null;
+  // Pesada y Soporte muestran su recarga en el mismo espacio del humo.
+  el.smokeNum.textContent = smoke?.text ?? (cooldownText || 'LISTO');
+  el.smokeNum.classList.toggle('low', smoke ? smoke.ammo <= 0 : cooling);
   const abilityLabel = ABILITY_LABEL[ability] ?? 'HUMO';
   const smokeLabel = el.smokeVital?.querySelector('.vital-label');
   if (smokeLabel && smokeLabel.textContent !== abilityLabel) smokeLabel.textContent = abilityLabel;
-  const touchSmoke = $('touch-smoke');
-  if (touchSmoke && touchSmoke.textContent !== abilityLabel) touchSmoke.textContent = abilityLabel;
+  const touchSmokeLabel = $('touch-smoke-label');
+  if (touchSmokeLabel.textContent !== abilityLabel) {
+    touchSmokeLabel.textContent = abilityLabel;
+    $('touch-smoke').setAttribute('aria-label', ability === 'smoke' ? 'Lanzar humo' : `Activar ${abilityLabel.toLowerCase()}`);
+  }
+  const touchAbilityDetail = $('touch-ability-detail');
+  const abilityDetail = smoke?.text ?? cooldownText;
+  if (touchAbilityDetail.textContent !== abilityDetail) touchAbilityDetail.textContent = abilityDetail;
   const bounce = bounceState(info);
   el.bounceBar.style.width = `${(bounce.fraction * 100).toFixed(0)}%`;
   el.bounceNum.textContent = bounce.text;
 
-  // Puntería: la carga también la manda el servidor (índice 12 de su fila).
+  // El servidor publica tanto la puntería como la carga de las armas de clase.
   const aim = aimState(info);
-  if (classOfId(state.selfId).buster && state.weapon === 'auto') {
-    // Cañón: nivel de la bola de energía cargada.
-    const c = info?.charge ?? 0;
-    const lvl = c >= 1 ? 2 : c >= BUSTER.levels[0] / BUSTER.levels[1] ? 1 : 0;
-    el.aimNum.textContent = lvl === 2 ? 'BOLA MÁX' : lvl === 1 ? 'BOLA 1' : c > 0 ? 'CARGANDO' : 'CAÑÓN';
-    el.aimVital.classList.toggle('steady', lvl === 2);
-  } else if (classOfId(state.selfId).charge && state.weapon === 'auto') {
-    // Francotiradora: el espacio de PUNTERÍA muestra la carga del láser.
-    const c = info?.charge ?? 0;
-    el.aimNum.textContent = c > 0 ? `CARGA ${Math.round(c * 100)}%` : 'LÁSER';
-    el.aimVital.classList.toggle('steady', c >= 1);
+  const baseEquipped = info.weapon === 'auto' && !(state.chaosMix && CHAOS_MIX_MODES.includes(state.mode));
+  if (cls.buster && baseEquipped) {
+    const c = me.alive ? info.charge : 0;
+    const level = busterSnapshotLevel(c, cls.buster);
+    const text = level === 2 ? 'BOLA MÁX' : level === 1 ? 'BOLA 1' : c > 0 ? 'CARGANDO' : 'CAÑÓN';
+    el.aimNum.textContent = text;
+    el.aimVital.classList.toggle('steady', level === 2);
+    renderTouchShot(text, 'Cargar y disparar bola de energía');
+  } else if (cls.laser && baseEquipped) {
+    const laserCharge = me.alive && me.charging ? `${Math.round(info.charge * 100)}%` : '';
+    el.aimNum.textContent = laserCharge ? `CARGA ${laserCharge}` : 'LÁSER';
+    el.aimVital.classList.toggle('steady', info.charge >= 1);
+    renderTouchShot(laserCharge ? `LÁSER ${laserCharge}` : 'LÁSER', 'Cargar y disparar láser');
   } else {
+    renderTouchShot();
     el.aimNum.textContent = aim.on ? (aim.steady ? 'FIJA' : `${Math.round(aim.charge * 100)}%`) : '—';
     el.aimVital.classList.toggle('steady', aim.steady);
   }
@@ -3392,6 +3501,7 @@ function buildView(now, input = state.frameInput) {
     const [x, y] = lerpPos(pA[2], pA[3], pB[2], pB[3], t, world);
     const meta = state.roster.get(pB[0]);
     const tac = tacticalOf(tactical, pB[0]);
+    const cls = classOfId(pB[0]);
     players.push({
       id: pB[0],
       team: pB[1],
@@ -3411,9 +3521,11 @@ function buildView(now, input = state.frameInput) {
       revealed: (pB[8] & FLAG.REVEALED) !== 0,
       plasma: (pB[8] & FLAG.PLASMA) !== 0,
       charging: (pB[8] & FLAG.CHARGING) !== 0,
-      charge01: (pB[8] & FLAG.CHARGING) !== 0 ? state.tac?.players?.get(pB[0])?.charge ?? 0 : 0,
-      chargeKind: classOfId(pB[0]).buster ? 'buster' : 'laser',
-      classLook: classOfId(pB[0]).look,
+      charge01: tac.charge,
+      chargeKind: cls.buster ? 'buster' : 'laser',
+      busterStage: cls.buster ? busterSnapshotLevel(tac.charge, cls.buster) : 0,
+      laserGuideRange: cls.laser && laserRange(cls.laser, tac.charge),
+      classLook: cls.look,
       boostCd: pB[9],
       kills: pB[12],
       deaths: pB[13],
@@ -3764,9 +3876,10 @@ function predictPadPilot(pilot, serverP, dt) {
   }
   const pc = pilot.pc;
   const pred = pc.pred;
+  const padCls = classOfId(serverP.id);
   if (input.boost && !input.aim && pc.boostTimer <= 0 && pc.boostCd <= 0) {
     pc.boostTimer = SHIP.boostDuration;
-    pc.boostCd = SHIP.boostCooldown;
+    pc.boostCd = padCls.boostCooldown ?? SHIP.boostCooldown;
   }
   pred.boostTimer = pc.boostTimer;
   const serverSpeed = Math.hypot(serverP.vx, serverP.vy);
@@ -3781,7 +3894,6 @@ function predictPadPilot(pilot, serverP, dt) {
   const bfRow = (state.latest?.bf ?? []).find((b) => b[0] === serverP.id);
   const buffs = Object.fromEntries(BUFF_KEYS.map((k, i) => [k, bfRow?.[i + 1] ?? 0]));
   pred.speedBoost = ((buffs.overdrive ?? 0) > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(buffs);
-  const padCls = classOfId(serverP.id);
   pred.classTurn = padCls.turn;
   pred.classSpeed = padCls.speed;
   const flown = (buffs.inverted ?? 0) > 0
@@ -3841,13 +3953,14 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   }
 
   const pred = state.pred;
+  const myCls = classOfId(state.selfId);
   pred.boostTimer = state.predBoostTimer;
 
   if (input.boost && !input.aim && state.predBoostTimer <= 0 && state.predBoostCd <= 0) {
     // El servidor no da boost mientras se apunta (LT/RMB): predecirlo igual
     // que él evita la sacudida de velocidad al apuntar con Shift mantenido.
     state.predBoostTimer = SHIP.boostDuration;
-    state.predBoostCd = SHIP.boostCooldown;
+    state.predBoostCd = myCls.boostCooldown ?? SHIP.boostCooldown;
     sfx.boost();
   }
   pred.boostTimer = state.predBoostTimer;
@@ -3862,10 +3975,9 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   // mini, estrella, ascensión): sin esto la nave daría tirones al acelerar.
   pred.speedBoost = ((state.buffs.overdrive ?? 0) > 0 ? POWERUP.overdriveFactor : 1) * mayhemSpeed(state.buffs);
   // Clase de nave: giro y velocidad igual que el servidor.
-  const myCls = classOfId(state.selfId);
   pred.classTurn = myCls.turn;
-  const charging = myCls.charge && state.weapon === 'auto' && !(state.chaosMix && CHAOS_MIX_MODES.includes(state.mode)) && input.fire === true;
-  pred.classSpeed = myCls.speed * (charging ? CHARGE_LASER.slow : 1);
+  const charging = myCls.laser && state.weapon === 'auto' && !(state.chaosMix && CHAOS_MIX_MODES.includes(state.mode)) && input.fire === true;
+  pred.classSpeed = myCls.speed * (charging ? myCls.laser.slow : 1);
   // Knockout: si el servidor dice que la nave va LANZADA (por encima del tope),
   // la predicción abre el mismo tope y adopta el golpe de inmediato.
   const serverSpeed = Math.hypot(serverMe.vx, serverMe.vy);
@@ -3900,30 +4012,29 @@ function predictSelf(serverMe, now, input = state.frameInput) {
   // y como dispara de verdad — rápido, triple, láser, rebote, etc.
   const shot = autoShotProfile(state.buffs);
   const rateUp = state.mode === 'arcade' ? 1 - 0.15 * (myUpgrades().rate ?? 0) : 1;
-  const myClass = classOfId(state.selfId);
   const fireCd = duel ? ARSENAL.sniper.cooldown : state.mode === 'asteroids3' ? Math.max(KNOCKOUT.cooldown, shot.cooldown) : (weapon === 'plasma' ? TACTICAL.shotgun.cooldown * (state.buffs.rapid > 0 ? TACTICAL.shotgun.rapidFactor : 1)
     : weapon === 'auto' ? shot.cooldown
-    : Number(weaponInfo(weapon).cadence) || BULLET.cooldown) * rateUp * (weapon === 'auto' ? myClass.fireCd : 1);
+    : Number(weaponInfo(weapon).cadence) || BULLET.cooldown) * rateUp * (weapon === 'auto' ? myCls.fireCd : 1);
   // Clases que cargan: mantener NO es disparar en ráfaga. La Francotiradora
   // solo dispara al soltar (lo hace sonar el servidor); el Cañón suelta una
   // bala pequeña al PULSAR y la bola al soltar (también del servidor).
   const chaosMixed = state.chaosMix && CHAOS_MIX_MODES.includes(state.mode);
-  const chargeKind = weapon === 'auto' && !chaosMixed && state.tactical ? (myClass.charge ? 'laser' : myClass.buster ? 'buster' : null) : null;
+  const chargeKind = weapon === 'auto' && !chaosMixed && state.tactical ? (myCls.laser ? 'laser' : myCls.buster ? 'buster' : null) : null;
   const pressed = input.fire === true && !state.prevFireHeld;
   state.prevFireHeld = input.fire === true;
   // Zumbido de carga (solo la propia nave): sube de tono hasta el máximo.
   if (chargeKind && input.fire === true && state.phase === 'playing') {
     state.chargeHold = (state.chargeHold ?? 0) + dt;
     // El láser se dispara solo al máximo y vuelve a cargar tras su recarga.
-    if (chargeKind === 'laser' && state.chargeHold >= CHARGE_LASER.max) state.chargeHold = -CHARGE_LASER.recover;
-    const full = chargeKind === 'laser' ? CHARGE_LASER.max : BUSTER.levels[1];
-    const start = chargeKind === 'laser' ? 0 : BUSTER.glowAfter;
+    const full = chargeKind === 'laser' ? myCls.laser.max : myCls.buster.levels[1];
+    if (chargeKind === 'laser' && state.chargeHold >= full) state.chargeHold = -myCls.laser.recover;
+    const start = chargeKind === 'laser' ? 0 : myCls.buster.glowAfter;
     if (state.chargeHold > start) {
       const level = Math.min(1, (state.chargeHold - start) / (full - start));
       const step = level >= 1 ? 0.16 : 0.09;
       if ((state.chargeSfxAt ?? 0) + step * 1000 <= performance.now()) {
         state.chargeSfxAt = performance.now();
-        sfx.charge(level, chargeKind === 'buster' ? busterLevel(state.chargeHold) : 0);
+        sfx.charge(level, chargeKind === 'buster' ? busterLevel(state.chargeHold, myCls.buster) : 0);
       }
     }
   } else {
@@ -4076,15 +4187,21 @@ function updateHud(dt, view) {
       const alive = (me[8] & FLAG.ALIVE) !== 0;
       const downed = state.tactical && state.selfDowned;
       const downedHp = state.tac.players.get(state.selfId)?.downedHp ?? hp;
-      const maxHp = classOfId(state.selfId).hp;
+      const cls = classOfId(state.selfId);
+      const maxHp = cls.hp;
       const hpPct = (hp / maxHp) * 100;
       el.hpBar.style.width = `${clamp(downed ? (downedHp / TACTICAL.downed.hp) * 100 : hpPct, 0, 100)}%`;
       el.hpBar.className = downed ? 'low' : hpPct > 55 ? '' : 'low';
       // Derribado nunca se muestra como "K.O." ni con respawn prematuro.
       el.hpNum.textContent = downed ? 'DERRIBADO' : alive ? Math.max(0, Math.round(hp)) : eliminated ? 'FUERA' : 'K.O.';
       const cd = me[9];
-      el.boostBar.style.width = `${clamp((1 - cd / SHIP.boostCooldown) * 100, 0, 100)}%`;
-      el.boostNum.textContent = downed ? '—' : cd > 0 ? `${cd.toFixed(1)}s` : 'LISTO';
+      const boostCooldown = cls.boostCooldown ?? SHIP.boostCooldown;
+      el.boostBar.style.width = `${clamp((1 - cd / boostCooldown) * 100, 0, 100)}%`;
+      const boostTime = cd > 0 ? `${Math.max(0.1, cd).toFixed(1)}s` : '';
+      el.boostNum.textContent = downed ? '—' : boostTime || 'LISTO';
+      const touchBoostTime = $('touch-boost-time');
+      const touchBoost = alive ? boostTime : '';
+      if (touchBoostTime.textContent !== touchBoost) touchBoostTime.textContent = touchBoost;
       el.selfName.textContent = me[8] & FLAG.BOT ? `${playerName(me[0])} (bot)` : playerName(me[0]);
       const meta = state.roster.get(me[0]);
       const teamBased = mode === 'koth' || mode === 'tdm';
@@ -4451,7 +4568,7 @@ $('create-btn').addEventListener('click', () => {
   state.createMode = selectedMode;
   soloStartPending = setupPath === 'solo';
   whenConnected(() => net.send({
-    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization,
+    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), ...shipClassChoice(),
     battlefield, model: state.model, ...room, ...(couch.tv ? { spectate: true } : {}),
   }));
 });
@@ -4467,7 +4584,7 @@ $('join-btn').addEventListener('click', () => {
   saveName(name);
   sfx.unlock();
   clearError(el.menuError);
-  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization, dev: inputDevice() }));
+  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, ...shipClassChoice(), dev: inputDevice() }));
 });
 
 for (const btn of document.querySelectorAll('#team-picker .team-btn')) {
@@ -4741,11 +4858,11 @@ $('respawn-open').addEventListener('click', () => { if (respawnClassEligible()) 
 $('respawn-go').addEventListener('click', requestManualRespawn);
 $('respawn-confirm').addEventListener('click', confirmRespawnPicker);
 $('respawn-cancel').addEventListener('click', cancelRespawnPicker);
-for (const btn of document.querySelectorAll('#respawn-class [data-class]')) {
+for (const btn of respawnClassButtons) {
   btn.addEventListener('click', () => {
     if (!respawnClassOpen()) return;
     respawnDraft = btn.dataset.class;
-    if (btn.dataset.specialization) respawnSpecialization = btn.dataset.specialization;
+    respawnSpecialization = btn.dataset.specialization;
   });
 }
 for (const btn of document.querySelectorAll('#class-row [data-class]')) {
