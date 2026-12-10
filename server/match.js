@@ -680,6 +680,13 @@ export class Match {
     return true;
   }
 
+  requestRespawn(id) {
+    const p = this.getPlayer(id);
+    if (!p || !this.classesOn || this.phase !== 'playing' || p.alive || p.downed || p.eliminated || this.time < p.respawnAt || p.respawnAt - this.time >= ELIMINATED_AFTER) return false;
+    this.spawnPlayer(p);
+    return true;
+  }
+
   addPlayer(id, { name, bot = false, team, slot = null, model = null, shipClass = null }) {
     const p = {
       id,
@@ -1410,7 +1417,7 @@ export class Match {
         p.wallStick = null;
         p.dashHeld = false;
         p.dashDir = 0;
-        if (this.time >= p.respawnAt) this.spawnPlayer(p);
+        if (this.time >= p.respawnAt && (!this.classesOn || p.bot)) this.spawnPlayer(p);
         continue;
       }
 
