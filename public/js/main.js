@@ -1166,7 +1166,7 @@ function renderClassPicker() {
     btn.setAttribute('aria-pressed', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === (state.shipClass === 'pesada' ? state.heavySpecialization : state.lightSpecialization))) ? 'true' : 'false');
   }
   const blurb = $('class-blurb');
-  if (blurb) blurb.textContent = SHIP_CLASSES[state.shipClass].blurb;
+  if (blurb) blurb.textContent = shipClassFor(state.shipClass, state.mode, true, state.lightSpecialization, state.heavySpecialization).blurb;
 }
 
 function playerName(id) {
