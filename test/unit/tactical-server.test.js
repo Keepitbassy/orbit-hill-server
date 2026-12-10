@@ -1395,3 +1395,47 @@ test('Light specialization changes are locked alive and allowed before manual re
   assert.equal(m.doubleDashActive(p), false);
   assert.equal(p.dashRechargeAt.length, 0);
 });
+
+test('Heavy variants default safely and spawn with their own health and speed', () => {
+  for (const mode of ['koth', 'tdm']) {
+    const m = freshTactical(mode);
+    const a = m.addPlayer('a', { name: 'Guardian', team: 'cyan', shipClass: 'pesada', heavySpecialization: 'invalid' });
+    const b = m.addPlayer('b', { name: 'Tank', team: 'coral', shipClass: 'pesada', heavySpecialization: 'tanque' });
+    beginPlaying(m);
+    assert.equal(a.heavySpecialization, 'guardiana');
+    assert.equal(a.hp, 130);
+    assert.equal(b.hp, 160);
+    assert.equal(m.classOf(a).speed, 0.86);
+    assert.equal(m.classOf(b).speed, 0.80);
+    for (const key of ['damage', 'turn', 'fireCd', 'dashCd', 'ability']) assert.equal(m.classOf(a)[key], m.classOf(b)[key], key);
+  }
+});
+
+test('Heavy shield activation uses variant duration and cooldown', () => {
+  for (const [variant, duration, cooldown] of [['guardiana', 3, 6], ['tanque', 2, 8]]) {
+    const m = freshTactical('koth');
+    const p = m.addPlayer('a', { name: 'Heavy', team: 'cyan', shipClass: 'pesada', heavySpecialization: variant });
+    m.addPlayer('b', { name: 'Other', team: 'coral' });
+    beginPlaying(m);
+    assert.equal(m.raisePlasma(p), true);
+    assert.ok(Math.abs(p.plasmaUntil - m.time - duration) < 1e-8);
+    assert.equal(p.abilityCd, cooldown);
+    assert.equal(m.raisePlasma(p), false);
+  }
+});
+
+test('Heavy specialization is locked alive and applied on manual respawn', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('a', { name: 'Heavy', team: 'cyan', shipClass: 'pesada', lightSpecialization: 'interceptora' });
+  m.addPlayer('b', { name: 'Other', team: 'coral' });
+  beginPlaying(m);
+  assert.equal(m.setShipClass(p.id, 'pesada', undefined, 'tanque'), false);
+  assert.equal(p.heavySpecialization, 'guardiana');
+  m.finalDeath(p, 'b');
+  assert.equal(m.setShipClass(p.id, 'pesada', undefined, 'tanque'), true);
+  m.time = p.respawnAt + DT;
+  assert.equal(m.requestRespawn(p.id), true);
+  assert.equal(p.hp, 160);
+  assert.equal(p.lightSpecialization, 'interceptora');
+  assert.equal(m.doubleDashActive(p), false);
+});
