@@ -109,7 +109,10 @@ test('Ligera: durante su esquiva las balas la atraviesan; la Caza no', () => {
   l.dashCd = 0;
   m.setInput('l', sanitizeInput({ seq: 2, dash: 1, dashId: 1 }));
   m.tick(DT);
-  assert.ok(Math.abs(l.dashCd - 1.5 * SHIP_CLASSES.ligera.dashCd) < 0.05, `espera ${l.dashCd}`);
+  // Dos cargas: la primera deja otra disponible sin cooldown global.
+  assert.equal(l.dashCd, 0, 'queda disponible la segunda carga');
+  assert.equal(l.dashRechargeAt.length, 1, 'primera carga recuperándose');
+  assert.ok(Math.abs(l.dashRechargeAt[0] - m.time - 1.5 * SHIP_CLASSES.ligera.dashCd + DT) < 0.05, 'recarga de la primera');
 });
 
 test('la clase se cambia solo fuera de partida', () => {
