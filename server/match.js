@@ -83,7 +83,7 @@ import { arcadeMethods } from './arcade2.js';
 import { mayhemMethods } from './mayhem.js';
 import { MAYHEM_BUFFS, MAYHEM_WEAPONS, isInvincible, mayhemSpeed } from '../shared/mayhem.js';
 import { SHIP_MODELS, SHIP_DEFAULT, sanitizeShipModel } from '../shared/ships.js';
-import { BUSTER, CHARGE_LASER, PLASMA_SHIELD, SHIP_CLASS_IDS, SUPPORT_PULSE, busterLevel, chargeFraction, classesActive, sanitizeShipClass, shipClassFor } from '../shared/classes.js';
+import { BUSTER, CHARGE_LASER, PLASMA_SHIELD, SHIP_CLASS_IDS, SUPPORT_PULSE, busterLevel, chargeFraction, classesActive, sanitizeShipClass, sanitizeLightSpecialization, shipClassFor } from '../shared/classes.js';
 
 // Tipos de cobertura aceptados en el snapshot (contrato v2).
 const COVER_KINDS = ['wall', 'block', 'hex', 'bumper'];
@@ -655,7 +655,7 @@ export class Match {
   // ----------------------------------------------------------------- jugadores
   /** Clase efectiva del piloto (Caza fuera de los modos con clases). */
   classOf(p) {
-    return shipClassFor(p?.shipClass, this.mode, this.tacticalProfile);
+    return shipClassFor(p?.shipClass, this.mode, this.tacticalProfile, p?.lightSpecialization ?? 'acrobata');
   }
 
   get classesOn() {
@@ -668,7 +668,7 @@ export class Match {
   }
 
   /** Cambiar de clase: fuera de partida, o muerto esperando reaparecer. */
-  setShipClass(id, shipClass) {
+  setShipClass(id, shipClass, specialization) {
     const p = this.getPlayer(id);
     if (!p) return false;
     // En partida solo muerto y esperando reaparecer (no derribado ni
@@ -676,6 +676,7 @@ export class Match {
     const waitingRespawn = this.phase === 'playing' && !p.alive && !p.downed && !p.eliminated;
     if ((this.phase === 'playing' && !waitingRespawn) || this.phase === 'countdown') return false;
     p.shipClass = sanitizeShipClass(shipClass);
+    if (specialization !== undefined) p.lightSpecialization = sanitizeLightSpecialization(specialization);
     this.rosterDirty = true;
     return true;
   }
@@ -731,6 +732,7 @@ export class Match {
       reserveKiller: null,     // asesino reservado si muere por desangrado
       // ── prototipo Ciudadela (v0.2) ────────────────────────────────────
       model: sanitizeShipModel(model) ?? SHIP_DEFAULT, // cosmético, nunca stats
+      lightSpecialization: 'acrobata',
       shipClass: sanitizeShipClass(shipClass), // clase (solo cuenta en los modos con clases)
       plasmaUntil: 0,          // escudo de plasma activo hasta (Pesada)
       abilityCd: 0,             // espera del escudo de plasma
@@ -1630,7 +1632,7 @@ export class Match {
    * esquiva sigue siendo dañable. Dirección -1 = izquierda, +1 = derecha.
    */
   doubleDashActive(p) {
-    return this.classesOn && this.dashCooldown > 0 && this.classOf(p).id === 'ligera';
+    return this.classesOn && this.dashCooldown > 0 && this.classOf(p).id === 'ligera' && this.classOf(p).dashCharges === 2;
   }
 
   startDash(p, dir, command = p.input) {
