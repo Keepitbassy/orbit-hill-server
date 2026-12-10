@@ -3410,6 +3410,7 @@ function buildView(now, input = state.frameInput) {
       // Vista táctica por jugador (contrato fijo; neutra si el perfil está off).
       weapon: tac.weapon,
       dashCd: tac.dashCd,
+      dashCharges: tac.dashCharges,
       downed: tac.downed,
       downedRemaining: tac.downedRemaining,
       reviveProgress: tac.reviveProgress,
