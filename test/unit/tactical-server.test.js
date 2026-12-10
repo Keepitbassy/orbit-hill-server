@@ -1229,3 +1229,35 @@ test('combat feedback attributes shield block without confirming damage', () => 
   assert.equal(block.id, b.id);
   assert.equal(m.events.filter(e => e.k === 'hit').length, 0);
 });
+
+
+test('Light prototype consumes two independent dash charges and restores them separately', () => {
+  const m = freshTactical();
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.dashCooldown = 2.6;
+  assert.equal(m.doubleDashActive(p), true);
+  m.startDash(p, 1);
+  assert.equal(p.dashRechargeAt.length, 1);
+  assert.equal(p.dashCd, 0);
+  m.time += 0.25;
+  m.startDash(p, -1);
+  assert.equal(p.dashRechargeAt.length, 2);
+  assert.ok(p.dashCd > 0);
+  assert.equal(m.startDash(p, 1), false);
+  m.time += 1.71;
+  m.startDash(p, 1);
+  assert.equal(p.dashRechargeAt.length, 2);
+  assert.ok(Math.abs(p.dashRechargeAt[0] - (m.time + 0.24)) < 1e-8);
+});
+
+test('double dash prototype excludes Zero Dash and other classes', () => {
+  const m = freshTactical();
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  const b = m.addPlayer('p2', { name: 'Heavy', team: 'coral', shipClass: 'pesada' });
+  m.dashCooldown = 2.6;
+  assert.equal(m.doubleDashActive(b), false);
+  m.dashCooldown = 0;
+  assert.equal(m.doubleDashActive(p), false);
+});
