@@ -83,7 +83,7 @@ import { arcadeMethods } from './arcade2.js';
 import { mayhemMethods } from './mayhem.js';
 import { MAYHEM_BUFFS, MAYHEM_WEAPONS, isInvincible, mayhemSpeed } from '../shared/mayhem.js';
 import { SHIP_MODELS, SHIP_DEFAULT, sanitizeShipModel } from '../shared/ships.js';
-import { BUSTER, CHARGE_LASER, PLASMA_SHIELD, SHIP_CLASS_IDS, SUPPORT_PULSE, busterLevel, chargeFraction, classesActive, sanitizeShipClass, sanitizeLightSpecialization, shipClassFor } from '../shared/classes.js';
+import { BUSTER, CHARGE_LASER, PLASMA_SHIELD, SHIP_CLASS_IDS, SUPPORT_PULSE, busterLevel, chargeFraction, classesActive, sanitizeShipClass, sanitizeLightSpecialization, sanitizeHeavySpecialization, shipClassFor } from '../shared/classes.js';
 
 // Tipos de cobertura aceptados en el snapshot (contrato v2).
 const COVER_KINDS = ['wall', 'block', 'hex', 'bumper'];
@@ -655,7 +655,7 @@ export class Match {
   // ----------------------------------------------------------------- jugadores
   /** Clase efectiva del piloto (Caza fuera de los modos con clases). */
   classOf(p) {
-    return shipClassFor(p?.shipClass, this.mode, this.tacticalProfile, p?.lightSpecialization ?? 'acrobata');
+    return shipClassFor(p?.shipClass, this.mode, this.tacticalProfile, p?.lightSpecialization ?? 'acrobata', p?.heavySpecialization ?? 'guardiana');
   }
 
   get classesOn() {
@@ -668,7 +668,7 @@ export class Match {
   }
 
   /** Cambiar de clase: fuera de partida, o muerto esperando reaparecer. */
-  setShipClass(id, shipClass, specialization) {
+  setShipClass(id, shipClass, specialization, heavySpecialization) {
     const p = this.getPlayer(id);
     if (!p) return false;
     // En partida solo muerto y esperando reaparecer (no derribado ni
@@ -677,6 +677,7 @@ export class Match {
     if ((this.phase === 'playing' && !waitingRespawn) || this.phase === 'countdown') return false;
     p.shipClass = sanitizeShipClass(shipClass);
     if (specialization !== undefined) p.lightSpecialization = sanitizeLightSpecialization(specialization);
+    if (heavySpecialization !== undefined) p.heavySpecialization = sanitizeHeavySpecialization(heavySpecialization);
     this.rosterDirty = true;
     return true;
   }
@@ -688,7 +689,7 @@ export class Match {
     return true;
   }
 
-  addPlayer(id, { name, bot = false, team, slot = null, model = null, shipClass = null, lightSpecialization = null }) {
+  addPlayer(id, { name, bot = false, team, slot = null, model = null, shipClass = null, lightSpecialization = null, heavySpecialization = null }) {
     const p = {
       id,
       name,
@@ -733,6 +734,7 @@ export class Match {
       // ── prototipo Ciudadela (v0.2) ────────────────────────────────────
       model: sanitizeShipModel(model) ?? SHIP_DEFAULT, // cosmético, nunca stats
       lightSpecialization: sanitizeLightSpecialization(lightSpecialization),
+      heavySpecialization: sanitizeHeavySpecialization(heavySpecialization),
       shipClass: sanitizeShipClass(shipClass), // clase (solo cuenta en los modos con clases)
       plasmaUntil: 0,          // escudo de plasma activo hasta (Pesada)
       abilityCd: 0,             // espera del escudo de plasma
@@ -3872,8 +3874,8 @@ export class Match {
   /** Escudo de plasma frontal de la Pesada (habilidad, en el botón del humo). */
   raisePlasma(p) {
     if (!p.alive || p.downed || (p.abilityCd ?? 0) > 0) return false;
-    p.plasmaUntil = this.time + PLASMA_SHIELD.duration;
-    p.abilityCd = PLASMA_SHIELD.cooldown;
+    p.plasmaUntil = this.time + (this.classOf(p).shield ?? PLASMA_SHIELD).duration;
+    p.abilityCd = (this.classOf(p).shield ?? PLASMA_SHIELD).cooldown;
     this.emit({ k: 'plasma', id: p.id, x: Math.round(p.x), y: Math.round(p.y), team: p.team });
     return true;
   }
