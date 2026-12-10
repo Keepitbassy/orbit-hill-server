@@ -174,6 +174,7 @@ export function createGameServer(options = {}) {
     // Mandos de la pantalla TV (sin selector de nave): una nave distinta por mando.
     client.model = typeof msg.model === 'string' ? msg.model
       : msg.lite === true ? SHIP_MODELS[(clientSeq + 1) % SHIP_MODELS.length].id : null; // se sanea en addPlayer
+    client.lightSpecialization = msg.lightSpecialization;
     client.shipClass = typeof msg.shipClass === 'string' ? msg.shipClass : null; // se sanea en addPlayer
     const team = TEAMS.includes(msg.team) ? msg.team : null;
     const mode = sanitizeMode(msg.mode) ?? MODE_DEFAULT;
@@ -242,6 +243,7 @@ export function createGameServer(options = {}) {
     // Mandos de la pantalla TV (sin selector de nave): una nave distinta por mando.
     client.model = typeof msg.model === 'string' ? msg.model
       : msg.lite === true ? SHIP_MODELS[(clientSeq + 1) % SHIP_MODELS.length].id : null; // se sanea en addPlayer
+    client.lightSpecialization = msg.lightSpecialization;
     client.shipClass = typeof msg.shipClass === 'string' ? msg.shipClass : null; // se sanea en addPlayer
     const team = TEAMS.includes(msg.team) ? msg.team : null;
     // Gamepads de la pantalla TV: jugador normal, pero sin snapshots.
