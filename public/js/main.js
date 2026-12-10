@@ -1097,7 +1097,9 @@ function chooseShipClass(id) {
 }
 
 /** ¿Está abierto el cambio de clase de la reaparición? (muerto, sin derribo). */
-function respawnClassOpen() {
+let respawnPicker = false;
+let respawnDraft = null;
+function respawnClassEligible() {
   if (state.screen !== 'playing' || state.phase !== 'playing' || state.spectator || couch.tv) return false;
   if (!classesActive(state.mode, true) || !state.tactical) return false;
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
@@ -1106,22 +1108,27 @@ function respawnClassOpen() {
   return !!me && !!latestSelf && !latestSelf.downed && (me[8] & FLAG.ALIVE) === 0 && (me[8] & FLAG.ELIMINATED) === 0 && !state.selfDowned;
 }
 
+function respawnClassOpen() { return respawnPicker && respawnClassEligible(); }
 function cycleRespawnClass(dir) {
-  const i = SHIP_CLASS_IDS.indexOf(state.shipClass);
-  chooseShipClass(SHIP_CLASS_IDS[(i + dir + SHIP_CLASS_IDS.length) % SHIP_CLASS_IDS.length]);
+  const i = SHIP_CLASS_IDS.indexOf(respawnDraft ?? state.shipClass);
+  respawnDraft = SHIP_CLASS_IDS[(i + dir + SHIP_CLASS_IDS.length) % SHIP_CLASS_IDS.length];
 }
+function openRespawnPicker() { respawnDraft = state.shipClass; respawnPicker = true; }
+function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft); respawnPicker = false; }
+
 
 /** Panel de clase mientras esperas reaparecer (toca, Q/E o ◀ ▶ del mando). */
 function renderRespawnClass() {
   const box = $('respawn-class');
   if (!box) return;
-  const open = respawnClassOpen();
+  if (!respawnClassEligible()) { respawnPicker = false; respawnDraft = null; }
+  const open = respawnClassEligible();
   show(box, open);
   if (!open) return;
   const me = state.latest?.ps?.find((row) => row[0] === state.selfId);
   $('respawn-class-time').textContent = `REAPARECES EN ${Math.max(1, Math.ceil(me?.[11] ?? 1))}s`;
-  for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === state.shipClass);
-  $('respawn-class-blurb').textContent = SHIP_CLASSES[state.shipClass].short;
+  for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === (respawnDraft ?? state.shipClass));
+  $('respawn-class-blurb').textContent = respawnPicker ? SHIP_CLASSES[respawnDraft].short + ' · A confirmar / B cancelar' : 'X: cambiar clase';
 }
 
 /** Selector de clase en la sala (solo en los modos que usan clases). */
@@ -2965,7 +2972,15 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
   if (menuOnly) return;
   // Muerto esperando reaparecer: ◀ ▶ de la cruceta cambian de clase.
   const navLR = pad.nav === 'left' ? -1 : pad.nav === 'right' ? 1 : 0;
-  if (navLR !== 0 && navLR !== state.padClassNav && respawnClassOpen()) cycleRespawnClass(navLR);
+  if (respawnClassEligible()) {
+    if (!respawnPicker && pad.pressed.weapon) { openRespawnPicker(); }
+    else if (respawnPicker && pad.pressed.back) { respawnPicker = false; respawnDraft = null; }
+    else if (respawnPicker && pad.pressed.confirm) { confirmRespawnPicker(); }
+    else if (respawnPicker && navLR !== 0 && navLR !== state.padClassNav) cycleRespawnClass(navLR);
+    state.padClassNav = navLR;
+    controller.suppressGameplay();
+    return;
+  }
   state.padClassNav = navLR;
   if (typing) controller.suppressGameplay();
   if (!typing && state.screen === 'playing') {
@@ -4683,7 +4698,11 @@ if (couch.joinCode) {
 // ── Compartir la sala: un enlace que entra directo (hoja de compartir del
 // celular, o se copia en la computadora). ──
 for (const btn of document.querySelectorAll('#respawn-class [data-class]')) {
-  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class));
+  btn.addEventListener('click', () => {
+    if (!respawnClassEligible()) return;
+    if (!respawnPicker) openRespawnPicker();
+    respawnDraft = btn.dataset.class;
+  });
 }
 for (const btn of document.querySelectorAll('#class-row [data-class]')) {
   btn.addEventListener('click', () => chooseShipClass(btn.dataset.class));
