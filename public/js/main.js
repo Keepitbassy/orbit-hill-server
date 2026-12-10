@@ -33,7 +33,7 @@ import { SHIP_MODELS } from '/shared/ships.js';
 import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
 import { modelTag } from './ship-models.js';
 import { BATTLEFIELDS, coverContact, inFog, pushOutOfGlass, sniperMap, SNIPER_FOG } from '/shared/battlefield.js';
-import { BUSTER, CHARGE_LASER, SHIP_CLASSES, SHIP_CLASS_IDS, busterLevel, classesActive, sanitizeShipClass, shipClassFor } from '/shared/classes.js';
+import { BUSTER, CHARGE_LASER, SHIP_CLASSES, SHIP_CLASS_IDS, busterLevel, classesActive, sanitizeShipClass, sanitizeLightSpecialization, shipClassFor } from '/shared/classes.js';
 
 const ABILITY_LABEL = { plasma: 'ESCUDO', pulse: 'PULSO', smoke: 'HUMO' };
 import { sanitizeName, sanitizeRoomCode, modeInfo, listModes } from '/shared/rules.js';
@@ -988,6 +988,7 @@ const state = {
   battlefield: 'citadel',                       // mapa AUTORITATIVO de la partida
   battlefieldChoice: loadBattlefieldChoice(),   // elección del anfitrión (crear sala)
   model: loadModelChoice(),                     // cosmético propio (create/join/input)
+  lightSpecialization: 'acrobata',
   shipClass: loadClassChoice(),                 // clase de nave (Rey de la colina / Equipos)
   aiming: false,                                // intención de apuntado vigente
   aimAngle: 0,                                  // último ángulo apuntado (stick neutro)
@@ -1084,21 +1085,23 @@ function loadClassChoice() {
 /** Clase efectiva de un piloto (Caza fuera de los modos con clases). */
 function classOfId(id) {
   const chosen = id === state.selfId ? state.shipClass : state.roster.get(id)?.shipClass;
-  return shipClassFor(chosen, state.mode, state.tactical === true || !state.latest);
+  return shipClassFor(chosen, state.mode, state.tactical === true || !state.latest, id === state.selfId ? state.lightSpecialization : state.roster.get(id)?.lightSpecialization ?? 'acrobata');
 }
 
 /** Elegir clase en la sala: se guarda y se avisa al servidor. */
-function chooseShipClass(id) {
+function chooseShipClass(id, specialization = state.lightSpecialization) {
   if (state.screen === 'playing' && !respawnClassOpen()) return;
   state.shipClass = sanitizeShipClass(id);
+  state.lightSpecialization = sanitizeLightSpecialization(specialization);
   try { localStorage.setItem('orbit-hill-class', state.shipClass); } catch { /* sin almacenamiento */ }
-  if (state.code) net.send({ t: 'class', shipClass: state.shipClass });
+  if (state.code) net.send({ t: 'class', shipClass: state.shipClass, lightSpecialization: state.lightSpecialization });
   renderClassPicker();
 }
 
 /** ¿Está abierto el cambio de clase de la reaparición? (muerto, sin derribo). */
 let respawnPicker = false;
 let respawnDraft = null;
+let respawnSpecialization = 'acrobata';
 function respawnClassEligible() {
   if (state.screen !== 'playing' || state.phase !== 'playing' || state.spectator || couch.tv) return false;
   if (!classesActive(state.mode, true) || !state.tactical) return false;
@@ -1110,12 +1113,15 @@ function respawnClassEligible() {
 
 function respawnClassOpen() { return respawnPicker && respawnClassEligible(); }
 function cycleRespawnClass(dir) {
-  const i = SHIP_CLASS_IDS.indexOf(respawnDraft ?? state.shipClass);
-  respawnDraft = SHIP_CLASS_IDS[(i + dir + SHIP_CLASS_IDS.length) % SHIP_CLASS_IDS.length];
+  const choices = SHIP_CLASS_IDS.flatMap(id => id === 'ligera' ? ['acrobata', 'interceptora'] : [id]);
+  const current = respawnDraft === 'ligera' ? respawnSpecialization : respawnDraft;
+  const next = choices[(choices.indexOf(current) + dir + choices.length) % choices.length];
+  respawnDraft = ['acrobata', 'interceptora'].includes(next) ? 'ligera' : next;
+  if (respawnDraft === 'ligera') respawnSpecialization = next;
 }
-function openRespawnPicker() { respawnDraft = state.shipClass; respawnPicker = true; }
+function openRespawnPicker() { respawnDraft = state.shipClass; respawnSpecialization = state.lightSpecialization; respawnPicker = true; }
 function cancelRespawnPicker() { respawnPicker = false; respawnDraft = null; }
-function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft); cancelRespawnPicker(); }
+function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft, respawnSpecialization); cancelRespawnPicker(); }
 function requestManualRespawn() {
   if (respawnClassEligible() && !respawnPicker && (state.latest?.ps?.find(row => row[0] === state.selfId)?.[11] ?? 1) <= 0) net.send({ t: 'respawn' });
 }
@@ -1135,8 +1141,8 @@ function renderRespawnClass() {
   show($('respawn-choices'), respawnPicker);
   show($('respawn-confirm-actions'), respawnPicker);
   $('respawn-go').disabled = (me?.[11] ?? 1) > 0;
-  for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === (respawnDraft ?? state.shipClass));
-  $('respawn-class-blurb').textContent = respawnPicker ? SHIP_CLASSES[respawnDraft].short + ' · A confirmar / B cancelar' : 'X: cambiar clase';
+  for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === (respawnDraft ?? state.shipClass) && (!btn.dataset.specialization || btn.dataset.specialization === respawnSpecialization));
+  $('respawn-class-blurb').textContent = respawnPicker ? (respawnDraft === 'ligera' ? (respawnSpecialization === 'interceptora' ? 'Interceptora' : 'Acróbata') : SHIP_CLASSES[respawnDraft].short) + ' · A confirmar / B cancelar' : 'X: cambiar clase';
 }
 
 /** Selector de clase en la sala (solo en los modos que usan clases). */
@@ -1147,8 +1153,8 @@ function renderClassPicker() {
   show(row, on);
   if (!on) return;
   for (const btn of row.querySelectorAll('[data-class]')) {
-    btn.classList.toggle('active', btn.dataset.class === state.shipClass);
-    btn.setAttribute('aria-pressed', btn.dataset.class === state.shipClass ? 'true' : 'false');
+    btn.classList.toggle('active', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === state.lightSpecialization)));
+    btn.setAttribute('aria-pressed', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === state.lightSpecialization)) ? 'true' : 'false');
   }
   const blurb = $('class-blurb');
   if (blurb) blurb.textContent = SHIP_CLASSES[state.shipClass].blurb;
@@ -4730,10 +4736,11 @@ for (const btn of document.querySelectorAll('#respawn-class [data-class]')) {
   btn.addEventListener('click', () => {
     if (!respawnClassOpen()) return;
     respawnDraft = btn.dataset.class;
+    if (btn.dataset.specialization) respawnSpecialization = btn.dataset.specialization;
   });
 }
 for (const btn of document.querySelectorAll('#class-row [data-class]')) {
-  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class));
+  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class, btn.dataset.specialization ?? state.lightSpecialization));
 }
 
 $('share-btn').addEventListener('click', async () => {
