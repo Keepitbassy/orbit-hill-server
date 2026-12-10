@@ -22,7 +22,8 @@ export const TACTICAL = Object.freeze({
   shotgun: Object.freeze({
     pellets: 7,
     damage: 16,
-    // Plasma v2: 2200 px/s durante .1375 s conserva el alcance nominal (302.5 px).
+    // Plasma v2: 2200 px/s durante .1375 s = 302.5 px de recorrido desde el spawn
+    // (19 px por delante del centro del tirador; alcance centro a centro quieto: 338 px).
     speed: 2200,
     life: .1375,
     cooldown: .85,
