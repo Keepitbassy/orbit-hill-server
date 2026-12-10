@@ -561,8 +561,12 @@
       <div id="chaos-banner" class="chaos-banner" aria-live="assertive"><b></b><small></small></div>
       <!-- Cambio de clase mientras esperas reaparecer (Rey de la colina / Equipos) -->
       <div id="respawn-class" class="respawn-class hidden" role="group" aria-label="Clase para reaparecer">
-        <div class="rc-head"><b id="respawn-class-time">REAPARECES</b><small>CAMBIA DE CLASE · toca, <kbd>Q</kbd>/<kbd>E</kbd> o ◀ ▶ en el mando</small></div>
-        <div class="rc-buttons">
+        <div class="rc-head"><b id="respawn-class-time">REAPARECES</b><small>Espera el tiempo reglamentario</small></div>
+        <div class="rc-buttons" id="respawn-actions">
+          <button type="button" id="respawn-open">Cambiar clase · X</button>
+          <button type="button" id="respawn-go" disabled>Reaparecer · A</button>
+        </div>
+        <div class="rc-buttons hidden" id="respawn-choices">
           <button type="button" data-class="caza">Caza</button>
           <button type="button" data-class="pesada">Pesada</button>
           <button type="button" data-class="ligera">Ligera</button>
@@ -570,6 +574,7 @@
           <button type="button" data-class="soporte">Soporte</button>
           <button type="button" data-class="canon">Cañón</button>
         </div>
+        <div class="rc-buttons hidden" id="respawn-confirm-actions"><button type="button" id="respawn-confirm">Confirmar · A</button><button type="button" id="respawn-cancel">Cancelar · B</button></div>
         <small id="respawn-class-blurb" class="rc-blurb"></small>
       </div>
       <!-- Presentación de equipos durante la cuenta atrás -->
