@@ -33,7 +33,7 @@ import { SHIP_MODELS } from '/shared/ships.js';
 import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
 import { modelTag } from './ship-models.js';
 import { BATTLEFIELDS, coverContact, inFog, pushOutOfGlass, sniperMap, SNIPER_FOG } from '/shared/battlefield.js';
-import { BUSTER, CHARGE_LASER, SHIP_CLASSES, SHIP_CLASS_IDS, busterLevel, classesActive, sanitizeShipClass, sanitizeLightSpecialization, shipClassFor } from '/shared/classes.js';
+import { BUSTER, CHARGE_LASER, SHIP_CLASSES, SHIP_CLASS_IDS, busterLevel, classesActive, sanitizeShipClass, sanitizeLightSpecialization, sanitizeHeavySpecialization, shipClassFor } from '/shared/classes.js';
 
 const ABILITY_LABEL = { plasma: 'ESCUDO', pulse: 'PULSO', smoke: 'HUMO' };
 import { sanitizeName, sanitizeRoomCode, modeInfo, listModes } from '/shared/rules.js';
@@ -989,6 +989,7 @@ const state = {
   battlefieldChoice: loadBattlefieldChoice(),   // elección del anfitrión (crear sala)
   model: loadModelChoice(),                     // cosmético propio (create/join/input)
   lightSpecialization: loadLightSpecialization(),
+  heavySpecialization: loadHeavySpecialization(),
   shipClass: loadClassChoice(),                 // clase de nave (Rey de la colina / Equipos)
   aiming: false,                                // intención de apuntado vigente
   aimAngle: 0,                                  // último ángulo apuntado (stick neutro)
@@ -1085,7 +1086,7 @@ function loadClassChoice() {
 /** Clase efectiva de un piloto (Caza fuera de los modos con clases). */
 function classOfId(id) {
   const chosen = id === state.selfId ? state.shipClass : state.roster.get(id)?.shipClass;
-  return shipClassFor(chosen, state.mode, state.tactical === true || !state.latest, id === state.selfId ? state.lightSpecialization : state.roster.get(id)?.lightSpecialization ?? 'acrobata');
+  return shipClassFor(chosen, state.mode, state.tactical === true || !state.latest, id === state.selfId ? state.lightSpecialization : state.roster.get(id)?.lightSpecialization ?? 'acrobata', id === state.selfId ? state.heavySpecialization : state.roster.get(id)?.heavySpecialization ?? 'guardiana');
 }
 
 /** Elegir clase en la sala: se guarda y se avisa al servidor. */
@@ -1093,12 +1094,16 @@ function loadLightSpecialization() {
   try { return sanitizeLightSpecialization(localStorage.getItem('orbit-hill-light-specialization')); } catch { return 'acrobata'; }
 }
 
-function chooseShipClass(id, specialization = state.lightSpecialization) {
+function loadHeavySpecialization() {
+  try { return sanitizeHeavySpecialization(localStorage.getItem('orbit-hill-heavy-specialization')); } catch { return 'guardiana'; }
+}
+function chooseShipClass(id, specialization) {
   if (state.screen === 'playing' && !respawnClassOpen()) return;
   state.shipClass = sanitizeShipClass(id);
-  state.lightSpecialization = sanitizeLightSpecialization(specialization);
-  try { localStorage.setItem('orbit-hill-class', state.shipClass); localStorage.setItem('orbit-hill-light-specialization', state.lightSpecialization); } catch { /* sin almacenamiento */ }
-  if (state.code) net.send({ t: 'class', shipClass: state.shipClass, lightSpecialization: state.lightSpecialization });
+  if (state.shipClass === 'ligera' && specialization !== undefined) state.lightSpecialization = sanitizeLightSpecialization(specialization);
+  if (state.shipClass === 'pesada' && specialization !== undefined) state.heavySpecialization = sanitizeHeavySpecialization(specialization);
+  try { localStorage.setItem('orbit-hill-class', state.shipClass); localStorage.setItem('orbit-hill-light-specialization', state.lightSpecialization); localStorage.setItem('orbit-hill-heavy-specialization', state.heavySpecialization); } catch { /* sin almacenamiento */ }
+  if (state.code) net.send({ t: 'class', shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization });
   renderClassPicker();
 }
 
@@ -1117,13 +1122,13 @@ function respawnClassEligible() {
 
 function respawnClassOpen() { return respawnPicker && respawnClassEligible(); }
 function cycleRespawnClass(dir) {
-  const choices = SHIP_CLASS_IDS.flatMap(id => id === 'ligera' ? ['acrobata', 'interceptora'] : [id]);
-  const current = respawnDraft === 'ligera' ? respawnSpecialization : respawnDraft;
+  const choices = SHIP_CLASS_IDS.flatMap(id => id === 'ligera' ? ['acrobata', 'interceptora'] : id === 'pesada' ? ['guardiana', 'tanque'] : [id]);
+  const current = ['ligera', 'pesada'].includes(respawnDraft) ? respawnSpecialization : respawnDraft;
   const next = choices[(choices.indexOf(current) + dir + choices.length) % choices.length];
-  respawnDraft = ['acrobata', 'interceptora'].includes(next) ? 'ligera' : next;
-  if (respawnDraft === 'ligera') respawnSpecialization = next;
+  respawnDraft = ['acrobata', 'interceptora'].includes(next) ? 'ligera' : ['guardiana', 'tanque'].includes(next) ? 'pesada' : next;
+  if (['ligera', 'pesada'].includes(respawnDraft)) respawnSpecialization = next;
 }
-function openRespawnPicker() { respawnDraft = state.shipClass; respawnSpecialization = state.lightSpecialization; respawnPicker = true; }
+function openRespawnPicker() { respawnDraft = state.shipClass; respawnSpecialization = state.shipClass === 'pesada' ? state.heavySpecialization : state.lightSpecialization; respawnPicker = true; }
 function cancelRespawnPicker() { respawnPicker = false; respawnDraft = null; }
 function confirmRespawnPicker() { if (respawnClassOpen()) chooseShipClass(respawnDraft, respawnSpecialization); cancelRespawnPicker(); }
 function requestManualRespawn() {
@@ -1146,7 +1151,7 @@ function renderRespawnClass() {
   show($('respawn-confirm-actions'), respawnPicker);
   $('respawn-go').disabled = (me?.[11] ?? 1) > 0;
   for (const btn of box.querySelectorAll('[data-class]')) btn.classList.toggle('active', btn.dataset.class === (respawnDraft ?? state.shipClass) && (!btn.dataset.specialization || btn.dataset.specialization === respawnSpecialization));
-  $('respawn-class-blurb').textContent = respawnPicker ? (respawnDraft === 'ligera' ? (respawnSpecialization === 'interceptora' ? 'Interceptora' : 'Acróbata') : SHIP_CLASSES[respawnDraft].short) + ' · A confirmar / B cancelar' : 'X: cambiar clase';
+  $('respawn-class-blurb').textContent = respawnPicker ? (respawnDraft === 'ligera' ? (respawnSpecialization === 'interceptora' ? 'Interceptora' : 'Acróbata') : respawnDraft === 'pesada' ? (respawnSpecialization === 'tanque' ? 'Tanque' : 'Guardiana') : SHIP_CLASSES[respawnDraft].short) + ' · A confirmar / B cancelar' : 'X: cambiar clase';
 }
 
 /** Selector de clase en la sala (solo en los modos que usan clases). */
@@ -1157,8 +1162,8 @@ function renderClassPicker() {
   show(row, on);
   if (!on) return;
   for (const btn of row.querySelectorAll('[data-class]')) {
-    btn.classList.toggle('active', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === state.lightSpecialization)));
-    btn.setAttribute('aria-pressed', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === state.lightSpecialization)) ? 'true' : 'false');
+    btn.classList.toggle('active', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === (state.shipClass === 'pesada' ? state.heavySpecialization : state.lightSpecialization))));
+    btn.setAttribute('aria-pressed', (btn.dataset.class === state.shipClass && (!btn.dataset.specialization || btn.dataset.specialization === (state.shipClass === 'pesada' ? state.heavySpecialization : state.lightSpecialization))) ? 'true' : 'false');
   }
   const blurb = $('class-blurb');
   if (blurb) blurb.textContent = SHIP_CLASSES[state.shipClass].blurb;
@@ -1763,7 +1768,7 @@ net.on('open', () => {
   if (state.reconnectCode) {
     const code = state.reconnectCode;
     state.reconnectCode = null;
-    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, lightSpecialization: state.lightSpecialization, spectate: couch.tv || undefined, dev: inputDevice() });
+    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization, spectate: couch.tv || undefined, dev: inputDevice() });
     return;
   }
   if (pendingAction) {
@@ -4446,7 +4451,7 @@ $('create-btn').addEventListener('click', () => {
   state.createMode = selectedMode;
   soloStartPending = setupPath === 'solo';
   whenConnected(() => net.send({
-    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass, lightSpecialization: state.lightSpecialization,
+    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization,
     battlefield, model: state.model, ...room, ...(couch.tv ? { spectate: true } : {}),
   }));
 });
@@ -4462,7 +4467,7 @@ $('join-btn').addEventListener('click', () => {
   saveName(name);
   sfx.unlock();
   clearError(el.menuError);
-  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, lightSpecialization: state.lightSpecialization, dev: inputDevice() }));
+  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, heavySpecialization: state.heavySpecialization, lightSpecialization: state.lightSpecialization, dev: inputDevice() }));
 });
 
 for (const btn of document.querySelectorAll('#team-picker .team-btn')) {
@@ -4744,7 +4749,7 @@ for (const btn of document.querySelectorAll('#respawn-class [data-class]')) {
   });
 }
 for (const btn of document.querySelectorAll('#class-row [data-class]')) {
-  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class, btn.dataset.specialization ?? state.lightSpecialization));
+  btn.addEventListener('click', () => chooseShipClass(btn.dataset.class, btn.dataset.specialization));
 }
 
 $('share-btn').addEventListener('click', async () => {
