@@ -115,8 +115,8 @@ export function sanitizeLightSpecialization(value) {
 
 // Heavy variants. The legacy profile remains available as a compatibility baseline.
 export const HEAVY_SPECIALIZATIONS = Object.freeze({
-  guardiana: Object.freeze({ ...SHIP_CLASSES.pesada, specialization: 'guardiana', specializationLabel: 'Guardiana', shield: Object.freeze({ ...PLASMA_SHIELD, duration: 3, cooldown: 6 }) }),
-  tanque: Object.freeze({ ...SHIP_CLASSES.pesada, specialization: 'tanque', specializationLabel: 'Tanque', hp: 160, speed: 0.80, shield: PLASMA_SHIELD }),
+  guardiana: Object.freeze({ ...SHIP_CLASSES.pesada, specialization: 'guardiana', specializationLabel: 'Guardiana', blurb: '130 HP. Escudo frontal durante 3 s, recarga de 6 s.', shield: Object.freeze({ ...PLASMA_SHIELD, duration: 3, cooldown: 6 }) }),
+  tanque: Object.freeze({ ...SHIP_CLASSES.pesada, specialization: 'tanque', specializationLabel: 'Tanque', blurb: '160 HP, velocidad 80%. Escudo frontal durante 2 s, recarga de 8 s.', hp: 160, speed: 0.80, shield: PLASMA_SHIELD }),
 });
 export function sanitizeHeavySpecialization(value) {
   return value === 'tanque' ? 'tanque' : 'guardiana';
