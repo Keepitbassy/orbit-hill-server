@@ -1279,3 +1279,28 @@ test('Light wall stick only restores one charge, never both', () => {
   assert.equal(p.dashRechargeAt.length, 2, 'one refill, not two');
   assert.equal(m.startDash(p, -1), false, 'no third free dash');
 });
+
+
+test('Light LB requires a new press for the second charge', () => {
+  const m = freshTactical('tdm');
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.asteroids = []; m.covers = []; m.pickups = [];
+  m.dashCooldown = 2.6;
+  m.setInput(p.id, sanitizeInput({ seq: 1, dash: 1 }));
+  m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 1);
+  for (let i = 0; i < 20; i++) m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 1, 'holding LB must not consume charge two');
+  m.setInput(p.id, sanitizeInput({ seq: 2, dash: 0 }));
+  m.tick(DT);
+  m.setInput(p.id, sanitizeInput({ seq: 3, dash: -1 }));
+  m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 2, 'new LB press consumes second charge');
+  m.setInput(p.id, sanitizeInput({ seq: 4, dash: 0 }));
+  m.tick(DT);
+  m.setInput(p.id, sanitizeInput({ seq: 5, dash: 1 }));
+  m.tick(DT);
+  assert.equal(p.dashRechargeAt.length, 2, 'third LB press cannot bypass cooldown');
+});
