@@ -1261,3 +1261,21 @@ test('double dash prototype excludes Zero Dash and other classes', () => {
   m.dashCooldown = 0;
   assert.equal(m.doubleDashActive(p), false);
 });
+
+
+test('Light wall stick only restores one charge, never both', () => {
+  const m = freshTactical();
+  const p = m.addPlayer('p1', { name: 'Light', team: 'cyan', shipClass: 'ligera' });
+  m.addPlayer('p2', { name: 'Opponent', team: 'coral' });
+  beginPlaying(m);
+  m.dashCooldown = 2.6;
+  m.startDash(p, 1);
+  m.startDash(p, -1);
+  assert.equal(p.dashRechargeAt.length, 2);
+  m.stickToWall(p, 1, 0);
+  assert.equal(p.dashRechargeAt.length, 1, 'one recharge remains pending');
+  assert.equal(p.dashCd, 0, 'one charge was restored by wall impact');
+  m.startDash(p, 1);
+  assert.equal(p.dashRechargeAt.length, 2, 'one refill, not two');
+  assert.equal(m.startDash(p, -1), false, 'no third free dash');
+});
