@@ -988,7 +988,7 @@ const state = {
   battlefield: 'citadel',                       // mapa AUTORITATIVO de la partida
   battlefieldChoice: loadBattlefieldChoice(),   // elección del anfitrión (crear sala)
   model: loadModelChoice(),                     // cosmético propio (create/join/input)
-  lightSpecialization: 'acrobata',
+  lightSpecialization: loadLightSpecialization(),
   shipClass: loadClassChoice(),                 // clase de nave (Rey de la colina / Equipos)
   aiming: false,                                // intención de apuntado vigente
   aimAngle: 0,                                  // último ángulo apuntado (stick neutro)
@@ -1089,11 +1089,15 @@ function classOfId(id) {
 }
 
 /** Elegir clase en la sala: se guarda y se avisa al servidor. */
+function loadLightSpecialization() {
+  try { return sanitizeLightSpecialization(localStorage.getItem('orbit-hill-light-specialization')); } catch { return 'acrobata'; }
+}
+
 function chooseShipClass(id, specialization = state.lightSpecialization) {
   if (state.screen === 'playing' && !respawnClassOpen()) return;
   state.shipClass = sanitizeShipClass(id);
   state.lightSpecialization = sanitizeLightSpecialization(specialization);
-  try { localStorage.setItem('orbit-hill-class', state.shipClass); } catch { /* sin almacenamiento */ }
+  try { localStorage.setItem('orbit-hill-class', state.shipClass); localStorage.setItem('orbit-hill-light-specialization', state.lightSpecialization); } catch { /* sin almacenamiento */ }
   if (state.code) net.send({ t: 'class', shipClass: state.shipClass, lightSpecialization: state.lightSpecialization });
   renderClassPicker();
 }
@@ -1759,7 +1763,7 @@ net.on('open', () => {
   if (state.reconnectCode) {
     const code = state.reconnectCode;
     state.reconnectCode = null;
-    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, spectate: couch.tv || undefined, dev: inputDevice() });
+    net.send({ t: 'join', code, name: state.name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, lightSpecialization: state.lightSpecialization, spectate: couch.tv || undefined, dev: inputDevice() });
     return;
   }
   if (pendingAction) {
@@ -4442,7 +4446,7 @@ $('create-btn').addEventListener('click', () => {
   state.createMode = selectedMode;
   soloStartPending = setupPath === 'solo';
   whenConnected(() => net.send({
-    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass,
+    t: 'create', name: couch.tv ? 'Pantalla' : name, team: state.preferredTeam, mode: selectedMode, dev: inputDevice(), shipClass: state.shipClass, lightSpecialization: state.lightSpecialization,
     battlefield, model: state.model, ...room, ...(couch.tv ? { spectate: true } : {}),
   }));
 });
@@ -4458,7 +4462,7 @@ $('join-btn').addEventListener('click', () => {
   saveName(name);
   sfx.unlock();
   clearError(el.menuError);
-  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, dev: inputDevice() }));
+  whenConnected(() => net.send({ t: 'join', code, name, team: state.preferredTeam, model: state.model, shipClass: state.shipClass, lightSpecialization: state.lightSpecialization, dev: inputDevice() }));
 });
 
 for (const btn of document.querySelectorAll('#team-picker .team-btn')) {
