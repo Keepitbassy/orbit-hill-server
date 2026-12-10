@@ -4440,7 +4440,8 @@ export class Match {
       // 15: carga (0-1): láser de la Francotiradora o bola del Cañón.
       r2(this.usesBuster(p) ? Math.min(1, (p.charge ?? 0) / BUSTER.levels[1]) : chargeFraction(p.charge ?? 0)),
       // 16: progreso autoritativo de rendición, opcional para clientes antiguos.
-      ...(this.mode === 'koth' ? [p.downed ? r2(Math.min(1, (p.surrenderHold ?? 0) / 2)) : 0] : []),
+      ...(this.mode === 'koth' || this.doubleDashActive(p) ? [p.downed ? r2(Math.min(1, (p.surrenderHold ?? 0) / 2)) : 0] : []),
+      ...(this.doubleDashActive(p) ? [Array.from({ length: 2 }, (_, i) => r2(Math.max(0, ((p.dashRechargeAt ?? []).filter(at => at > this.time).sort((a,b) => a-b)[i] ?? this.time) - this.time)))] : []),
     ]);
     const cs = on
       ? this.covers.map((c) => [
