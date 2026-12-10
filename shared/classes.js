@@ -96,6 +96,18 @@ export function classesActive(mode, tactical = true) {
 }
 
 /** Clase efectiva: la elegida si el modo usa clases; si no, Caza. */
-export function shipClassFor(id, mode, tactical = true) {
-  return SHIP_CLASSES[classesActive(mode, tactical) ? sanitizeShipClass(id) : SHIP_CLASS_DEFAULT];
+export function shipClassFor(id, mode, tactical = true, specialization) {
+  const selected = classesActive(mode, tactical) ? sanitizeShipClass(id) : SHIP_CLASS_DEFAULT;
+  if (selected === 'ligera' && specialization !== undefined) return LIGHT_SPECIALIZATIONS[sanitizeLightSpecialization(specialization)];
+  return SHIP_CLASSES[selected];
+}
+
+// Light specializations: legacy selection defaults to the validated Acrobat.
+export const LIGHT_SPECIALIZATIONS = Object.freeze({
+  acrobata: Object.freeze({ ...SHIP_CLASSES.ligera, specialization: 'acrobata', specializationLabel: 'Acróbata', dashCharges: 2 }),
+  interceptora: Object.freeze({ ...SHIP_CLASSES.ligera, specialization: 'interceptora', specializationLabel: 'Interceptora', speed: 1.30, dashCharges: 1 }),
+});
+
+export function sanitizeLightSpecialization(value) {
+  return value === 'interceptora' ? value : 'acrobata';
 }
