@@ -118,16 +118,16 @@ export function readPad(pad, profile = 'citadel') {
     // girar la nave a toda velocidad sola.
     rot: state.sticks.rightX > TURN_STICK_THRESHOLD ? 1 : state.sticks.rightX < -TURN_STICK_THRESHOLD ? -1 : 0,
     aimAngle: Math.hypot(right.x, right.y) > 0 ? Math.atan2(right.y, right.x) : null,
-    aim: aiming, thrust: down(4),
-    fire: state.v2.thrust, sniper: down(5), dashReleased: false,
+    aim: aiming, thrust: down(5), dashHeld: down(4),
+    fire: state.v2.thrust, sniper: false, dashReleased: false,
   };
-  state.input = { rot: 0, thrust: down(4), brake: false, fire: state.v2.thrust, boost: false };
+  state.input = { rot: 0, thrust: down(5), brake: false, fire: state.v2.thrust, boost: false };
   state.tactical = { weaponToggle: down(2) || down(15), interact: down(3), dash: 0 };
   state.buttons = {
     confirm: down(0), back: down(1), scoreboard: down(8), menu: down(9),
     weapon: down(2) || down(15), interact: down(3),
     smoke: down(0), bounce: down(1), aim: aiming,
-    selectAuto: down(14), selectSniper: down(13), selectBoomer: down(12), sniper: down(5),
+    selectAuto: down(14), selectSniper: down(13), selectBoomer: down(12), sniper: false, dash: down(4),
   };
   state.v2.smoke = down(0);
   state.v2.bounce = down(1);
@@ -161,7 +161,7 @@ export class Controller {
     this.nextMove = 0;
     this.lastDirection = 0;
     this.profile = 'citadel';
-    this.previousThrust = false;
+    this.previousDash = null;
     this.gameplayBlocked = false;
     this.lastState = null;
   }
@@ -171,7 +171,7 @@ export class Controller {
     if (next === this.profile) return;
     this.profile = next;
     this.previous = {};
-    this.previousThrust = false;
+    this.previousDash = null;
     this.nextMove = 0;
     this.lastDirection = 0;
   }
@@ -179,7 +179,7 @@ export class Controller {
   // Menus retain navigation, but gameplay must see release before rearming.
   suppressGameplay() {
     this.gameplayBlocked = true;
-    this.previousThrust = false;
+    this.previousDash = null;
     neutralizeGameplay(this.lastState);
   }
 
@@ -191,14 +191,13 @@ export class Controller {
     const pad = current ?? pads.find(p => p.mapping === 'standard') ?? pads[0];
     const index = pad?.index ?? null;
     const changed = this.index !== index;
-    if (changed) { this.previous = {}; this.previousThrust = false; this.nextMove = 0; this.lastDirection = 0; }
+    if (changed) { this.previous = {}; this.previousDash = null; this.nextMove = 0; this.lastDirection = 0; }
     this.index = index;
     const state = readPad(pad, this.profile);
     if (state.assteroids) {
-      state.assteroids.dashReleased = this.previousThrust && !state.assteroids.thrust &&
-        Math.hypot(state.assteroids.moveX, state.assteroids.moveY) > 0.3;
-      this.previousThrust = state.assteroids.thrust;
-    } else this.previousThrust = false;
+      state.assteroids.dashReleased = !changed && this.previousDash === false && state.assteroids.dashHeld;
+      this.previousDash = state.assteroids.dashHeld;
+    } else this.previousDash = null;
     const pressed = {};
     for (const [key, value] of Object.entries(state.buttons)) pressed[key] = value && !this.previous[key];
     this.previous = state.buttons;
@@ -220,7 +219,7 @@ export class Controller {
       const held = Object.entries(state.buttons).some(([key, value]) => value && key !== 'menu' && key !== 'scoreboard') ||
         state.input.fire || state.input.thrust || state.input.boost || state.input.brake || state.assteroids?.thrust ||
         Math.hypot(state.sticks.leftX, state.sticks.leftY, state.sticks.rightX, state.sticks.rightY) > 0.25;
-      if (held) { neutralizeGameplay(result); this.previousThrust = false; }
+      if (held) { neutralizeGameplay(result); this.previousDash = null; }
       else this.gameplayBlocked = false;
     }
     this.lastState = result;

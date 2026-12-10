@@ -164,6 +164,8 @@ export function sanitizeInput(raw) {
   if (Object.hasOwn(raw, 'aim')) {
     input.aim = raw.aim === true;
   }
+  if (Object.hasOwn(raw, 'precision')) input.precision = raw.precision === true;
+  if (Object.hasOwn(raw, 'sniperCharge')) input.sniperCharge = raw.sniperCharge === true;
   if (Object.hasOwn(raw, 'aimAngle')) {
     const angle = sanitizeAimAngle(raw.aimAngle);
     if (angle !== null) input.aimAngle = angle;

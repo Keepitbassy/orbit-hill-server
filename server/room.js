@@ -559,9 +559,10 @@ export class Room {
       case 'class': {
         // Clase de nave: solo entre partidas (en la sala o al terminar).
         if (typeof msg.shipClass !== 'string') return;
-        client.shipClass = msg.shipClass;
         if (!this.match.setShipClass(client.playerId, msg.shipClass)) {
           client.send({ t: 'error', code: 'class_locked', message: 'La clase se cambia en la sala o mientras esperas reaparecer.' });
+        } else {
+          client.shipClass = this.match.getPlayer(client.playerId).shipClass;
         }
         return;
       }
