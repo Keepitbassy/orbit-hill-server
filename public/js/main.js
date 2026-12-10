@@ -2077,12 +2077,13 @@ function handleEvents(snap) {
         break;
       case 'hit':
         sfx.hit(ev, ev.id === state.selfId);
-        shake.add(2.5);
+        // Only damage to the local pilot shakes the camera; remote hits retain world-space feedback.
+        if (ev.id === state.selfId && !state.spectator && !couch.tv) shake.add(2.5);
         particles.burst(ev.x, ev.y, 7, { color: TEAM_COLORS[ev.team] ?? '#fff', speed: 200, life: 0.35, size: 2.4 });
         break;
       case 'shield':
         sfx.shield(ev);
-        particles.ring(ev.x, ev.y, { radius: 30, color: '#ffffff', life: 0.45, size: 2 });
+        particles.ring(ev.x, ev.y, { radius: 30, color: '#7dd3fc', life: 0.45, size: 3 });
         break;
       case 'boom': {
         const scale = ev.s ?? 0;
