@@ -3877,8 +3877,14 @@ export class Match {
     p.dashVy = 0;
     p.vx = 0;
     p.vy = 0;
-    p.dashCd = 0;
-    p.dashRechargeAt = [];
+    // The classic wall collision refreshes one dash; never refill both Light charges.
+    if (this.doubleDashActive(p)) {
+      p.dashRechargeAt = (p.dashRechargeAt ?? []).filter(at => at > this.time);
+      if (p.dashRechargeAt.length) p.dashRechargeAt.shift();
+      p.dashCd = p.dashRechargeAt.length >= 2 ? Math.max(0, Math.min(...p.dashRechargeAt) - this.time) : 0;
+    } else {
+      p.dashCd = 0;
+    }
     this.emit({ k: 'wallstick', id: p.id, x: Math.round(p.x - nx * SHIP.radius), y: Math.round(p.y - ny * SHIP.radius), team: p.team });
   }
 
