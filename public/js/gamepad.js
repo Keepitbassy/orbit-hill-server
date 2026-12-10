@@ -71,7 +71,7 @@ function readStandardPad(pad) {
     },
     buttons: {
       confirm: down(0), back: down(1), scoreboard: down(8), menu: down(9),
-      weapon: down(2), interact: down(3),
+      classMenu: down(2), weapon: down(2), interact: down(3),
       // v0.2: flancos que el cliente traduce a `smoke` y `bounce` del contrato.
       bounce: down(0), smoke: down(11), aim: aimTrigger,
     },
@@ -125,7 +125,7 @@ export function readPad(pad, profile = 'citadel') {
   state.tactical = { weaponToggle: down(2) || down(15), interact: down(3), dash: 0 };
   state.buttons = {
     confirm: down(0), back: down(1), scoreboard: down(8), menu: down(9),
-    weapon: down(2) || down(15), interact: down(3),
+    classMenu: down(2), weapon: down(2) || down(15), interact: down(3),
     smoke: down(0), bounce: down(1), aim: aiming,
     selectAuto: down(14), selectSniper: down(13), selectBoomer: down(12), sniper: false, dash: down(4),
   };
