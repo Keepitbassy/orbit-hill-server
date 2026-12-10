@@ -2989,7 +2989,7 @@ function updateController(now, { suppressConfirm = false, menuOnly = false } = {
   // Muerto esperando reaparecer: ◀ ▶ de la cruceta cambian de clase.
   const navLR = pad.nav === 'left' ? -1 : pad.nav === 'right' ? 1 : 0;
   if (respawnClassEligible()) {
-    if (!respawnPicker && pad.pressed.weapon) { openRespawnPicker(); }
+    if (!respawnPicker && pad.pressed.classMenu) { openRespawnPicker(); }
     else if (respawnPicker && pad.pressed.back) { respawnPicker = false; respawnDraft = null; }
     else if (respawnPicker && pad.pressed.confirm) { confirmRespawnPicker(); }
     else if (!respawnPicker && pad.pressed.confirm) { requestManualRespawn(); }
