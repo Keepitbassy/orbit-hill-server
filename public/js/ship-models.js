@@ -93,14 +93,19 @@ function hexA(hex, alpha) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
+/** Añade una línea al contexto o a un Path2D en coordenadas locales. */
+export function appendHullLine(path, points, radius = 1) {
+  for (let i = 0; i < points.length; i++) {
+    const [x, y] = points[i];
+    if (i === 0) path.moveTo(x * radius, y * radius);
+    else path.lineTo(x * radius, y * radius);
+  }
+}
+
 /** Traza un polígono cosmético local (paneles de ala, módulos) sin fill. */
 function traceLocalPolygon(ctx, points, radius) {
   ctx.beginPath();
-  for (let i = 0; i < points.length; i++) {
-    const [x, y] = points[i];
-    if (i === 0) ctx.moveTo(x * radius, y * radius);
-    else ctx.lineTo(x * radius, y * radius);
-  }
+  appendHullLine(ctx, points, radius);
   ctx.closePath();
 }
 
@@ -113,12 +118,7 @@ export function hullPoints(model, radius = SHIP.radius) {
 /** Traza la silueta del modelo en el contexto (path abierto, sin fill). */
 export function hullPath(ctx, model, radius = SHIP.radius) {
   const pts = hullPoints(model, radius);
-  ctx.beginPath();
-  for (let i = 0; i < pts.length; i++) {
-    if (i === 0) ctx.moveTo(pts[i][0], pts[i][1]);
-    else ctx.lineTo(pts[i][0], pts[i][1]);
-  }
-  ctx.closePath();
+  traceLocalPolygon(ctx, pts, 1);
   return pts;
 }
 

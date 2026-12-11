@@ -13,6 +13,13 @@
 - Gira y dispara en las cuatro direcciones. La boca del cañón queda sobre el eje central del tiro. Comprueba el empuje normal, el boost, el escudo frontal, los impactos y el derribo con rescate. El arco debe rotar junto con el morro y las llamas deben salir de las tres toberas al propulsar.
 - Alterna Tanque y otra especialización en la sala y repite la ronda. Comprueba ambos tipos de cámara y los zooms **Medio** y **Muy cerca**. En el inspector deben aparecer cuatro WebP en la carga inicial y las maniobras de combate deben usar los recursos ya cargados.
 
+## Prueba de Neón táctico
+
+1. Usa el servicio independiente `orbit-hill-remaster-v1`. Comprueba que está vinculado a `experimental/visual-remaster-v1`. Una vez publicado el commit de Neón en esa rama, selecciona **Manual Deploy → Deploy a specific commit** con su SHA en el servicio de prueba. Confirma que el despliegue figure como **Live**, que `/health` responda `200` con `ok: true` y que el selector muestre **Neón táctico**. [Desplegar un commit específico en Render](https://render.com/docs/deploys#deploying-a-specific-commit)
+2. Crea una sala de **Combate por equipos** con Precisión en Coral y Ráfaga en Cyan. Intercambia los equipos en la siguiente ronda. La silueta identifica la especialización y las líneas interiores identifican el equipo. Comprueba que las luces amarillas siguen el porcentaje de carga del HUD, que los propulsores aparecen al acelerar y que el rayo de ambas Artilleras sale por el eje central.
+3. Prueba los zooms **Medio** y **Muy cerca**. Los aros permanentes se ocultan en Neón. Comprueba que la esquiva y las habilidades siguen visibles en el HUD y que los escudos, la retícula y el SOS aparecen cuando corresponden. Cambia de estilo en Controles, vuelve a **Neón táctico** y recarga para comprobar la persistencia.
+4. En iPhone, repite la captura de rendimiento de abajo con las dos Artilleras y la misma configuración en todas las pasadas. Alterna **Clásicas → Neón táctico → Clásicas → Neón táctico**. Los cascos Neón reutilizan trazados vectoriales y su aparición en partida no solicita imágenes adicionales.
+
 ## Rendimiento en iPhone físico
 
 1. Abre la URL de prueba en Safari. Registra modelo, versión de iOS y orientación. Mantén la misma red y desactiva el modo de bajo consumo. En **Controles**, fija **Calidad Alta**, **60 FPS**, cámara de **Seguimiento** y zoom **Muy cerca**. Conecta el iPhone a la Mac y abre el Inspector web remoto. [Activar el Inspector web](https://webkit.org/web-inspector/enabling-web-inspector/)

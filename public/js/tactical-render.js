@@ -29,6 +29,7 @@ import { TACTICAL } from '../../shared/tactical.js';
 // catálogo de shared/ships.js), así que la geometría vive en un único sitio.
 import { hullPath } from './ship-models.js';
 import { drawGuardianaHull } from './guardiana-sprites.js';
+import { drawNeonLaserHull } from './neon-laser-hulls.js';
 
 const TAU = Math.PI * 2;
 
@@ -692,10 +693,13 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
   }
 
   // Casco apagado: silueta del modelo real, sin relleno brillante.
-  if (opts.hullTexture) {
+  const { hullTexture, neonHull } = opts;
+  const customHull = hullTexture || neonHull;
+  if (customHull) {
     ctx.save();
     ctx.globalAlpha *= 0.42;
-    drawGuardianaHull(ctx, opts.hullTexture, radius);
+    if (hullTexture) drawGuardianaHull(ctx, hullTexture, radius);
+    else drawNeonLaserHull(ctx, neonHull, color, null);
     ctx.restore();
   } else {
     hullPath(ctx, p.model, radius);
@@ -710,7 +714,7 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
   ctx.setLineDash([radius * 0.22, radius * 0.18]);
   ctx.strokeStyle = hexA(revivable ? TACTICAL_STYLE.sos : TACTICAL_STYLE.coral, 0.75);
   ctx.lineWidth = 1.4;
-  if (opts.hullTexture) {
+  if (customHull) {
     ctx.beginPath();
     ctx.moveTo(radius * 0.5, -radius * 0.25);
     ctx.lineTo(radius * 0.1, -radius * 0.1);
@@ -737,7 +741,7 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
  * Nave derribada. Dibuja SIEMPRE su propio save/restore y funciona aunque
  * `player.alive === false`. `opts`:
  *   time, radius, color, scale, isSelf, info (de tacticalPlayer), label,
- *   seconds (total del contrato), helpInRange, ownerColor, hullTexture.
+ *   seconds (total del contrato), helpInRange, hullTexture, neonHull, showLocator.
  */
 export function drawDownedShip(ctx, p, opts = {}) {
   const time = num(opts.time, 0);
@@ -759,7 +763,7 @@ export function drawDownedShip(ctx, p, opts = {}) {
   ctx.save();
 
   // Distintivo de la nave propia cuando la escala es muy pequeña.
-  if (isSelf && scale < 0.55) {
+  if (isSelf && scale < 0.55 && opts.showLocator !== false) {
     ctx.save();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 1.2 / scale;

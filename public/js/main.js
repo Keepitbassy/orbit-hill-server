@@ -4418,7 +4418,7 @@ const fpsSelect = $('graphics-fps');
 const graphicsStyleKey = 'orbit-hill-graphics-style';
 const graphicsStyleSelects = document.querySelectorAll('[data-graphics-style]');
 function applyGraphicsStyle(value) {
-  renderer.graphicsStyle = value === 'remastered' ? 'remastered' : 'classic';
+  renderer.graphicsStyle = value === 'remastered' || value === 'neon' ? value : 'classic';
   for (const select of graphicsStyleSelects) select.value = renderer.graphicsStyle;
 }
 try { applyGraphicsStyle(localStorage.getItem(graphicsStyleKey)); } catch { /* modo privado */ }

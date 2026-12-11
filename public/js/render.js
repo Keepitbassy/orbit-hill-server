@@ -68,6 +68,7 @@ import {
 // silueta distinta, y un solo sitio para la geometría del casco.
 import { drawHullThruster, drawShipHull } from './ship-models.js';
 import { GUARDIANA_THRUSTERS, drawGuardianaHull, guardianaTexture } from './guardiana-sprites.js';
+import { drawNeonLaserHull, neonLaserHull } from './neon-laser-hulls.js';
 import { MAYHEM, shipScale } from '/shared/mayhem.js';
 
 const TAU = Math.PI * 2;
@@ -2224,7 +2225,10 @@ export class Renderer {
   }
 
   drawShip(ctx, p, isSelf, opts = {}) {
-    const color = p.color ?? TEAM_COLORS[p.team] ?? '#9fc4ff';
+    const teamColor = TEAM_COLORS[p.team];
+    const color = p.color ?? teamColor ?? '#9fc4ff';
+    const neonStyle = this.graphicsStyle === 'neon';
+    const neonHull = neonStyle ? neonLaserHull(p.specialization) : null;
     // Clase de nave: la Pesada se ve más grande y la Ligera más chica.
     const sc = shipScale(p.buffs) * (p.classLook ?? 1);
     const texture = this.graphicsStyle === 'remastered' && p.specialization === 'guardiana'
@@ -2237,7 +2241,7 @@ export class Renderer {
       drawDownedShip(ctx, p, {
         time: this.time,
         radius: SHIP.radius,
-        color,
+        color: neonHull ? teamColor ?? color : color,
         scale: this.scale,
         isSelf,
         info,
@@ -2246,6 +2250,8 @@ export class Renderer {
         downedMaxHp: TACTICAL.downed.hp,
         helpInRange: opts.helpInRange === true,
         hullTexture: texture,
+        neonHull,
+        showLocator: !neonStyle,
       });
       return;
     }
@@ -2261,7 +2267,7 @@ export class Renderer {
     const ringK = 1 / Math.max(this.scale, 0.08);
     // La referencia blanca solo hace falta sin el dial de esquiva (que ya
     // marca la propia nave en los modos tácticos).
-    if (isSelf && this.scale < 0.55 && !opts.tactical) {
+    if (!neonStyle && isSelf && this.scale < 0.55 && !opts.tactical) {
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.lineWidth = 1.2 / this.scale;
@@ -2281,14 +2287,22 @@ export class Renderer {
     ctx.globalAlpha = protectedNow && blink ? 0.55 : 1;
 
     if (p.thrusting) {
-      drawHullThruster(ctx, p.model, { color, boosting: p.boosting, radius: SHIP.radius,
-        thrusters: texture ? GUARDIANA_THRUSTERS : undefined });
+      drawHullThruster(ctx, p.model, {
+        color: neonHull ? teamColor ?? color : color,
+        boosting: p.boosting,
+        radius: SHIP.radius,
+        thrusters: neonHull?.thrusters ?? (texture ? GUARDIANA_THRUSTERS : undefined),
+      });
     }
-    const star = (p.buffs?.star ?? 0) > 0;
-    const ascend = (p.buffs?.ascend ?? 0) > 0;
-    const hullColor = star ? `hsl(${(this.time * 540) % 360}, 100%, 66%)` : ascend ? '#ffd84a' : color;
-    if (texture) drawGuardianaHull(ctx, texture, SHIP.radius, star || ascend ? hullColor : null);
-    else drawShipHull(ctx, p.model, { color: hullColor, isSelf, radius: SHIP.radius, time: this.time });
+    if (neonHull) {
+      drawNeonLaserHull(ctx, neonHull, teamColor ?? color, p.charging ? p.charge01 ?? 0 : 0);
+    } else {
+      const star = (p.buffs?.star ?? 0) > 0;
+      const ascend = (p.buffs?.ascend ?? 0) > 0;
+      const hullColor = star ? `hsl(${(this.time * 540) % 360}, 100%, 66%)` : ascend ? '#ffd84a' : color;
+      if (texture) drawGuardianaHull(ctx, texture, SHIP.radius, star || ascend ? hullColor : null);
+      else drawShipHull(ctx, p.model, { color: hullColor, isSelf, radius: SHIP.radius, time: this.time });
+    }
 
     // Marca de buffs activos sobre el casco (rápido / triple).
     if (p.rapid) {
@@ -2350,33 +2364,36 @@ export class Renderer {
     if (p.charging) {
       const c = Math.max(0, Math.min(1, p.charge01 ?? 0));
       const nose = SHIP.radius * sc + 4;
-      const nx = p.x + Math.cos(p.angle) * nose;
-      const ny = p.y + Math.sin(p.angle) * nose;
       const buster = p.chargeKind === 'buster';
       // Cañón: amarillo con la bola mediana, color de equipo con la grande.
       // Parpadea cuando la bola está lista.
-      const teamColor = TEAM_COLORS[p.team] ?? '#9ff0ff';
+      const beamColor = teamColor ?? '#9ff0ff';
       const lvl2 = buster && p.busterStage === 2;
-      const color = buster ? (lvl2 ? teamColor : p.busterStage === 1 ? '#ffe066' : '#ffffff') : teamColor;
+      const chargeColor = buster ? (lvl2 ? beamColor : p.busterStage === 1 ? '#ffe066' : '#ffffff') : beamColor;
       ctx.save();
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 10 + c * 18;
-      ctx.fillStyle = color;
-      ctx.globalAlpha = (0.55 + c * 0.45) * (lvl2 ? 0.75 + Math.sin(this.time * 28) * 0.25 : 1);
-      ctx.beginPath();
-      ctx.arc(nx, ny, buster ? 3 + c * 8 : 2.5 + c * 4.5, 0, TAU);
-      ctx.fill();
-      if (buster && c > 0.2) {
-        // Chispas que giran alrededor de la nave mientras carga.
-        ctx.globalAlpha = 0.6;
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = color;
-        const r = SHIP.radius * sc + 6 + c * 6;
-        for (let i = 0; i < 3; i++) {
-          const a = this.time * (6 + c * 8) + (i * TAU) / 3;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r, a, a + 0.5);
-          ctx.stroke();
+      // Las luces del casco Neón ocupan el lugar del brillo del morro.
+      if (!neonHull) {
+        const nx = p.x + Math.cos(p.angle) * nose;
+        const ny = p.y + Math.sin(p.angle) * nose;
+        ctx.shadowColor = chargeColor;
+        ctx.shadowBlur = 10 + c * 18;
+        ctx.fillStyle = chargeColor;
+        ctx.globalAlpha = (0.55 + c * 0.45) * (lvl2 ? 0.75 + Math.sin(this.time * 28) * 0.25 : 1);
+        ctx.beginPath();
+        ctx.arc(nx, ny, buster ? 3 + c * 8 : 2.5 + c * 4.5, 0, TAU);
+        ctx.fill();
+        if (buster && c > 0.2) {
+          // Chispas que giran alrededor de la nave mientras carga.
+          ctx.globalAlpha = 0.6;
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = chargeColor;
+          const r = SHIP.radius * sc + 6 + c * 6;
+          for (let i = 0; i < 3; i++) {
+            const a = this.time * (6 + c * 8) + (i * TAU) / 3;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r, a, a + 0.5);
+            ctx.stroke();
+          }
         }
       }
       const laserAngle = p.guideAngle === undefined ? p.angle : p.guideAngle;
@@ -2384,7 +2401,7 @@ export class Renderer {
         const len = p.laserGuideRange;
         ctx.shadowBlur = 0;
         ctx.globalAlpha = 0.22 + c * 0.25;
-        ctx.strokeStyle = color;
+        ctx.strokeStyle = chargeColor;
         ctx.lineWidth = Math.max(1, 1.2 / Math.max(this.scale, 0.08));
         ctx.setLineDash([10, 8]);
         ctx.beginPath();
@@ -2425,7 +2442,7 @@ export class Renderer {
 
     // Aro de piloto humano: identifica tu nave (y la de tus amigos) frente a
     // bots, asteroides y fondo, con grosor constante en pantalla.
-    if (!p.bot) {
+    if (!neonStyle && !p.bot) {
       ctx.save();
       const k = 1 / Math.max(this.scale, 0.08);
       ctx.globalAlpha = 0.7;
@@ -2472,13 +2489,8 @@ export class Renderer {
     }
   }
 
-  /**
-   * Dial de esquiva (recarga del dash) alrededor del casco y chip del arma
-   * activa bajo la nave. Solo para la nave propia: el estado táctico real del
-   * snapshot decide cuándo está lista la esquiva.
-   */
-  drawTacticalSelf(ctx, p, mode) {
-    const info = tacticalPlayer(p, TACTICAL);
+  /** Dial de recarga de la esquiva alrededor del casco. */
+  drawDashDial(ctx, p, info) {
     const dash = dashState(info, this.dashCooldown);
     const ready = dash.ready;
     const frac = dash.fraction;
@@ -2524,6 +2536,13 @@ export class Renderer {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  /** Retícula y arma equipada de la nave propia. */
+  drawTacticalSelf(ctx, p, mode) {
+    const info = tacticalPlayer(p, TACTICAL);
+    // En Neón, la recarga de esquiva se lee en el HUD.
+    if (this.graphicsStyle !== 'neon') this.drawDashDial(ctx, p, info);
 
     // Retícula de apuntado (botón derecho / LT-L2): pequeña, con la carga
     // estable del disparo. Nunca cambia el zoom: se dibuja en unidades de mundo.

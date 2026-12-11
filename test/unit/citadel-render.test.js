@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { SHIP } from '../../shared/constants.js';
+import { SHIP, TEAM_COLORS } from '../../shared/constants.js';
 import { SHIP_HULLS, shipHull } from '../../shared/ships.js';
 import {
   PAD_RADIUS,
@@ -61,7 +61,16 @@ export async function resolve(specifier, context, next) {
   }
   return next(specifier, context);
 }`)}`);
+const nativePath2D = globalThis.Path2D;
+globalThis.Path2D = class RecordedPath {
+  points = [];
+  starts = [];
+  moveTo(x, y) { this.starts.push([x, y]); this.points.push([x, y]); }
+  lineTo(x, y) { this.points.push([x, y]); }
+  closePath() {}
+};
 const { Renderer } = await import('../../public/js/render.js');
+globalThis.Path2D = nativePath2D;
 
 // ───────────────────────────────────────────────────────── stub de canvas
 
@@ -146,8 +155,8 @@ function makeCtx() {
     fillRect: (...a) => rec('fillRect', ...a),
     strokeRect: (...a) => rec('strokeRect', ...a),
     clip: () => rec('clip'),
-    fill() { ops.push(['fill', ctx.fillStyle, ctx.globalAlpha]); },
-    stroke() { ops.push(['stroke', ctx.strokeStyle, ctx.globalAlpha]); },
+    fill(...paths) { ops.push(['fill', ctx.fillStyle, ctx.globalAlpha, ...paths]); },
+    stroke(...paths) { ops.push(['stroke', ctx.strokeStyle, ctx.globalAlpha, ...paths]); },
     setLineDash(dash) {
       if (!Array.isArray(dash)) throw new Error('setLineDash(): se esperaba un array');
       finite('setLineDash', dash);
@@ -734,6 +743,67 @@ test('una Guardiana derribada conserva su casco y las señales dinámicas de res
   assert.equal(ctx.ops.find((o) => o[0] === 'drawImage')?.[1], 'coral128');
   assert.ok(ctx.ops.some((o) => o[0] === 'fillText' && o[1].includes('+5s')));
   assert.ok(ctx.ops.some((o) => o[0] === 'arc' && o[1] === 320 && o[2] === 360));
+});
+
+test('Neón separa los dos perfiles láser del equipo, con toberas y carga reales', () => {
+  const { renderer } = newRenderer();
+  renderer.graphicsStyle = 'neon';
+  renderer.scale = 0.72;
+  const ship = { x: 180, y: 300, angle: Math.PI / 4, model: 'viper', hp: 90, alive: true, classLook: 0.96 };
+  const draw = (specialization, team, overrides = {}) => {
+    const ctx = makeCtx();
+    renderer.drawShip(ctx, { ...ship, specialization, team, color: '#aa22ff', ...overrides }, false);
+    assert.equal(ctx.depth, 0);
+    return ctx.ops;
+  };
+  const stroke = (ops, color) => ops.find((o) => o[0] === 'stroke' && o[1] === color && o[3]);
+  const width = (path) => 2 * Math.max(...path.points.map(([,y]) => y));
+  for (const team of ['cyan', 'coral']) {
+    const precision = draw('precision', team, { thrusting: true, charging: true, charge01: 0.5 });
+    const rafaga = draw('rafaga', team, { thrusting: true, boosting: true, charging: true, charge01: 1 });
+    const idle = draw('rafaga', team, { charge01: 1 });
+    const precisionOutline = stroke(precision, '#f3fbff')[3];
+    const rafagaOutline = stroke(rafaga, '#f3fbff')[3];
+    assert.ok(width(rafagaOutline) > width(precisionOutline) * 1.5);
+    assert.equal(rafagaOutline, stroke(idle, '#f3fbff')[3], 'reutiliza el trazado');
+    assert.ok(stroke(precision, TEAM_COLORS[team]) && stroke(rafaga, TEAM_COLORS[team]));
+    assert.equal(precision.filter(([op]) => op === 'createLinearGradient').length, 2);
+    assert.equal(rafaga.filter(([op]) => op === 'createLinearGradient').length, 3);
+    assert.equal(idle.filter(([op]) => op === 'createLinearGradient').length, 0);
+    const precisionLights = stroke(precision, '#ffe263');
+    const rafagaLights = stroke(rafaga, '#ffe263');
+    assert.equal(precisionLights[3].starts.filter(([x]) => x > SHIP.radius * 0.7).length, 1);
+    assert.equal(rafagaLights[3].starts.filter(([x]) => x > SHIP.radius * 0.7).length, 4);
+    assert.ok(stroke(idle, '#ffe263')[2] < precisionLights[2] && precisionLights[2] < rafagaLights[2]);
+  }
+  assert.equal(stroke(draw('tanque', 'cyan'), '#f3fbff'), undefined);
+  for (const style of ['classic', 'remastered']) {
+    renderer.graphicsStyle = style;
+    assert.equal(stroke(draw('precision', 'cyan'), '#f3fbff'), undefined);
+  }
+});
+
+test('Neón oculta los aros permanentes y conserva las señales de combate y rescate', () => {
+  const { renderer } = newRenderer();
+  renderer.scale = 0.42;
+  const ship = { x: 160, y: 280, angle: 0, team: 'coral', specialization: 'rafaga', hp: 90, alive: true };
+  const draw = (overrides = {}, tactical = true) => {
+    const ctx = makeCtx();
+    renderer.drawShip(ctx, { ...ship, ...overrides }, true, { tactical });
+    assert.equal(ctx.depth, 0);
+    return ctx.ops;
+  };
+  const arcs = (ops) => ops.filter((o) => o[0] === 'arc' && o[1] === ship.x && o[2] === ship.y);
+  assert.ok(arcs(draw()).length > 0, 'Clásicas dibuja los aros');
+  renderer.graphicsStyle = 'neon';
+  assert.equal(arcs(draw()).length, 0, 'oculta el aro de piloto y el dial de esquiva');
+  assert.equal(arcs(draw({}, false)).length, 0, 'oculta el aro de referencia a distancia');
+  assert.ok(arcs(draw({ shield: true })).length > 0, 'la burbuja de escudo sigue visible');
+  assert.ok(draw({ charging: true, charge01: 0.5, laserGuideRange: 600 }).some((o) => o[0] === 'lineTo' && o[1] > ship.x + 600));
+  const downed = draw({ downed: true, downedRemaining: 5 });
+  assert.ok(downed.some((o) => o[0] === 'stroke' && o[1] === '#f3fbff' && o[2] < 0.5));
+  assert.ok(downed.some((o) => o[0] === 'fillText' && o[1].includes('+5s')));
+  assert.equal(arcs(downed).length, 2, 'solo pulsa el SOS');
 });
 
 // ═══════════════════════════════════════════════ integración: frame completo
