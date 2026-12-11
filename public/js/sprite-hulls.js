@@ -1,12 +1,15 @@
 // El ancho y el largo son unidades de dibujo del mundo. Los puntos se miden
 // sobre la textura (u, v) con la proa arriba. El pivote coincide con la posición
 // del piloto. En el espacio de la nave, +x apunta al frente.
-function defineHull({ id, label, width, length, pivot, muzzle, nozzles, thrustSize, charged = false, levels = [256, 512] }) {
+function defineHull({
+  id, label, width, length, pivot, muzzle, nozzles, thrustSize,
+  charged = false, levels = [256, 512], format = 'webp', shieldEmitters = [],
+}) {
   const left = width * pivot[0];
   const top = length * pivot[1];
   const toLocal = ([u, v]) => ({ x: top - v * length, y: u * width - left });
   return Object.freeze({
-    id, label, width, length, left, top, levels, charged, thrustSize,
+    id, label, width, length, left, top, levels, format, charged, thrustSize, shieldEmitters,
     extent: Math.hypot(Math.max(left, width - left), Math.max(top, length - top)),
     muzzle: toLocal(muzzle),
     // drawHullThruster recibe anclajes en unidades de su propio efecto.
@@ -31,9 +34,18 @@ export const NEON_HULLS = Object.freeze({
     nozzles: [[0.38, 0.951, 0.036], [0.5, 0.973, 0.042], [0.619, 0.951, 0.036]], charged: true,
   }),
   guardiana: defineHull({
-    id: 'guardiana', label: 'Guardiana', width: 79.5, length: 71.85,
-    pivot: [0.5, 0.502], muzzle: [0.5, 0.061], thrustSize: 18,
-    nozzles: [[0.298, 0.954, 0.044], [0.5, 0.959, 0.048], [0.702, 0.954, 0.044]],
+    id: 'guardiana', label: 'Guardiana', width: 79.5, length: 62.5,
+    pivot: [0.5, 0.5], muzzle: [0.5, 0.055], thrustSize: 18,
+    nozzles: [[0.348, 0.919, 0.028], [0.663, 0.919, 0.028]],
+    shieldEmitters: [[0.160, 0.491, 0.063], [0.852, 0.493, 0.063]],
+    levels: [128, 256], format: 'png',
+  }),
+  tanque: defineHull({
+    id: 'tanque', label: 'Tanque', width: 83.5, length: 67.2,
+    pivot: [0.5, 0.5], muzzle: [0.5, 0.047], thrustSize: 19,
+    nozzles: [[0.324, 0.971, 0.030], [0.500, 0.976, 0.029], [0.683, 0.972, 0.030]],
+    shieldEmitters: [[0.196, 0.200, 0.054], [0.797, 0.200, 0.054]],
+    levels: [128, 256], format: 'png',
   }),
 });
 
@@ -100,14 +112,46 @@ function outlineHull(image) {
   return { body, padding: { x: pad / width, y: pad / height } };
 }
 
+// Los puntos luminosos se preparan con la textura. Solo se componen cuando el
+// servidor indica que el escudo frontal está activo.
+function shieldLightLayer(image, hull, team) {
+  if (!hull.shieldEmitters.length) return null;
+  const layer = document.createElement('canvas');
+  layer.width = image.width;
+  layer.height = image.height;
+  const ctx = layer.getContext('2d');
+  if (!ctx) return null;
+  const color = team === 'coral' ? '255, 130, 110' : '73, 226, 255';
+  for (const [u, v, radius] of hull.shieldEmitters) {
+    const x = u * layer.width;
+    const y = v * layer.height;
+    const r = radius * layer.width;
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, r);
+    glow.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
+    glow.addColorStop(0.35, `rgba(${color}, 0.72)`);
+    glow.addColorStop(1, `rgba(${color}, 0)`);
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  return layer;
+}
+
 async function preloadHull(hull, textures) {
   for (const pixels of hull.levels) {
-    const download = (layer) => loadSpriteTexture(new URL(`${hull.id}-${layer}-${pixels}.webp`, spriteRoot).href);
-    const [cyan, coral, charge] = await Promise.all([
-      download('cyan'), download('coral'), hull.charged ? download('charge') : null,
+    const download = (layer) => {
+      const path = hull.format === 'png'
+        ? `${pixels}/${hull.id}-${layer}.png`
+        : `${hull.id}-${layer}-${pixels}.webp`;
+      return loadSpriteTexture(new URL(path, spriteRoot).href);
+    };
+    const [bodies, charge] = await Promise.all([
+      Promise.all(variants.map(download)), hull.charged ? download('charge') : null,
     ]);
-    if (cyan) textures.cyan[pixels] = { ...outlineHull(cyan), charge };
-    if (coral) textures.coral[pixels] = { ...outlineHull(coral), charge };
+    for (const [index, team] of variants.entries()) {
+      const body = bodies[index];
+      if (!body) continue;
+      textures[team][pixels] = { ...outlineHull(body), charge, shieldLight: shieldLightLayer(body, hull, team) };
+    }
   }
 }
 

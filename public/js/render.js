@@ -2279,6 +2279,7 @@ export class Renderer {
 
     const protectedNow = p.protected > 0;
     const blink = protectedNow && Math.floor(this.time * 8) % 2 === 0;
+    const plasmaFlicker = p.plasma ? 0.85 + Math.sin(this.time * 30) * 0.12 : 0;
 
     // Referencia visual de la propia nave cuando la escala es pequeña (arena
     // enorme vista completa o zoom "Lejos"): el casco no cambia de tamaño.
@@ -2321,6 +2322,7 @@ export class Renderer {
     if (sprite) {
       drawSpriteLayer(ctx, sprite.body, hull, 1, sprite.padding);
       if (sprite.charge && p.charging && p.charge01 > 0) drawSpriteLayer(ctx, sprite.charge, hull, Math.min(1, p.charge01));
+      if (sprite.shieldLight && p.plasma) drawSpriteLayer(ctx, sprite.shieldLight, hull, plasmaFlicker);
       if (p.muzzleFlash > 0) drawMuzzleFlash(ctx, hull.muzzle, p.muzzleFlash, teamColor ?? color);
       ctx.restore();
       if (sc !== 1) ctx.scale(sc, sc);
@@ -2452,14 +2454,20 @@ export class Renderer {
       const k = 1 / Math.max(this.scale, 0.08);
       const r = Math.max(SHIP.radius * sc + 27, 33 * k);
       const arc = 1.2; // = PLASMA_SHIELD.arc
-      const flick = 0.85 + Math.sin(this.time * 30) * 0.12;
-      ctx.strokeStyle = `rgba(185, 240, 255, ${flick})`;
-      ctx.shadowColor = '#9be7ff';
-      ctx.shadowBlur = 22;
-      ctx.lineWidth = Math.max(5, 4 * k);
+      const width = Math.max(5, 4 * k);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, p.angle - arc, p.angle + arc);
+      if (sprite?.shieldLight) {
+        ctx.strokeStyle = `rgba(115, 220, 255, ${plasmaFlicker * 0.30})`;
+        ctx.lineWidth = width * 1.9;
+        ctx.stroke();
+      } else {
+        ctx.shadowColor = '#9be7ff';
+        ctx.shadowBlur = 22;
+      }
+      ctx.strokeStyle = `rgba(185, 240, 255, ${plasmaFlicker})`;
+      ctx.lineWidth = width;
       ctx.stroke();
       ctx.globalAlpha = 0.22;
       ctx.fillStyle = '#9be7ff';

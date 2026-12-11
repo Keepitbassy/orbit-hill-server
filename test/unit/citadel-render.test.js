@@ -740,14 +740,15 @@ test('una Guardiana derribada conserva su casco y las señales dinámicas de res
 const NEON_FIXTURE_PADDING = { x: 0.06, y: 0.04 };
 
 function neonTextureFixture() {
-  return Object.fromEntries(Object.values(NEON_HULLS).map(({ id, levels, charged }) => [id,
+  return Object.fromEntries(Object.values(NEON_HULLS).map(({ id, levels, charged, shieldEmitters }) => [id,
     Object.fromEntries(['cyan', 'coral'].map((team) => [team, Object.fromEntries(levels.map((edge) => [edge, {
       body: `${id}-${team}-${edge}`, padding: NEON_FIXTURE_PADDING, charge: charged ? `${id}-charge-${edge}` : null,
+      shieldLight: shieldEmitters.length ? `${id}-${team}-shield-${edge}` : null,
     }]))])),
   ]));
 }
 
-test('Neón dibuja los tres cascos por equipo con carga, destello y toberas en capas separadas', () => {
+test('Neón separa los cascos por equipo de la carga, el destello, las luces y las toberas', () => {
   const { renderer } = newRenderer();
   renderer.graphicsStyle = 'neon';
   renderer.neonTextures = neonTextureFixture();
@@ -760,27 +761,30 @@ test('Neón dibuja los tres cascos por equipo con carga, destello y toberas en c
     return ctx.ops;
   };
   const images = (ops) => ops.filter(([op]) => op === 'drawImage');
-  for (const [id, engines] of [['precision', 2], ['rafaga', 3], ['guardiana', 3]]) {
+  for (const [id, engines] of [['precision', 2], ['rafaga', 3], ['guardiana', 2], ['tanque', 3]]) {
     for (const team of ['cyan', 'coral']) {
       const hull = NEON_HULLS[id];
-      const ops = draw(id, team, { thrusting: true, charging: hull.charged, charge01: 0.5, muzzleFlash: 0.7 });
-      const [body, charge] = images(ops);
+      const shield = hull.shieldEmitters.length > 0;
+      const edge = hull.levels[0];
+      const ops = draw(id, team, { thrusting: true, charging: hull.charged, charge01: 0.5, plasma: shield, muzzleFlash: 0.7 });
+      const [body, light] = images(ops);
       const xPad = hull.width * NEON_FIXTURE_PADDING.x;
       const yPad = hull.length * NEON_FIXTURE_PADDING.y;
-      assert.deepEqual(body, ['drawImage', `${id}-${team}-256`, -hull.left - xPad, -hull.top - yPad,
+      assert.deepEqual(body, ['drawImage', `${id}-${team}-${edge}`, -hull.left - xPad, -hull.top - yPad,
         hull.width + 2 * xPad, hull.length + 2 * yPad, 1]);
       const nozzles = ops.filter(([op]) => op === 'createLinearGradient');
       assert.equal(nozzles.length, engines);
       assert.ok(nozzles.every((op) => ops.indexOf(op) < ops.indexOf(body)));
-      if (hull.charged) assert.deepEqual(charge, ['drawImage', `${id}-charge-256`, -hull.left, -hull.top, hull.width, hull.length, 0.5]);
-      else assert.equal(charge, undefined);
+      assert.deepEqual(nozzles.map((o) => o.slice(1, 3)), hull.thrusters.map(({ x, y }) => [x * hull.thrustSize, y * hull.thrustSize]));
+      const layer = hull.charged ? `${id}-charge-${edge}` : `${id}-${team}-shield-${edge}`;
+      assert.deepEqual(light, ['drawImage', layer, -hull.left, -hull.top, hull.width, hull.length, shield ? 0.85 : 0.5]);
       assert.ok(ops.some((o) => o[0] === 'moveTo' && o[1] === hull.muzzle.x - 2 && o[2] === hull.muzzle.y));
       const idle = draw(id, team, { charge01: 1 });
       assert.equal(images(idle).length, 1);
       assert.ok(!idle.some(([op]) => op === 'createLinearGradient'));
     }
   }
-  assert.equal(images(draw('tanque', 'cyan')).length, 0);
+  assert.equal(images(draw('otra', 'cyan')).length, 0);
   for (const style of ['classic', 'remastered']) {
     renderer.graphicsStyle = style;
     assert.equal(images(draw('precision', 'cyan')).length, 0);
@@ -789,7 +793,7 @@ test('Neón dibuja los tres cascos por equipo con carga, destello y toberas en c
 
 test('el tamaño visual escoge resolución y expande el recorte sin escalar escudos', () => {
   assert.deepEqual(Object.values(NEON_HULLS).map(({ width, length }) => [width, length]),
-    [[54.75, 75], [81, 61.8], [79.5, 71.85]]);
+    [[54.75, 75], [81, 61.8], [79.5, 62.5], [83.5, 67.2]]);
   for (const { id, width, length, left, top } of Object.values(NEON_HULLS)) {
     assert.ok(Math.abs(left / width - 0.5) <= 0.003 && Math.abs(top / length - 0.5) <= 0.003, id);
   }
@@ -797,7 +801,7 @@ test('el tamaño visual escoge resolución y expande el recorte sin escalar escu
   renderer.graphicsStyle = 'neon';
   renderer.neonTextures = neonTextureFixture();
   renderer.scale = 0.92;
-  renderer.dpr = 2;
+  renderer.dpr = 1;
   const pilot = { x: 160, y: 280, angle: 0, team: 'cyan', specialization: 'guardiana', hp: 130,
     alive: true, classLook: 1.16, shield: true, plasma: true };
   const draw = () => {
@@ -811,19 +815,19 @@ test('el tamaño visual escoge resolución y expande el recorte sin escalar escu
   const baseline = draw();
   renderer.hullScales.guardiana = 1.5;
   const enlarged = draw();
-  assert.equal(image(baseline)[1], 'guardiana-cyan-256');
-  assert.equal(image(enlarged)[1], 'guardiana-cyan-512');
+  assert.equal(image(baseline)[1], 'guardiana-cyan-128');
+  assert.equal(image(enlarged)[1], 'guardiana-cyan-256');
   assert.deepEqual(image(enlarged).slice(2, -1), image(baseline).slice(2, -1));
   assert.ok(enlarged.some(([op, x, y]) => op === 'scale' && x === 1.5 && y === 1.5));
   assert.deepEqual(shieldArcs(baseline), shieldArcs(enlarged));
-  delete renderer.neonTextures.guardiana.cyan[512];
-  assert.equal(image(draw())[1], 'guardiana-cyan-256', 'la resolución disponible sirve de respaldo');
+  delete renderer.neonTextures.guardiana.cyan[256];
+  assert.equal(image(draw())[1], 'guardiana-cyan-128', 'la resolución disponible sirve de respaldo');
 
   renderer.hullScales.guardiana = 7; // tamaño de una futura aparición grande
   renderer.cull = { l: 0, r: 600, t: 0, b: 500 };
   const ctx = makeCtx();
   renderer.drawShips(ctx, { players: [{ ...pilot, x: -180, appearanceId: 'guardiana', specialization: undefined }] });
-  assert.equal(image(ctx.ops)[1], 'guardiana-cyan-256');
+  assert.equal(image(ctx.ops)[1], 'guardiana-cyan-128');
 });
 
 test('Neón conserva el impacto, la mira y el rescate sin los aros y triángulos permanentes', () => {

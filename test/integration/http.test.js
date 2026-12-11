@@ -52,20 +52,30 @@ test('sirve la página, el canvas JS, los estilos y los módulos compartidos', a
   }
 });
 
-test('sirve los sprites clásicos del remaster y las capas Neón como WebP', async () => {
+test('sirve los WebP anteriores y los PNG transparentes de la clase Pesada', async () => {
   const { server, base } = await boot();
   try {
     const remaster = ['cyan', 'coral'].flatMap((team) => [128, 256].map((edge) => `guardiana-${team}-${edge}.webp`));
-    const neon = ['precision', 'rafaga', 'guardiana'].flatMap((id) => {
-      const layers = id === 'guardiana' ? ['cyan', 'coral'] : ['cyan', 'coral', 'charge'];
-      return layers.flatMap((layer) => [256, 512].map((edge) => `neon/${id}-${layer}-${edge}.webp`));
-    });
+    const neon = ['precision', 'rafaga'].flatMap((id) => ['cyan', 'coral', 'charge']
+      .flatMap((layer) => [256, 512].map((edge) => `neon/${id}-${layer}-${edge}.webp`)));
     for (const file of [...remaster, ...neon]) {
       const res = await fetch(`${base}/assets/ships/${file}`);
       assert.equal(res.status, 200, file);
       assert.equal(res.headers.get('content-type'), 'image/webp', file);
       const body = Buffer.from(await res.arrayBuffer());
       assert.equal(body.toString('ascii', 8, 12), 'WEBP', file);
+    }
+    for (const edge of [128, 256]) {
+      for (const name of ['guardiana-cyan', 'guardiana-coral', 'tanque-cyan', 'tanque-coral']) {
+        const file = `neon/${edge}/${name}.png`;
+        const res = await fetch(`${base}/assets/ships/${file}`);
+        assert.equal(res.status, 200, file);
+        assert.equal(res.headers.get('content-type'), 'image/png', file);
+        const body = Buffer.from(await res.arrayBuffer());
+        assert.equal(body.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', file);
+        assert.equal(Math.max(body.readUInt32BE(16), body.readUInt32BE(20)), edge, file);
+        assert.equal(body[25], 6, `${file} debe contener RGBA`);
+      }
     }
   } finally {
     await server.close();
