@@ -29,7 +29,7 @@ import { TACTICAL } from '../../shared/tactical.js';
 // catálogo de shared/ships.js), así que la geometría vive en un único sitio.
 import { hullPath } from './ship-models.js';
 import { drawGuardianaHull } from './guardiana-sprites.js';
-import { drawNeonLaserHull } from './neon-laser-hulls.js';
+import { drawSpriteLayer } from './sprite-hulls.js';
 
 const TAU = Math.PI * 2;
 
@@ -693,13 +693,16 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
   }
 
   // Casco apagado: silueta del modelo real, sin relleno brillante.
-  const { hullTexture, neonHull } = opts;
-  const customHull = hullTexture || neonHull;
+  const { hullTexture, sprite, hull, visualScale = 1 } = opts;
+  const customHull = hullTexture || sprite;
   if (customHull) {
     ctx.save();
     ctx.globalAlpha *= 0.42;
     if (hullTexture) drawGuardianaHull(ctx, hullTexture, radius);
-    else drawNeonLaserHull(ctx, neonHull, color, null);
+    else {
+      if (visualScale !== 1) ctx.scale(visualScale, visualScale);
+      drawSpriteLayer(ctx, sprite.body, hull);
+    }
     ctx.restore();
   } else {
     hullPath(ctx, p.model, radius);
@@ -741,7 +744,8 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
  * Nave derribada. Dibuja SIEMPRE su propio save/restore y funciona aunque
  * `player.alive === false`. `opts`:
  *   time, radius, color, scale, isSelf, info (de tacticalPlayer), label,
- *   seconds (total del contrato), helpInRange, hullTexture, neonHull, showLocator.
+ *   seconds (total del contrato), helpInRange, hullTexture, sprite, hull,
+ *   visualScale, showLocator.
  */
 export function drawDownedShip(ctx, p, opts = {}) {
   const time = num(opts.time, 0);

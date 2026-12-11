@@ -16,9 +16,36 @@
 ## Prueba de Neón táctico
 
 1. Usa el servicio independiente `orbit-hill-remaster-v1`. Comprueba que está vinculado a `experimental/visual-remaster-v1`. Una vez publicado el commit de Neón en esa rama, selecciona **Manual Deploy → Deploy a specific commit** con su SHA en el servicio de prueba. Confirma que el despliegue figure como **Live**, que `/health` responda `200` con `ok: true` y que el selector muestre **Neón táctico**. [Desplegar un commit específico en Render](https://render.com/docs/deploys#deploying-a-specific-commit)
-2. Crea una sala de **Combate por equipos** con Precisión en Coral y Ráfaga en Cyan. Intercambia los equipos en la siguiente ronda. La silueta identifica la especialización y las líneas interiores identifican el equipo. Comprueba que las luces amarillas siguen el porcentaje de carga del HUD, que los propulsores aparecen al acelerar y que el rayo de ambas Artilleras sale por el eje central.
-3. Prueba los zooms **Medio** y **Muy cerca**. Los aros permanentes se ocultan en Neón. Comprueba que la esquiva y las habilidades siguen visibles en el HUD y que los escudos, la retícula y el SOS aparecen cuando corresponden. Cambia de estilo en Controles, vuelve a **Neón táctico** y recarga para comprobar la persistencia.
-4. En iPhone, repite la captura de rendimiento de abajo con las dos Artilleras y la misma configuración en todas las pasadas. Alterna **Clásicas → Neón táctico → Clásicas → Neón táctico**. Los cascos Neón reutilizan trazados vectoriales y su aparición en partida no solicita imágenes adicionales.
+2. Crea una sala de **Combate por equipos** con Precisión, Ráfaga y Guardiana. Intercambia Cyan y Coral entre rondas para comprobar que la misma silueta adopta el color del equipo. Comprueba la luz de carga de las Artilleras, el destello al disparar y las toberas al acelerar. Activa y deja vencer el escudo frontal de la Guardiana.
+3. Prueba los zooms **Medio** y **Muy cerca**, con cada tamaño en **Gráficos → Tamaño visual de los cascos**. A escala normal, el cañón se alinea con el origen del disparo. El ajuste cambia el tamaño del casco y de sus anclajes visuales, mientras que el rayo, la colisión y la protección conservan sus coordenadas de juego. Comprueba que aparecen el HUD, la retícula, la confirmación de impacto, el SOS y la insignia de identificación al reaparecer. Cambia de estilo y recarga para verificar que se recuerdan el estilo y el tamaño de cada casco.
+4. En iPhone, repite la captura de rendimiento de abajo con las tres naves y la misma configuración en todas las pasadas. Alterna **Clásicas → Neón táctico → Clásicas → Neón táctico**. Al elegir Neón, los WebP de 256 px se precargan primero y los de 512 px se decodifican después. Confirma que la primera aparición de cada nave usa una textura precargada.
+
+### Configuración de cascos y futuras naves grandes
+
+`public/js/sprite-hulls.js` define cada casco por ancho y largo visuales, pivote y anclajes de propulsión y disparo. Las texturas usan proa hacia arriba y las coordenadas sobre la imagen se expresan entre 0 y 1. Los WebP de `public/assets/ships/neon/` incluyen los cascos Cyan y Coral y una capa emisiva separada para cada Artillera. Renderizado, colisión y alcance usan sus contratos respectivos.
+
+Para incorporar una nave mayor, añade un perfil visual con sus propios tamaños y resoluciones, y proporciona su `appearanceId` en la vista de Canvas. El renderer selecciona la textura según el tamaño proyectado y amplía el margen de recorte con la huella del casco. Los datos de un futuro encuentro y su radio de colisión se pueden definir por separado.
+
+### Fuentes de arte Neón
+
+Los cascos de Precisión y Ráfaga se aislaron de la lámina adjunta de Artilleras. La Guardiana usa el WebP adjunto con contornos blancos, limpio de escudos y llamas. El editor integrado de ImageGen se usó para preparar los tres originales transparentes antes de exportar las variantes de equipo y las capas de carga.
+
+<details>
+<summary>Indicaciones usadas en ImageGen</summary>
+
+**Precisión**
+
+> Asset extraction and clean-up for a transparent 2D Canvas game sprite. Extract ONLY the narrow Precisión fighter from the left of the original concept sheet. The small lower-left nose-up-right fighter in the second image is the in-game visual reference. Use the original left fighter hull artwork exactly, with its nose up, long central barrel with short exposed collar, pointed nacelles, broad swept rear fins, paired rear nozzles, paneled dark steel surfaces, all fine cyan interior channels, amber painted detail, and luminous cool white detail and outer edges. Preserve the original detailed silhouette, the wing sweep, spacing, proportions, individual panels, and line density. Keep the cabin visibly dark. Remove the grid, starfield, every label, the long beam at the barrel tip, all discharge sparks, all flames after the rear nozzles, and any overlay. Barrels and engines remain attached as hardware. Deliver one centered, symmetrical straight top view against a genuine transparent background. Keep the viewer-facing geometry and transparency clean. No text.
+
+**Ráfaga**
+
+> Asset extraction and clean-up for a transparent 2D Canvas game sprite. Extract ONLY the wide Ráfaga fighter from the right of the original concept sheet. The small lower-right red fighter in the second image is its in-game visual reference. Keep the original nose-up top-view drawing, completely detailed broad wing panels, the four distinct upper emitters and smaller wing emitters, central pointed cockpit, clustered triple main rear nozzle hardware and small wing nozzles, off-white luminous structural edges, coral inner lines, muted amber panels and dark steel surfaces. Keep its complete silhouette, exact wings, relative spacing and all fine mechanical panel lines. Erase the surroundings, lettering, grid, every flare above the emitters, every spark outside the hull, flames after each small and large nozzle, HUD elements, and background. The weapon emitters and nozzles themselves remain. Deliver one centered orthographic hull sprite with genuine transparency. No text.
+
+**Guardiana**
+
+> Surgical cleanup of the attached Guardiana asset only. Preserve the EXACT entire dark, white/cyan wire-contoured sci-fi hull, all arms, amber and cyan detailing, fine glowing plate lines, shield insignia, pose, nose-up top view, width and original placement. The two large blue honeycomb crescents floating left and right of the ship are ability effects: completely remove both crescents and their blue spill outside the hull. Completely remove the three bright elongated cyan exhaust flames below the rear nozzles, leaving the detailed nozzle bodies with dark circular mouths. Keep the two small side nacelles themselves, but remove any exhaust beyond their tips. Use the supplied image for all hull art. Keep the darkness and exact arrangement of panels and lines. True transparent alpha wherever the effects were removed and outside the isolated ship. Full hull, no other elements.
+
+</details>
 
 ## Rendimiento en iPhone físico
 

@@ -4,6 +4,24 @@
 import { WORLD } from '/shared/constants.js';
 
 const TAU = Math.PI * 2;
+export const MUZZLE_FLASH_SECONDS = 0.12;
+
+/** Centella en el anclaje visual del cañón, en el espacio local de la nave. */
+export function drawMuzzleFlash(ctx, { x, y }, strength, color) {
+  ctx.save();
+  ctx.globalAlpha *= strength;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x - 2, y);
+  ctx.lineTo(x + 2, y - 3);
+  ctx.lineTo(x + 9, y);
+  ctx.lineTo(x + 2, y + 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#fff4c7';
+  ctx.fillRect(x - 0.5, y - 1, 5, 2);
+  ctx.restore();
+}
 
 export class Particles {
   constructor(max = 900) {

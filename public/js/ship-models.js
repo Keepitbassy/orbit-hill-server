@@ -93,19 +93,14 @@ function hexA(hex, alpha) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-/** Añade una línea al contexto o a un Path2D en coordenadas locales. */
-export function appendHullLine(path, points, radius = 1) {
-  for (let i = 0; i < points.length; i++) {
-    const [x, y] = points[i];
-    if (i === 0) path.moveTo(x * radius, y * radius);
-    else path.lineTo(x * radius, y * radius);
-  }
-}
-
 /** Traza un polígono cosmético local (paneles de ala, módulos) sin fill. */
 function traceLocalPolygon(ctx, points, radius) {
   ctx.beginPath();
-  appendHullLine(ctx, points, radius);
+  for (let i = 0; i < points.length; i++) {
+    const [x, y] = points[i];
+    if (i === 0) ctx.moveTo(x * radius, y * radius);
+    else ctx.lineTo(x * radius, y * radius);
+  }
   ctx.closePath();
 }
 

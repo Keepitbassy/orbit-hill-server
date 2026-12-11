@@ -32,6 +32,7 @@ import { ARSENAL } from '/shared/arsenal.js';
 import { SHIP_MODELS } from '/shared/ships.js';
 import { createHangar, drawMapPreview, drawShipThumb } from './menu-ui.js';
 import { preloadGuardianaTextures } from './guardiana-sprites.js';
+import { HULL_SCALE_PRESETS, NEON_HULLS, preloadNeonSprites, sanitizeHullScale } from './sprite-hulls.js';
 import { modelTag } from './ship-models.js';
 import { BATTLEFIELDS, coverContact, inFog, pushOutOfGlass, sniperMap, SNIPER_FOG } from '/shared/battlefield.js';
 import { busterLevel, busterSnapshotLevel, classesActive, laserRange, sanitizeShipClass, sanitizeLightSpecialization, sanitizeHeavySpecialization, sanitizeLaserSpecialization, sanitizeSupportSpecialization, sanitizeCannonSpecialization, sanitizeFighterSpecialization, shipClassFor } from '/shared/classes.js';
@@ -43,7 +44,7 @@ import { ARCADE2, BOSSES, UPGRADES, waveInfo } from '/shared/arcade2.js';
 import { MAYHEM_BUFFS, MAYHEM_EVENTS, mayhemSpeed } from '/shared/mayhem.js';
 import { Net } from './net.js';
 import { Sfx } from './audio.js';
-import { Particles, Shake } from './fx.js';
+import { MUZZLE_FLASH_SECONDS, Particles, Shake } from './fx.js';
 import { Renderer } from './render.js';
 import { Controller } from './gamepad.js';
 import { GAMEPAD_PROFILES, loadGamepadProfile, saveGamepadProfile, gamepadProfile, profileControls } from './gamepad-profiles.js';
@@ -254,6 +255,7 @@ const renderer = new Renderer(el.screen, { world: WORLD, hill: HILL, cameraMode:
 preloadGuardianaTextures().then((textures) => { renderer.guardianaTextures = textures; });
 const sfx = new Sfx();
 const particles = new Particles();
+const muzzleFlashes = new Map();
 const shake = new Shake();
 const net = new Net({});
 // Local diagnostics: never changes room settings or gameplay.
@@ -1367,6 +1369,7 @@ function resetMatchState() {
   state.predFireCd = 0;
   state.view = null;
   particles.clear();
+  muzzleFlashes.clear();
   particles.setWorld(state.world);
   badges.clear();
   renderer.resetCamera();
@@ -2190,6 +2193,7 @@ function handleEvents(snap) {
         lastConfirmedHitAt = lastConfirmedBlockAt = lastConfirmedDownAt = -Infinity;
         incomingDamage = null;
         particles.clear();
+        muzzleFlashes.clear();
         break;
       case 'go':
         sfx.tick();
@@ -2197,6 +2201,7 @@ function handleEvents(snap) {
         toast({ koth: '¡A la colina!', tdm: '¡A por 25 bajas!', ffa: '¡A por 15 bajas!', arcade: '¡Sector 1: despejad la zona!' }[state.mode] ?? '¡En marcha!');
         break;
       case 'shoot':
+        if (renderer.graphicsStyle === 'neon' && ev.id != null) muzzleFlashes.set(ev.id, MUZZLE_FLASH_SECONDS);
         if (ev.id === state.selfId) {
           // Tu disparo ya sonó al pulsar (predicción). Solo suena aquí si la
           // predicción no lo vio venir: nunca doble, nunca mudo.
@@ -3524,6 +3529,7 @@ function buildView(now, input = state.frameInput) {
       plasma: (pB[8] & FLAG.PLASMA) !== 0,
       charging: (pB[8] & FLAG.CHARGING) !== 0,
       charge01: tac.charge,
+      muzzleFlash: (muzzleFlashes.get(pB[0]) ?? 0) / MUZZLE_FLASH_SECONDS,
       chargeKind: cls.buster ? 'buster' : 'laser',
       busterStage: cls.buster ? busterSnapshotLevel(tac.charge, cls.buster) : 0,
       laserGuideRange: cls.laser && laserRange(cls.laser, tac.charge),
@@ -4259,6 +4265,11 @@ function updateChaosHud(snap) {
 /** Efectos efímeros dibujados por el renderer (rayos y textos flotantes). */
 const fxState = { lightning: [], floaters: [], rails: [] };
 function stepFx(dt) {
+  for (const [id, remaining] of muzzleFlashes) {
+    const next = remaining - dt;
+    if (next > 0) muzzleFlashes.set(id, next);
+    else muzzleFlashes.delete(id);
+  }
   if (fxState.rails.length) {
     for (const r of fxState.rails) r.t -= dt;
     fxState.rails = fxState.rails.filter((r) => r.t > 0);
@@ -4417,9 +4428,43 @@ const qualitySelect = $('graphics-quality');
 const fpsSelect = $('graphics-fps');
 const graphicsStyleKey = 'orbit-hill-graphics-style';
 const graphicsStyleSelects = document.querySelectorAll('[data-graphics-style]');
+const hullSizeKey = 'orbit-hill-hull-scales';
+const hullSizePanels = document.querySelectorAll('[data-hull-size-panel]');
+let savedHullScales;
+try { savedHullScales = JSON.parse(localStorage.getItem(hullSizeKey)); } catch { /* modo privado */ }
+for (const hull of Object.values(NEON_HULLS)) renderer.hullScales[hull.id] = sanitizeHullScale(savedHullScales?.[hull.id]);
+
+const hullSizeSelects = [];
+for (const panel of hullSizePanels) {
+  for (const hull of Object.values(NEON_HULLS)) {
+    const label = document.createElement('label');
+    label.className = 'field';
+    label.textContent = hull.label;
+    const select = document.createElement('select');
+    select.dataset.hullSize = hull.id;
+    for (const ratio of HULL_SCALE_PRESETS) select.add(new Option(`${ratio * 100} %`, String(ratio)));
+    select.value = String(renderer.hullScales[hull.id]);
+    select.addEventListener('change', () => {
+      const ratio = sanitizeHullScale(select.value);
+      renderer.hullScales[hull.id] = ratio;
+      for (const peer of hullSizeSelects) {
+        if (peer.dataset.hullSize === hull.id) peer.value = String(ratio);
+      }
+      try { localStorage.setItem(hullSizeKey, JSON.stringify(renderer.hullScales)); } catch { /* modo privado */ }
+    });
+    hullSizeSelects.push(select);
+    label.append(select);
+    panel.append(label);
+  }
+}
+
 function applyGraphicsStyle(value) {
   renderer.graphicsStyle = value === 'remastered' || value === 'neon' ? value : 'classic';
   for (const select of graphicsStyleSelects) select.value = renderer.graphicsStyle;
+  const detailed = renderer.graphicsStyle === 'neon';
+  for (const panel of hullSizePanels) panel.hidden = !detailed;
+  if (detailed) renderer.neonTextures = preloadNeonSprites();
+  else muzzleFlashes.clear();
 }
 try { applyGraphicsStyle(localStorage.getItem(graphicsStyleKey)); } catch { /* modo privado */ }
 for (const select of graphicsStyleSelects) {

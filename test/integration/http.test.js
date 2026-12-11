@@ -52,17 +52,20 @@ test('sirve la página, el canvas JS, los estilos y los módulos compartidos', a
   }
 });
 
-test('sirve los cuatro sprites Guardiana como WebP', async () => {
+test('sirve los sprites clásicos del remaster y las capas Neón como WebP', async () => {
   const { server, base } = await boot();
   try {
-    for (const team of ['cyan', 'coral']) {
-      for (const size of [128, 256]) {
-        const res = await fetch(`${base}/assets/ships/guardiana-${team}-${size}.webp`);
-        assert.equal(res.status, 200);
-        assert.equal(res.headers.get('content-type'), 'image/webp');
-        const body = Buffer.from(await res.arrayBuffer());
-        assert.equal(body.toString('ascii', 8, 12), 'WEBP');
-      }
+    const remaster = ['cyan', 'coral'].flatMap((team) => [128, 256].map((edge) => `guardiana-${team}-${edge}.webp`));
+    const neon = ['precision', 'rafaga', 'guardiana'].flatMap((id) => {
+      const layers = id === 'guardiana' ? ['cyan', 'coral'] : ['cyan', 'coral', 'charge'];
+      return layers.flatMap((layer) => [256, 512].map((edge) => `neon/${id}-${layer}-${edge}.webp`));
+    });
+    for (const file of [...remaster, ...neon]) {
+      const res = await fetch(`${base}/assets/ships/${file}`);
+      assert.equal(res.status, 200, file);
+      assert.equal(res.headers.get('content-type'), 'image/webp', file);
+      const body = Buffer.from(await res.arrayBuffer());
+      assert.equal(body.toString('ascii', 8, 12), 'WEBP', file);
     }
   } finally {
     await server.close();

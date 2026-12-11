@@ -587,6 +587,9 @@ select:disabled { opacity: 0.5; cursor: not-allowed; }
 .field select { margin-top: 4px; }
 
 .world-settings-block { margin: 10px 0; }
+[data-hull-size-panel] { margin: 8px 0; }
+[data-hull-size-panel] summary { cursor: pointer; }
+[data-hull-size-panel] .field { margin: 8px 0; }
 .world-settings {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px;
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;

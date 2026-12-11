@@ -17,7 +17,7 @@ import { sniperSight } from '/shared/arsenal.js';
 import { coverContact } from '/shared/battlefield.js';
 import { TACTICAL } from '/shared/tactical.js';
 import { asteroidShape } from '/shared/physics.js';
-import { makeStarfield } from './fx.js';
+import { drawMuzzleFlash, makeStarfield } from './fx.js';
 import { DEFAULT_ZOOM } from './camera-options.js';
 import { hillTarget, hillTimerText } from './worldview.js';
 import { dashState } from './tactical-client.js';
@@ -68,7 +68,7 @@ import {
 // silueta distinta, y un solo sitio para la geometría del casco.
 import { drawHullThruster, drawShipHull } from './ship-models.js';
 import { GUARDIANA_THRUSTERS, drawGuardianaHull, guardianaTexture } from './guardiana-sprites.js';
-import { drawNeonLaserHull, neonLaserHull } from './neon-laser-hulls.js';
+import { drawSpriteLayer, neonHull, selectHullSprite } from './sprite-hulls.js';
 import { MAYHEM, shipScale } from '/shared/mayhem.js';
 
 const TAU = Math.PI * 2;
@@ -127,6 +127,8 @@ export class Renderer {
     this.quality = 0;
     this.graphicsStyle = 'classic';
     this.guardianaTextures = null;
+    this.neonTextures = null;
+    this.hullScales = {};
     this.cull = null;
     this.world = { w: opts.world?.w ?? WORLD.w, h: opts.world?.h ?? WORLD.h };
     this.hill = {
@@ -1232,8 +1234,12 @@ export class Renderer {
     for (const p of players) {
       // Una nave derribada sigue en pie: se dibuja aunque `alive` esté apagado.
       if (!p.alive && p.downed !== true) continue;
-      // Margen amplio: aura dorada, nombre y barras van alrededor de la nave.
-      if (!this.vis(p.x, p.y, (p.buffs?.ascend ?? 0) > 0 ? 260 : 130)) continue;
+      const hull = this.neonHullOf(p);
+      const visualScale = hull ? this.hullScaleOf(p, hull) : 1;
+      // Incluye casco, propulsor y etiquetas, incluso para cascos de gran tamaño.
+      const hullMargin = hull ? (hull.extent + hull.thrustSize * 2.5) * visualScale + 60 : 0;
+      const margin = Math.max(hullMargin, (p.buffs?.ascend ?? 0) > 0 ? 260 : 130);
+      if (!this.vis(p.x, p.y, margin)) continue;
       const isSelf = p.id === opts.selfId;
       let helpInRange = false;
       if (tactical && !isSelf && p.downed === true && me && me.alive && me.downed !== true && me.team === p.team) {
@@ -1246,7 +1252,7 @@ export class Renderer {
       if (hidden) continue; // oculto por humo: ni casco, ni nombre, ni minimapa
       if (p.ghost) { ctx.save(); ctx.globalAlpha *= 0.55; }
       if (p.alive && ((p.streak ?? 0) >= 3 || p.bounty)) this.drawStreakAura(ctx, p);
-      this.drawShip(ctx, p, isSelf, { tactical, helpInRange, mode: view.mode });
+      this.drawShip(ctx, p, isSelf, { tactical, helpInRange, mode: view.mode, hull, visualScale });
       if (p.alive) this.drawChaosGear(ctx, p);
       if (p.ghost) ctx.restore();
     }
@@ -1927,6 +1933,8 @@ export class Renderer {
    */
   drawGuideSights(ctx, view, opts = {}) {
     if (opts.guideSight === false) return;
+    const neon = this.graphicsStyle === 'neon';
+    if (neon && !opts.hitFeedback) return;
     const isLocal = typeof opts.isLocal === 'function' ? opts.isLocal : (id) => id === opts.selfId;
     const k = 1 / Math.max(0.08, this.scale);
     const W = this.world.w;
@@ -1943,17 +1951,19 @@ export class Renderer {
       const ring = Math.max(SHIP.radius * shipScale(p.buffs) * (p.classLook ?? 1) + 19, 26 * k);
       const x = ((p.x % W) + W) % W;
       const y = ((p.y % H) + H) % H;
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#071018';
-      ctx.lineWidth = 3 * k;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(x + ux * (ring + 18 * k), y + uy * (ring + 18 * k));
-      ctx.lineTo(x + ux * (ring - 2 * k) - uy * 9 * k, y + uy * (ring - 2 * k) + ux * 9 * k);
-      ctx.lineTo(x + ux * (ring - 2 * k) + uy * 9 * k, y + uy * (ring - 2 * k) - ux * 9 * k);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
+      if (!neon) {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#071018';
+        ctx.lineWidth = 3 * k;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x + ux * (ring + 18 * k), y + uy * (ring + 18 * k));
+        ctx.lineTo(x + ux * (ring - 2 * k) - uy * 9 * k, y + uy * (ring - 2 * k) + ux * 9 * k);
+        ctx.lineTo(x + ux * (ring - 2 * k) + uy * 9 * k, y + uy * (ring - 2 * k) - ux * 9 * k);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+      }
       if (p.id === opts.selfId && opts.hitFeedback) {
         const cx = x + ux * (ring + 32 * k), cy = y + uy * (ring + 32 * k);
         ctx.strokeStyle = opts.hitFeedback.color;
@@ -2224,11 +2234,22 @@ export class Renderer {
     ctx.restore();
   }
 
+  neonHullOf(p) {
+    return this.graphicsStyle === 'neon' ? neonHull(p.appearanceId ?? p.specialization) : null;
+  }
+
+  hullScaleOf(p, hull) {
+    return (this.hullScales[hull.id] ?? 1) * shipScale(p.buffs);
+  }
+
   drawShip(ctx, p, isSelf, opts = {}) {
     const teamColor = TEAM_COLORS[p.team];
     const color = p.color ?? teamColor ?? '#9fc4ff';
     const neonStyle = this.graphicsStyle === 'neon';
-    const neonHull = neonStyle ? neonLaserHull(p.specialization) : null;
+    const hull = opts.hull === undefined ? this.neonHullOf(p) : opts.hull;
+    const visualScale = hull ? (opts.visualScale ?? this.hullScaleOf(p, hull)) : 1;
+    const sprite = hull ? selectHullSprite(this.neonTextures, hull, p.team, this.scale * this.dpr * visualScale) : null;
+    const extent = sprite ? hull.extent * visualScale : 0;
     // Clase de nave: la Pesada se ve más grande y la Ligera más chica.
     const sc = shipScale(p.buffs) * (p.classLook ?? 1);
     const texture = this.graphicsStyle === 'remastered' && p.specialization === 'guardiana'
@@ -2241,7 +2262,7 @@ export class Renderer {
       drawDownedShip(ctx, p, {
         time: this.time,
         radius: SHIP.radius,
-        color: neonHull ? teamColor ?? color : color,
+        color: sprite ? teamColor ?? color : color,
         scale: this.scale,
         isSelf,
         info,
@@ -2250,7 +2271,7 @@ export class Renderer {
         downedMaxHp: TACTICAL.downed.hp,
         helpInRange: opts.helpInRange === true,
         hullTexture: texture,
-        neonHull,
+        sprite, hull, visualScale,
         showLocator: !neonStyle,
       });
       return;
@@ -2283,19 +2304,26 @@ export class Renderer {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(p.angle);
-    if (sc !== 1) ctx.scale(sc, sc);
     ctx.globalAlpha = protectedNow && blink ? 0.55 : 1;
+    if (sprite) {
+      ctx.save();
+      if (visualScale !== 1) ctx.scale(visualScale, visualScale);
+    } else if (sc !== 1) ctx.scale(sc, sc);
 
     if (p.thrusting) {
       drawHullThruster(ctx, p.model, {
-        color: neonHull ? teamColor ?? color : color,
+        color: sprite ? teamColor ?? color : color,
         boosting: p.boosting,
-        radius: SHIP.radius,
-        thrusters: neonHull?.thrusters ?? (texture ? GUARDIANA_THRUSTERS : undefined),
+        radius: sprite ? hull.thrustSize : SHIP.radius,
+        thrusters: sprite ? hull.thrusters : texture ? GUARDIANA_THRUSTERS : undefined,
       });
     }
-    if (neonHull) {
-      drawNeonLaserHull(ctx, neonHull, teamColor ?? color, p.charging ? p.charge01 ?? 0 : 0);
+    if (sprite) {
+      drawSpriteLayer(ctx, sprite.body, hull);
+      if (sprite.charge && p.charging && p.charge01 > 0) drawSpriteLayer(ctx, sprite.charge, hull, Math.min(1, p.charge01));
+      if (p.muzzleFlash > 0) drawMuzzleFlash(ctx, hull.muzzle, p.muzzleFlash, teamColor ?? color);
+      ctx.restore();
+      if (sc !== 1) ctx.scale(sc, sc);
     } else {
       const star = (p.buffs?.star ?? 0) > 0;
       const ascend = (p.buffs?.ascend ?? 0) > 0;
@@ -2371,8 +2399,8 @@ export class Renderer {
       const lvl2 = buster && p.busterStage === 2;
       const chargeColor = buster ? (lvl2 ? beamColor : p.busterStage === 1 ? '#ffe066' : '#ffffff') : beamColor;
       ctx.save();
-      // Las luces del casco Neón ocupan el lugar del brillo del morro.
-      if (!neonHull) {
+      // La textura emisiva Neón ocupa el lugar del brillo del morro.
+      if (!sprite?.charge || buster) {
         const nx = p.x + Math.cos(p.angle) * nose;
         const ny = p.y + Math.sin(p.angle) * nose;
         ctx.shadowColor = chargeColor;
@@ -2458,7 +2486,7 @@ export class Renderer {
 
     // Nombre + barra de vida (legibles a cualquier escala).
     const labelScale = Math.min(1, 1 / Math.max(this.scale, 0.25));
-    const lift = Math.max(SHIP.radius * sc + 16, 26 / this.scale) * (this.scale < 1 ? 1 : 1);
+    const lift = Math.max(SHIP.radius * sc + 16, 26 / this.scale, extent + 7);
     ctx.save();
     ctx.font = `600 ${Math.max(11, 12 * labelScale)}px ui-monospace, Menlo, monospace`;
     ctx.textAlign = 'center';
@@ -2474,16 +2502,16 @@ export class Renderer {
     ctx.fillRect(p.x - w / 2, barY, w * hpFrac, 3.5);
     ctx.restore();
 
-    // Faro de reaparición (anillos que se cierran + flecha) e insignia 1P/2P.
+    // La insignia de piloto sigue disponible en todos los estilos.
     if (p.badge) {
-      this.drawSpawnBeacon(ctx, p, color);
+      if (!neonStyle) this.drawSpawnBeacon(ctx, p, color);
       this.drawBadge(ctx, p, color, isSelf);
     }
 
     // Indicadores propios del prototipo táctico (solo la propia nave).
     // Con el rifle (Francotiradores o arma sniper) la única mira es la del
     // francotirador (`drawSniperSights`): no se dibuja la retícula genérica.
-    if (opts.tactical && isSelf) this.drawTacticalSelf(ctx, p, opts.mode);
+    if (opts.tactical && isSelf) this.drawTacticalSelf(ctx, p, opts.mode, extent);
     else if (isSelf && p.aiming && opts.mode !== 'asteroids' && p.weapon !== 'sniper') {
       drawAimReticle(ctx, p, { time: this.time, scale: Math.max(0.08, this.scale), charge01: p.aimCharge ?? 0, aimAngle: p.angle });
     }
@@ -2539,7 +2567,7 @@ export class Renderer {
   }
 
   /** Retícula y arma equipada de la nave propia. */
-  drawTacticalSelf(ctx, p, mode) {
+  drawTacticalSelf(ctx, p, mode, extent = 0) {
     const info = tacticalPlayer(p, TACTICAL);
     // En Neón, la recarga de esquiva se lee en el HUD.
     if (this.graphicsStyle !== 'neon') this.drawDashDial(ctx, p, info);
@@ -2569,7 +2597,7 @@ export class Renderer {
     const ammo = kind === 'sniper' ? info.ammoSniper : kind === 'boomer' ? info.ammoBoomer : 0;
     const chip = kind === 'sniper' || kind === 'boomer' ? `${style.label} ${ammo}` : style.label;
     const accent = style.accent;
-    const cy = p.y + Math.max(SHIP.radius + 14, 19 / scale);
+    const cy = p.y + Math.max(SHIP.radius + 14, 19 / scale, extent + 8);
 
     ctx.save();
     ctx.font = `700 ${fontPx}px ui-monospace, Menlo, monospace`;

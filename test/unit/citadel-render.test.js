@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-import { SHIP, TEAM_COLORS } from '../../shared/constants.js';
+import { SHIP } from '../../shared/constants.js';
 import { SHIP_HULLS, shipHull } from '../../shared/ships.js';
 import {
   PAD_RADIUS,
@@ -49,6 +49,7 @@ import {
   smokeCircles,
 } from '../../public/js/battlefield-render.js';
 import { drawHullThruster, drawShipHull, drawWreckHull, hullPoints, modelTag } from '../../public/js/ship-models.js';
+import { NEON_HULLS } from '../../public/js/sprite-hulls.js';
 
 // render.js importa '/shared/…' (lo resuelve el servidor estático en el
 // navegador): un hook mínimo lo redirige al archivo real para poder probar el
@@ -61,16 +62,7 @@ export async function resolve(specifier, context, next) {
   }
   return next(specifier, context);
 }`)}`);
-const nativePath2D = globalThis.Path2D;
-globalThis.Path2D = class RecordedPath {
-  points = [];
-  starts = [];
-  moveTo(x, y) { this.starts.push([x, y]); this.points.push([x, y]); }
-  lineTo(x, y) { this.points.push([x, y]); }
-  closePath() {}
-};
 const { Renderer } = await import('../../public/js/render.js');
-globalThis.Path2D = nativePath2D;
 
 // ───────────────────────────────────────────────────────── stub de canvas
 
@@ -147,7 +139,7 @@ function makeCtx() {
       return rec('arc', x, y, r, a0, a1);
     },
     rect: (...a) => rec('rect', ...a),
-    drawImage: (...a) => rec('drawImage', ...a),
+    drawImage: (...a) => rec('drawImage', ...a, ctx.globalAlpha),
     roundRect: (...a) => {
       if (a[2] < 0 || a[3] < 0) throw new Error('roundRect(): tamaño negativo');
       return rec('roundRect', ...a);
@@ -745,9 +737,18 @@ test('una Guardiana derribada conserva su casco y las señales dinámicas de res
   assert.ok(ctx.ops.some((o) => o[0] === 'arc' && o[1] === 320 && o[2] === 360));
 });
 
-test('Neón separa los dos perfiles láser del equipo, con toberas y carga reales', () => {
+function neonTextureFixture() {
+  return Object.fromEntries(Object.values(NEON_HULLS).map(({ id, levels, charged }) => [id,
+    Object.fromEntries(['cyan', 'coral'].map((team) => [team, Object.fromEntries(levels.map((edge) => [edge, {
+      body: `${id}-${team}-${edge}`, charge: charged ? `${id}-charge-${edge}` : null,
+    }]))])),
+  ]));
+}
+
+test('Neón dibuja los tres cascos por equipo con carga, destello y toberas en capas separadas', () => {
   const { renderer } = newRenderer();
   renderer.graphicsStyle = 'neon';
+  renderer.neonTextures = neonTextureFixture();
   renderer.scale = 0.72;
   const ship = { x: 180, y: 300, angle: Math.PI / 4, model: 'viper', hp: 90, alive: true, classLook: 0.96 };
   const draw = (specialization, team, overrides = {}) => {
@@ -756,37 +757,70 @@ test('Neón separa los dos perfiles láser del equipo, con toberas y carga reale
     assert.equal(ctx.depth, 0);
     return ctx.ops;
   };
-  const stroke = (ops, color) => ops.find((o) => o[0] === 'stroke' && o[1] === color && o[3]);
-  const width = (path) => 2 * Math.max(...path.points.map(([,y]) => y));
-  for (const team of ['cyan', 'coral']) {
-    const precision = draw('precision', team, { thrusting: true, charging: true, charge01: 0.5 });
-    const rafaga = draw('rafaga', team, { thrusting: true, boosting: true, charging: true, charge01: 1 });
-    const idle = draw('rafaga', team, { charge01: 1 });
-    const precisionOutline = stroke(precision, '#f3fbff')[3];
-    const rafagaOutline = stroke(rafaga, '#f3fbff')[3];
-    assert.ok(width(rafagaOutline) > width(precisionOutline) * 1.5);
-    assert.equal(rafagaOutline, stroke(idle, '#f3fbff')[3], 'reutiliza el trazado');
-    assert.ok(stroke(precision, TEAM_COLORS[team]) && stroke(rafaga, TEAM_COLORS[team]));
-    assert.equal(precision.filter(([op]) => op === 'createLinearGradient').length, 2);
-    assert.equal(rafaga.filter(([op]) => op === 'createLinearGradient').length, 3);
-    assert.equal(idle.filter(([op]) => op === 'createLinearGradient').length, 0);
-    const precisionLights = stroke(precision, '#ffe263');
-    const rafagaLights = stroke(rafaga, '#ffe263');
-    assert.equal(precisionLights[3].starts.filter(([x]) => x > SHIP.radius * 0.7).length, 1);
-    assert.equal(rafagaLights[3].starts.filter(([x]) => x > SHIP.radius * 0.7).length, 4);
-    assert.ok(stroke(idle, '#ffe263')[2] < precisionLights[2] && precisionLights[2] < rafagaLights[2]);
+  const images = (ops) => ops.filter(([op]) => op === 'drawImage');
+  for (const [id, engines] of [['precision', 2], ['rafaga', 3], ['guardiana', 3]]) {
+    for (const team of ['cyan', 'coral']) {
+      const hull = NEON_HULLS[id];
+      const ops = draw(id, team, { thrusting: true, charging: hull.charged, charge01: 0.5, muzzleFlash: 0.7 });
+      const [body, charge] = images(ops);
+      assert.deepEqual(body, ['drawImage', `${id}-${team}-256`, -hull.left, -hull.top, hull.width, hull.length, 1]);
+      const nozzles = ops.filter(([op]) => op === 'createLinearGradient');
+      assert.equal(nozzles.length, engines);
+      assert.ok(nozzles.every((op) => ops.indexOf(op) < ops.indexOf(body)));
+      if (hull.charged) assert.deepEqual(charge, ['drawImage', `${id}-charge-256`, ...body.slice(2, -1), 0.5]);
+      else assert.equal(charge, undefined);
+      assert.ok(ops.some((o) => o[0] === 'moveTo' && o[1] === hull.muzzle.x - 2 && o[2] === hull.muzzle.y));
+      const idle = draw(id, team, { charge01: 1 });
+      assert.equal(images(idle).length, 1);
+      assert.ok(!idle.some(([op]) => op === 'createLinearGradient'));
+    }
   }
-  assert.equal(stroke(draw('tanque', 'cyan'), '#f3fbff'), undefined);
+  assert.equal(images(draw('tanque', 'cyan')).length, 0);
   for (const style of ['classic', 'remastered']) {
     renderer.graphicsStyle = style;
-    assert.equal(stroke(draw('precision', 'cyan'), '#f3fbff'), undefined);
+    assert.equal(images(draw('precision', 'cyan')).length, 0);
   }
 });
 
-test('Neón oculta los aros permanentes y conserva las señales de combate y rescate', () => {
+test('el tamaño visual escoge resolución y expande el recorte sin escalar escudos', () => {
   const { renderer } = newRenderer();
+  renderer.graphicsStyle = 'neon';
+  renderer.neonTextures = neonTextureFixture();
+  renderer.scale = 1.25;
+  renderer.dpr = 2;
+  const pilot = { x: 160, y: 280, angle: 0, team: 'cyan', specialization: 'guardiana', hp: 130,
+    alive: true, classLook: 1.16, shield: true, plasma: true };
+  const draw = () => {
+    const ctx = makeCtx();
+    renderer.drawShip(ctx, pilot, false);
+    assert.equal(ctx.depth, 0);
+    return ctx.ops;
+  };
+  const image = (ops) => ops.find(([op]) => op === 'drawImage');
+  const shieldArcs = (ops) => ops.filter(([op, x, y]) => op === 'arc' && x === pilot.x && y === pilot.y);
+  const baseline = draw();
+  renderer.hullScales.guardiana = 1.5;
+  const enlarged = draw();
+  assert.equal(image(baseline)[1], 'guardiana-cyan-256');
+  assert.equal(image(enlarged)[1], 'guardiana-cyan-512');
+  assert.deepEqual(image(enlarged).slice(2, -1), image(baseline).slice(2, -1));
+  assert.ok(enlarged.some(([op, x, y]) => op === 'scale' && x === 1.5 && y === 1.5));
+  assert.deepEqual(shieldArcs(baseline), shieldArcs(enlarged));
+  delete renderer.neonTextures.guardiana.cyan[512];
+  assert.equal(image(draw())[1], 'guardiana-cyan-256', 'la resolución disponible sirve de respaldo');
+
+  renderer.hullScales.guardiana = 7; // tamaño de una futura aparición grande
+  renderer.cull = { l: 0, r: 600, t: 0, b: 500 };
+  const ctx = makeCtx();
+  renderer.drawShips(ctx, { players: [{ ...pilot, x: -180, appearanceId: 'guardiana', specialization: undefined }] });
+  assert.equal(image(ctx.ops)[1], 'guardiana-cyan-256');
+});
+
+test('Neón conserva el impacto, la mira y el rescate sin los aros y triángulos permanentes', () => {
+  const { renderer } = newRenderer();
+  renderer.neonTextures = neonTextureFixture();
   renderer.scale = 0.42;
-  const ship = { x: 160, y: 280, angle: 0, team: 'coral', specialization: 'rafaga', hp: 90, alive: true };
+  const ship = { id: 'pilot', x: 160, y: 280, angle: 0, team: 'coral', specialization: 'rafaga', hp: 90, alive: true };
   const draw = (overrides = {}, tactical = true) => {
     const ctx = makeCtx();
     renderer.drawShip(ctx, { ...ship, ...overrides }, true, { tactical });
@@ -794,14 +828,27 @@ test('Neón oculta los aros permanentes y conserva las señales de combate y res
     return ctx.ops;
   };
   const arcs = (ops) => ops.filter((o) => o[0] === 'arc' && o[1] === ship.x && o[2] === ship.y);
+  const guides = (hitFeedback) => {
+    const ctx = makeCtx();
+    renderer.drawGuideSights(ctx, { players: [ship] }, { selfId: ship.id, hitFeedback });
+    return ctx.ops;
+  };
   assert.ok(arcs(draw()).length > 0, 'Clásicas dibuja los aros');
+  assert.ok(guides().some(([op]) => op === 'fill'), 'Clásicas dibuja el triángulo');
   renderer.graphicsStyle = 'neon';
+  assert.equal(guides().length, 0);
+  assert.ok(guides({ color: '#fff' }).some(([op]) => op === 'stroke'));
+  assert.ok(!guides({ color: '#fff' }).some(([op]) => op === 'fill'));
   assert.equal(arcs(draw()).length, 0, 'oculta el aro de piloto y el dial de esquiva');
   assert.equal(arcs(draw({}, false)).length, 0, 'oculta el aro de referencia a distancia');
+  const spawning = draw({ badge: { label: '1P · TÚ', progress: 0.1 } });
+  assert.equal(arcs(spawning).length, 0, 'oculta los pulsos del localizador');
+  assert.ok(spawning.some((o) => o[0] === 'fillText' && o[1] === '1P · TÚ'));
+  assert.ok(arcs(draw({ protected: 1 })).length > 0, 'la protección temporal sigue visible');
   assert.ok(arcs(draw({ shield: true })).length > 0, 'la burbuja de escudo sigue visible');
   assert.ok(draw({ charging: true, charge01: 0.5, laserGuideRange: 600 }).some((o) => o[0] === 'lineTo' && o[1] > ship.x + 600));
   const downed = draw({ downed: true, downedRemaining: 5 });
-  assert.ok(downed.some((o) => o[0] === 'stroke' && o[1] === '#f3fbff' && o[2] < 0.5));
+  assert.ok(downed.some((o) => o[0] === 'drawImage' && o[1] === 'rafaga-coral-256' && o.at(-1) === 0.42));
   assert.ok(downed.some((o) => o[0] === 'fillText' && o[1].includes('+5s')));
   assert.equal(arcs(downed).length, 2, 'solo pulsa el SOS');
 });

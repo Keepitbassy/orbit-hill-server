@@ -1,5 +1,7 @@
 // Espacio local del renderer: +x apunta al frente. La textura cuadrada
 // tiene el cañón orientado hacia arriba y las toberas hacia abajo.
+import { loadSpriteTexture } from './sprite-hulls.js';
+
 const HULL_SIZE = 2.52;
 const PIVOT_Y = 0.57;
 
@@ -11,18 +13,9 @@ export const GUARDIANA_THRUSTERS = Object.freeze([
 
 let preload;
 
-async function loadTexture(team, size) {
-  const image = new Image();
-  image.src = new URL(`../assets/ships/guardiana-${team}-${size}.webp`, import.meta.url).href;
-  try {
-    await image.decode();
-  } catch {
-    return null;
-  }
-  if (typeof createImageBitmap === 'function') {
-    try { return await createImageBitmap(image); } catch { /* conserva la imagen decodificada */ }
-  }
-  return image;
+function loadTexture(team, size) {
+  const url = new URL(`../assets/ships/guardiana-${team}-${size}.webp`, import.meta.url);
+  return loadSpriteTexture(url.href);
 }
 
 /** Inicia una sola carga por página, fuera del ciclo de dibujo. */
