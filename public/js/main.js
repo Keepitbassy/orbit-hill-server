@@ -4428,7 +4428,8 @@ const qualitySelect = $('graphics-quality');
 const fpsSelect = $('graphics-fps');
 const graphicsStyleKey = 'orbit-hill-graphics-style';
 const graphicsStyleSelects = document.querySelectorAll('[data-graphics-style]');
-const hullSizeKey = 'orbit-hill-hull-scales';
+// Reinicia los ajustes de tamaño al 100 % con la nueva escala base.
+const hullSizeKey = 'orbit-hill-hull-scales-v2';
 const hullSizePanels = document.querySelectorAll('[data-hull-size-panel]');
 let savedHullScales;
 try { savedHullScales = JSON.parse(localStorage.getItem(hullSizeKey)); } catch { /* modo privado */ }

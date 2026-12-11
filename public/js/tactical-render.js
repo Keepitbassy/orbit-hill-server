@@ -701,7 +701,7 @@ function drawWreckHull(ctx, p, opts, info, radius, color, k) {
     if (hullTexture) drawGuardianaHull(ctx, hullTexture, radius);
     else {
       if (visualScale !== 1) ctx.scale(visualScale, visualScale);
-      drawSpriteLayer(ctx, sprite.body, hull);
+      drawSpriteLayer(ctx, sprite.body, hull, 1, sprite.padding);
     }
     ctx.restore();
   } else {

@@ -17,20 +17,22 @@ function defineHull({ id, label, width, length, pivot, muzzle, nozzles, thrustSi
   });
 }
 
+// El 100 % actual toma como referencia el tamaño anterior al 150 %.
+// Cada pivote está en el punto medio de la silueta visible.
 export const NEON_HULLS = Object.freeze({
   precision: defineHull({
-    id: 'precision', label: 'Precisión', width: 36.5, length: 50,
-    pivot: [0.501, 0.365], muzzle: [0.501, 0.025], thrustSize: 10,
+    id: 'precision', label: 'Precisión', width: 54.75, length: 75,
+    pivot: [0.501, 0.5], muzzle: [0.501, 0.025], thrustSize: 15,
     nozzles: [[0.388, 0.974, 0.029], [0.613, 0.974, 0.029]], charged: true,
   }),
   rafaga: defineHull({
-    id: 'rafaga', label: 'Ráfaga', width: 54, length: 41.2,
-    pivot: [0.5, 0.572], muzzle: [0.5, 0.16], thrustSize: 11,
+    id: 'rafaga', label: 'Ráfaga', width: 81, length: 61.8,
+    pivot: [0.5, 0.501], muzzle: [0.5, 0.16], thrustSize: 16.5,
     nozzles: [[0.38, 0.951, 0.036], [0.5, 0.973, 0.042], [0.619, 0.951, 0.036]], charged: true,
   }),
   guardiana: defineHull({
-    id: 'guardiana', label: 'Guardiana', width: 53, length: 47.9,
-    pivot: [0.5, 0.457], muzzle: [0.5, 0.061], thrustSize: 12,
+    id: 'guardiana', label: 'Guardiana', width: 79.5, length: 71.85,
+    pivot: [0.5, 0.502], muzzle: [0.5, 0.061], thrustSize: 18,
     nozzles: [[0.298, 0.954, 0.044], [0.5, 0.959, 0.048], [0.702, 0.954, 0.044]],
   }),
 });
@@ -64,14 +66,48 @@ const variants = ['cyan', 'coral'];
 const spriteRoot = new URL('../assets/ships/neon/', import.meta.url);
 let spriteCache;
 
+// Compone el contorno a partir de la transparencia una sola vez por textura.
+// El arte va encima del halo, con su pivote y anclajes en el espacio original.
+function outlineHull(image) {
+  const { width, height } = image;
+  const stroke = Math.max(1, Math.round(Math.max(width, height) * 0.012));
+  const pad = 6 * stroke;
+  const body = document.createElement('canvas');
+  body.width = width + pad * 2;
+  body.height = height + pad * 2;
+  const ctx = body.getContext('2d');
+  if (!ctx) return { body: image };
+
+  for (let i = 0; i < 8; i++) {
+    const angle = i * Math.PI / 4;
+    ctx.drawImage(image, pad + stroke * Math.cos(angle), pad + stroke * Math.sin(angle));
+  }
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = 'rgba(237, 249, 255, 0.86)';
+  ctx.fillRect(0, 0, body.width, body.height);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.shadowColor = 'rgba(130, 220, 255, 0.68)';
+  ctx.shadowBlur = stroke * 3;
+  ctx.drawImage(body, 0, 0);
+  ctx.restore();
+
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.drawImage(image, pad, pad);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(image, pad, pad);
+  return { body, padding: { x: pad / width, y: pad / height } };
+}
+
 async function preloadHull(hull, textures) {
   for (const pixels of hull.levels) {
     const download = (layer) => loadSpriteTexture(new URL(`${hull.id}-${layer}-${pixels}.webp`, spriteRoot).href);
     const [cyan, coral, charge] = await Promise.all([
       download('cyan'), download('coral'), hull.charged ? download('charge') : null,
     ]);
-    if (cyan) textures.cyan[pixels] = { body: cyan, charge };
-    if (coral) textures.coral[pixels] = { body: coral, charge };
+    if (cyan) textures.cyan[pixels] = { ...outlineHull(cyan), charge };
+    if (coral) textures.coral[pixels] = { ...outlineHull(coral), charge };
   }
 }
 
@@ -103,10 +139,12 @@ export function selectHullSprite(cache, hull, team, pixelsPerUnit) {
   return largest;
 }
 
-export function drawSpriteLayer(ctx, image, hull, alpha = 1) {
+export function drawSpriteLayer(ctx, image, hull, alpha = 1, padding) {
+  const xPad = hull.width * (padding?.x ?? 0);
+  const yPad = hull.length * (padding?.y ?? 0);
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.rotate(Math.PI / 2);
-  ctx.drawImage(image, -hull.left, -hull.top, hull.width, hull.length);
+  ctx.drawImage(image, -hull.left - xPad, -hull.top - yPad, hull.width + 2 * xPad, hull.length + 2 * yPad);
   ctx.restore();
 }

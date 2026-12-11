@@ -2319,7 +2319,7 @@ export class Renderer {
       });
     }
     if (sprite) {
-      drawSpriteLayer(ctx, sprite.body, hull);
+      drawSpriteLayer(ctx, sprite.body, hull, 1, sprite.padding);
       if (sprite.charge && p.charging && p.charge01 > 0) drawSpriteLayer(ctx, sprite.charge, hull, Math.min(1, p.charge01));
       if (p.muzzleFlash > 0) drawMuzzleFlash(ctx, hull.muzzle, p.muzzleFlash, teamColor ?? color);
       ctx.restore();
@@ -2433,10 +2433,13 @@ export class Renderer {
         ctx.lineWidth = Math.max(1, 1.2 / Math.max(this.scale, 0.08));
         ctx.setLineDash([10, 8]);
         ctx.beginPath();
-        const gx = p.x + Math.cos(laserAngle) * nose;
-        const gy = p.y + Math.sin(laserAngle) * nose;
-        ctx.moveTo(gx, gy);
-        ctx.lineTo(gx + Math.cos(laserAngle) * len, gy + Math.sin(laserAngle) * len);
+        const dx = Math.cos(laserAngle);
+        const dy = Math.sin(laserAngle);
+        const end = nose + len;
+        // En cascos grandes la guía empieza delante del cañón y termina en el alcance real.
+        const start = sprite ? Math.min(end, Math.max(nose, hull.muzzle.x * visualScale)) : nose;
+        ctx.moveTo(p.x + dx * start, p.y + dy * start);
+        ctx.lineTo(p.x + dx * end, p.y + dy * end);
         ctx.stroke();
       }
       ctx.restore();

@@ -737,10 +737,12 @@ test('una Guardiana derribada conserva su casco y las señales dinámicas de res
   assert.ok(ctx.ops.some((o) => o[0] === 'arc' && o[1] === 320 && o[2] === 360));
 });
 
+const NEON_FIXTURE_PADDING = { x: 0.06, y: 0.04 };
+
 function neonTextureFixture() {
   return Object.fromEntries(Object.values(NEON_HULLS).map(({ id, levels, charged }) => [id,
     Object.fromEntries(['cyan', 'coral'].map((team) => [team, Object.fromEntries(levels.map((edge) => [edge, {
-      body: `${id}-${team}-${edge}`, charge: charged ? `${id}-charge-${edge}` : null,
+      body: `${id}-${team}-${edge}`, padding: NEON_FIXTURE_PADDING, charge: charged ? `${id}-charge-${edge}` : null,
     }]))])),
   ]));
 }
@@ -763,11 +765,14 @@ test('Neón dibuja los tres cascos por equipo con carga, destello y toberas en c
       const hull = NEON_HULLS[id];
       const ops = draw(id, team, { thrusting: true, charging: hull.charged, charge01: 0.5, muzzleFlash: 0.7 });
       const [body, charge] = images(ops);
-      assert.deepEqual(body, ['drawImage', `${id}-${team}-256`, -hull.left, -hull.top, hull.width, hull.length, 1]);
+      const xPad = hull.width * NEON_FIXTURE_PADDING.x;
+      const yPad = hull.length * NEON_FIXTURE_PADDING.y;
+      assert.deepEqual(body, ['drawImage', `${id}-${team}-256`, -hull.left - xPad, -hull.top - yPad,
+        hull.width + 2 * xPad, hull.length + 2 * yPad, 1]);
       const nozzles = ops.filter(([op]) => op === 'createLinearGradient');
       assert.equal(nozzles.length, engines);
       assert.ok(nozzles.every((op) => ops.indexOf(op) < ops.indexOf(body)));
-      if (hull.charged) assert.deepEqual(charge, ['drawImage', `${id}-charge-256`, ...body.slice(2, -1), 0.5]);
+      if (hull.charged) assert.deepEqual(charge, ['drawImage', `${id}-charge-256`, -hull.left, -hull.top, hull.width, hull.length, 0.5]);
       else assert.equal(charge, undefined);
       assert.ok(ops.some((o) => o[0] === 'moveTo' && o[1] === hull.muzzle.x - 2 && o[2] === hull.muzzle.y));
       const idle = draw(id, team, { charge01: 1 });
@@ -783,10 +788,15 @@ test('Neón dibuja los tres cascos por equipo con carga, destello y toberas en c
 });
 
 test('el tamaño visual escoge resolución y expande el recorte sin escalar escudos', () => {
+  assert.deepEqual(Object.values(NEON_HULLS).map(({ width, length }) => [width, length]),
+    [[54.75, 75], [81, 61.8], [79.5, 71.85]]);
+  for (const { id, width, length, left, top } of Object.values(NEON_HULLS)) {
+    assert.ok(Math.abs(left / width - 0.5) <= 0.003 && Math.abs(top / length - 0.5) <= 0.003, id);
+  }
   const { renderer } = newRenderer();
   renderer.graphicsStyle = 'neon';
   renderer.neonTextures = neonTextureFixture();
-  renderer.scale = 1.25;
+  renderer.scale = 0.92;
   renderer.dpr = 2;
   const pilot = { x: 160, y: 280, angle: 0, team: 'cyan', specialization: 'guardiana', hp: 130,
     alive: true, classLook: 1.16, shield: true, plasma: true };
@@ -846,7 +856,12 @@ test('Neón conserva el impacto, la mira y el rescate sin los aros y triángulos
   assert.ok(spawning.some((o) => o[0] === 'fillText' && o[1] === '1P · TÚ'));
   assert.ok(arcs(draw({ protected: 1 })).length > 0, 'la protección temporal sigue visible');
   assert.ok(arcs(draw({ shield: true })).length > 0, 'la burbuja de escudo sigue visible');
-  assert.ok(draw({ charging: true, charge01: 0.5, laserGuideRange: 600 }).some((o) => o[0] === 'lineTo' && o[1] > ship.x + 600));
+  const guide = { specialization: 'precision', charging: true, charge01: 0.5, laserGuideRange: 600 };
+  const guideStart = ship.x + NEON_HULLS.precision.muzzle.x;
+  const guideEnd = ship.x + SHIP.radius + 4 + guide.laserGuideRange;
+  assert.ok(draw(guide).some(([op, x, y]) => op === 'moveTo' && x === guideStart && y === ship.y));
+  renderer.hullScales.precision = 1.5;
+  assert.ok(draw(guide).some(([op, x, y]) => op === 'lineTo' && x === guideEnd && y === ship.y));
   const downed = draw({ downed: true, downedRemaining: 5 });
   assert.ok(downed.some((o) => o[0] === 'drawImage' && o[1] === 'rafaga-coral-256' && o.at(-1) === 0.42));
   assert.ok(downed.some((o) => o[0] === 'fillText' && o[1].includes('+5s')));
